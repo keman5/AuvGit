@@ -142,6 +142,35 @@ final class NativeFocusAppearanceTests: XCTestCase {
         XCTAssertNil(highlight.superview)
     }
 
+    func testScrollingClearsButtonRowContextHighlight() throws {
+        let window = window()
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+        let scroll = NSScrollView(frame: content.bounds)
+        content.addSubview(scroll)
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 1000))
+        scroll.documentView = document
+        scroll.contentView.scroll(to: .zero)
+        let marker = ContextRowMarker(frame: NSRect(x: 12, y: 40, width: 240, height: 26))
+        document.addSubview(marker)
+        let parent = try XCTUnwrap(content.superview)
+        let siblings = Set(parent.subviews.map(ObjectIdentifier.init))
+        let point = marker.convert(NSPoint(x: 30, y: 13), to: nil)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let appearance = NativeFocusAppearance.forWindow(window)
+        let responder = window.firstResponder
+        appearance.handle(click)
+        let highlight = try XCTUnwrap(parent.subviews.first { !siblings.contains(ObjectIdentifier($0)) })
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 120))
+        XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, 0)
+        XCTAssertNil(highlight.superview, "The context outline must disappear when its viewport scrolls")
+        XCTAssertFalse(appearance.isVisible)
+        XCTAssertTrue(window.firstResponder === responder)
+    }
+
     func testContextClickHighlightsTargetWithoutChangingSelectionOrKeyboardFocus() throws {
         let window = window()
         defer { window.close() }

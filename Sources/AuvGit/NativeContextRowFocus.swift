@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// A context-menu target is independent of selection and keyboard focus.
@@ -21,6 +22,7 @@ final class NativeContextRowFocus {
     }
 
     private let highlight = Highlight()
+    private var viewportObservation: AnyCancellable?
     private weak var target: NSView?
     private var row: Int?
     private(set) var highlightedRow: Int?
@@ -65,6 +67,13 @@ final class NativeContextRowFocus {
             // A sibling of the background marker can remain behind SwiftUI's
             // opaque row. Draw above the hosting content instead.
             overlayHost.addSubview(highlight, positioned: .above, relativeTo: content)
+            if let clip = marker.enclosingScrollView?.contentView {
+                clip.postsBoundsChangedNotifications = true
+                // This window-level outline is outside the scroll view's clip.
+                // Dismiss it when the viewport moves.
+                viewportObservation = NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: clip)
+                    .sink { [weak self] _ in MainActor.assumeIsolated { self?.clear() } }
+            }
             apply()
         }
     }
@@ -87,6 +96,7 @@ final class NativeContextRowFocus {
     }
 
     func clear() {
+        viewportObservation = nil
         highlight.removeFromSuperview()
         target = nil; row = nil; highlightedRow = nil
     }
