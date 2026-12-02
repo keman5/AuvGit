@@ -76,6 +76,10 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(editor.string, "merged by typing\n")
         let region = try XCTUnwrap(views.compactMap { $0 as? ComparisonKeyboardRegion.RegionView }.first)
         XCTAssertTrue(window.makeFirstResponder(editor))
+        let suiteName = "WorkspaceConflictEditingTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        region.shortcuts = KeyboardShortcuts(defaults: defaults)
         let binding = region.shortcuts.binding(.compareSave)
         let key = String(binding.character)
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: binding.eventModifiers,
