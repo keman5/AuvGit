@@ -295,3 +295,4 @@
 "and the repository exists." = "並檢查儲存庫是否存在。";
 "Already up to date." = "已是最新狀態。";
 "Everything up-to-date" = "所有內容均已是最新狀態。";
+"Worktree directory is unavailable: %@" = "無法開啟此分支的工作樹 %@。";

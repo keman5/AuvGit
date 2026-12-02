@@ -77,6 +77,7 @@ enum OperationFailure {
         (Regex(#/^Cannot wait for Git: (.+)\.$/#), "Cannot wait for Git: %@."),
         (Regex(#/^Cannot collect Git exit status: (.+)\.$/#), "Cannot collect Git exit status: %@."),
         (Regex(#/^Cannot discard this worktree path: ([\s\S]+)$/#), "Cannot discard this worktree path: %@"),
+        (Regex(#/^Worktree directory is unavailable: ([\s\S]+)$/#), "Worktree directory is unavailable: %@"),
         (Regex(#/^External tool template references an unavailable version: (.+)\.$/#), "External tool template references an unavailable version: %@."),
         (Regex(#/^The branch '(.+)' is not fully merged\.$/#), "The branch '%@' is not fully merged."),
         (Regex(#/^Branch switch cancelled; saved changes remain in stash (.+)$/#), "Branch switch cancelled. Saved changes remain in stash %@."),

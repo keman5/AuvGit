@@ -747,8 +747,8 @@ final class RepositoryStore: ObservableObject {
             if let worktrees = try? await repo.worktrees() {
                 guard !Task.isCancelled, openingVersion == version else { return }
                 var linkedPaths: [String] = []
-                for worktree in worktrees where !worktree.isBare && !worktree.isPrunable {
-                    guard let linked = try? await GitRepository.open(URL(fileURLWithPath: worktree.path)) else { continue }
+                for worktree in worktrees {
+                    guard let linked = await GitRepository.openWorktreeIfAvailable(worktree) else { continue }
                     guard !Task.isCancelled, openingVersion == version else { return }
                     linkedPaths.append(linked.url.path)
                 }

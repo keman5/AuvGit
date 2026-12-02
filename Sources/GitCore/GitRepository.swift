@@ -97,6 +97,15 @@ public actor GitRepository {
     public func worktrees() async throws -> [GitWorktree] {
         GitWorktree.parsePorcelain(try await run(["worktree", "list", "--porcelain", "-z"]).data)
     }
+
+    public static func openWorktreeIfAvailable(_ worktree: GitWorktree) async -> GitRepository? {
+        guard !worktree.isBare, !worktree.isPrunable else { return nil }
+        let location = URL(fileURLWithPath: worktree.path)
+        guard let repository = try? await open(location),
+              RepositoryLocation.matches(location, repository.url) else { return nil }
+        return repository
+    }
+
     public func log(limit: Int = 200, skip: Int = 0, search: String = "", path: String? = nil, ref: String? = nil, author: String = "", firstParent: Bool = false, refs: [String]? = nil, stashHashes: [String] = [], includeRecyclable: Bool = false, incomingOnly: Bool = false) async throws -> [GitCommit] {
         guard let path else {
             let rows = try await readLog(limit: limit, skip: skip, search: search, path: nil, ref: ref, author: author,

@@ -176,6 +176,7 @@
 "Invalid rebase plan" = "Invalid rebase plan";
 "Invalid release version." = "Invalid release version.";
 "Invalid remote branch" = "Invalid remote branch";
+"Worktree directory is unavailable: %@" = "The branch's worktree is unavailable at %@.";
 "Invalid remote name" = "Invalid remote name";
 "Invalid repository file path." = "Invalid repository file path.";
 "Invalid repository path" = "Invalid repository path";

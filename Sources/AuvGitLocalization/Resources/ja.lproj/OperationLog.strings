@@ -295,3 +295,4 @@
 "and the repository exists." = "リポジトリが存在することを確かめてください。";
 "Already up to date." = "すでに最新です。";
 "Everything up-to-date" = "すべて最新です。";
+"Worktree directory is unavailable: %@" = "ブランチの作業ツリーを %@ で開けません。";

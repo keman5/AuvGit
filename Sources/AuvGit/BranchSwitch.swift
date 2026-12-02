@@ -67,14 +67,23 @@ extension RepositoryStore {
                 if self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil { self.report(error) }
                 return
             }
-            if let worktrees = try? await source.worktrees(),
-               let target = worktrees.first(where: {
-                   $0.branch == destination.branch && !$0.isBare && !$0.isPrunable && !RepositoryLocation.matches(URL(fileURLWithPath: $0.path), source.url)
-               }),
-               let linked = try? await GitRepository.open(URL(fileURLWithPath: target.path)),
-               self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil {
-                self.requestOpen(linked.url)
-                return
+            if let worktrees = try? await source.worktrees() {
+                let targets = worktrees.filter {
+                   $0.branch == destination.branch && !$0.isBare && !RepositoryLocation.matches(URL(fileURLWithPath: $0.path), source.url)
+                }
+                guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
+                for target in targets {
+                    let linked = await GitRepository.openWorktreeIfAvailable(target)
+                    guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
+                    if let linked {
+                        self.requestOpen(linked.url)
+                        return
+                    }
+                }
+                if let target = targets.first {
+                    self.report(GitError("Worktree directory is unavailable: " + target.path))
+                    return
+                }
             }
             guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
             self.operation("切换分支") { repository in

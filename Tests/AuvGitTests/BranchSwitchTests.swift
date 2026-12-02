@@ -168,6 +168,37 @@ final class BranchSwitchTests: XCTestCase {
     func testRemoteBranchOwnedByLinkedWorktreeOpensThatProject() async throws {
         try await checkBranchOwnedByLinkedWorktree(isRemote: true)
     }
+
+    func testMissingLinkedWorktreePreservesRegistrationAndReportsItsPath() async throws {
+        let repo = try await fixture()
+        let linked = repo.url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        let moved = linked.appendingPathExtension("moved")
+        defer {
+            try? FileManager.default.removeItem(at: repo.url)
+            try? FileManager.default.removeItem(at: moved)
+        }
+        _ = try await GitProcess.run(at: repo.url, arguments: ["worktree", "add", linked.path, "other"])
+        try FileManager.default.moveItem(at: linked, to: moved)
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(repo.url)
+        XCTAssertFalse(store.openRepositories.contains(linked.path))
+
+        store.switchBranch(to: "other")
+        for _ in 0..<500 {
+            if store.error != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        let error = try XCTUnwrap(store.error)
+        XCTAssertTrue(error.contains(linked.lastPathComponent))
+        XCTAssertTrue(try XCTUnwrap(store.repositoryURL).path.hasSuffix(repo.url.lastPathComponent))
+        let branch = try await repo.currentBranch()
+        XCTAssertEqual(branch, "main")
+        let entries = try await repo.worktrees()
+        XCTAssertTrue(entries.contains { $0.branch == "other" && $0.isPrunable })
+    }
+
     private func checkBranchOwnedByLinkedWorktree(isRemote: Bool) async throws {
         let repo = try await fixture()
         let linked = repo.url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
