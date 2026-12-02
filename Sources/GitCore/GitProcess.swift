@@ -80,9 +80,23 @@ enum GitProcess {
         } onCancel: { cancellation.cancel() }
     }
     static func runToFile(at directory: URL, arguments: [String], outputFile: URL) async throws {
-        guard !FileManager.default.fileExists(atPath: outputFile.path) else { throw GitError("Streaming export destination already exists.") }
-        do { _ = try await run(at: directory, arguments: arguments, outputFile: outputFile) }
-        catch { try? FileManager.default.removeItem(at: outputFile); throw error }
+        try Task.checkCancellation()
+        var existing = stat()
+        if lstat(outputFile.path, &existing) == 0 { throw GitError("Streaming export destination already exists.") }
+
+        let stagingDirectory = outputFile.deletingLastPathComponent()
+            .appendingPathComponent(".auvgit-export-" + UUID().uuidString, isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: stagingDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: stagingDirectory) }
+
+        let partial = stagingDirectory.appendingPathComponent("output")
+        _ = try await run(at: directory, arguments: arguments, outputFile: partial)
+        try Task.checkCancellation()
+        guard renamex_np(partial.path, outputFile.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw GitError("Streaming export destination already exists.") }
+            throw GitError("Cannot create streaming export file.")
+        }
     }
     private static func runBlocking(at directory: URL, arguments: [String], allowedCodes: Set<Int32>, timeout: TimeInterval, executable: String, progress: (@Sendable (String) -> Void)?, outputFile: URL?, outputPrefixBytes: Int?, inputFile: URL?, literalPathspecs: Bool, environmentOverrides: [String: String], noninteractive: Bool, sshCommand: String?, cancellation: SubprocessCancellation) throws -> GitOutput {
         let prefixLimit = outputPrefixBytes.map { min(32 * 1024 * 1024, max(1, $0)) }

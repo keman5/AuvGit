@@ -125,10 +125,10 @@ final class StreamingComparisonTests: XCTestCase {
         _ = try await GitProcess.run(at: directory, arguments: ["add", "large.txt"])
         let stillOriginal = try await indexReader.page(maximumBytes: 16)
         XCTAssertEqual(stillOriginal.text, indexPage.text)
-        _ = try await GitProcess.run(at: directory, arguments: ["config", "alias.slowexport", "!printf partial; sleep 30"])
+        _ = try await GitProcess.run(at: directory, arguments: ["config", "alias.slowexport", "!printf partial; : > export-started; sleep 30"])
         let export = directory.appendingPathComponent("cancelled-export")
         let task = Task { try await GitProcess.runToFile(at: directory, arguments: ["slowexport"], outputFile: export) }
-        for _ in 0..<100 { if FileManager.default.fileExists(atPath: export.path) { break }; try await Task.sleep(nanoseconds: 20_000_000) }
+        for _ in 0..<100 { if FileManager.default.fileExists(atPath: directory.appendingPathComponent("export-started").path) { break }; try await Task.sleep(nanoseconds: 20_000_000) }
         task.cancel()
         do { try await task.value; XCTFail("Expected export cancellation") } catch is CancellationError {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: export.path))
@@ -137,5 +137,33 @@ final class StreamingComparisonTests: XCTestCase {
         do { try await GitProcess.runToFile(at: directory, arguments: ["status"], outputFile: existing); XCTFail("Expected exclusive output rejection") } catch {}
         XCTAssertEqual(try String(contentsOf: existing, encoding: .utf8), "preserve")
     }
+
+    func testExportKeepsDestinationCreatedAfterGitStarts() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await GitProcess.run(at: directory, arguments: ["init"])
+        _ = try await GitProcess.run(at: directory, arguments: ["config", "alias.controlledexport",
+            "!printf partial; : > ready; while test ! -e proceed; do sleep 0.02; done; printf complete"])
+        let output = directory.appendingPathComponent("export")
+        let ready = directory.appendingPathComponent("ready")
+        let proceed = directory.appendingPathComponent("proceed")
+        let operation = Task { try await GitProcess.runToFile(at: directory, arguments: ["controlledexport"], outputFile: output) }
+        defer { operation.cancel() }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        let replacement = Data("other writer".utf8)
+        try replacement.write(to: output, options: .atomic)
+        try Data().write(to: proceed)
+        do { try await operation.value; XCTFail("The destination appeared before publication") }
+        catch { XCTAssertEqual(error.localizedDescription, "Streaming export destination already exists.") }
+        XCTAssertEqual(try Data(contentsOf: output), replacement)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: directory.path).contains { $0.hasPrefix(".auvgit-export-") })
+    }
+
 
 }
