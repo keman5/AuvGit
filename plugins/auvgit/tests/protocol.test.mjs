@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { projectFixture } from './helpers/project-fixture.mjs';
 import { invoke } from '../src/tools.mjs';
+import manifest from '../plugin.json' with { type: 'json' };
 
 test('built artifact speaks real MCP over stdio and advertises an interactive resource', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'auvgit-protocol-'));
@@ -21,7 +22,10 @@ test('built artifact speaks real MCP over stdio and advertises an interactive re
   assert.equal(open._meta.ui.resourceUri, 'ui://auvgit/workspace.html');
   assert.deepEqual(open._meta['openai/ui'].entrypoints, [{ type: 'global' }, { type: 'thread' }]);
   assert.equal(open.title, 'AuvGit');
-  const icon = client.getServerVersion().icons[0];
+  const server = client.getServerVersion();
+  assert.equal(server.name, manifest.name);
+  assert.equal(server.version, manifest.version);
+  const icon = server.icons[0];
   assert.equal(icon.mimeType, 'image/svg+xml');
   assert.match(Buffer.from(icon.src.split(',')[1], 'base64').toString(), /currentColor/);
   assert.equal(tools.find(tool => tool.name === 'auvgit_commit').annotations.readOnlyHint, false);

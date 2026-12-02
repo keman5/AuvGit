@@ -4,6 +4,7 @@ import { cp, mkdir, readFile, writeFile, readdir, chmod, rm, mkdtemp } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import manifest from '../plugin.json' with { type: 'json' };
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(root, '../../.artifacts/auvgit-plugin');
 const destination = path.join(output, 'plugins/auvgit');
@@ -26,18 +27,18 @@ await cp(path.join(root, 'node_modules/node-pty/prebuilds/darwin-arm64'), path.j
 await chmod(path.join(ptyDestination, 'prebuilds/darwin-arm64/spawn-helper'), 0o755);
 
 // A verified, standalone runtime lives inside the plugin, not /Applications or PATH.
-const version = 'v24.21.0', archive = `node-${version}-darwin-arm64.tar.gz`;
+const runtimeVersion = 'v24.21.0', archive = `node-${runtimeVersion}-darwin-arm64.tar.gz`;
 const expected = 'bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057';
 const download = path.join(tmpdir(), `auvgit-${archive}`);
 try { await readFile(download); }
-catch { execFileSync('curl', ['-fsSL', `https://nodejs.org/dist/${version}/${archive}`, '-o', download], { stdio: 'inherit' }); }
+catch { execFileSync('curl', ['-fsSL', `https://nodejs.org/dist/${runtimeVersion}/${archive}`, '-o', download], { stdio: 'inherit' }); }
 if (createHash('sha256').update(await readFile(download)).digest('hex') !== expected) throw new Error('Node runtime checksum mismatch.');
 const unpack = await mkdtemp(path.join(tmpdir(), 'auvgit-node-unpack-'));
 try {
-  execFileSync('tar', ['-xzf', download, '-C', unpack, `node-${version}-darwin-arm64/bin/node`, `node-${version}-darwin-arm64/LICENSE`]);
+  execFileSync('tar', ['-xzf', download, '-C', unpack, `node-${runtimeVersion}-darwin-arm64/bin/node`, `node-${runtimeVersion}-darwin-arm64/LICENSE`]);
   await mkdir(path.join(destination, 'runtime'), { recursive: true });
-  await cp(path.join(unpack, `node-${version}-darwin-arm64/bin/node`), path.join(destination, 'runtime/node'));
-  await cp(path.join(unpack, `node-${version}-darwin-arm64/LICENSE`), path.join(destination, 'runtime/LICENSE'));
+  await cp(path.join(unpack, `node-${runtimeVersion}-darwin-arm64/bin/node`), path.join(destination, 'runtime/node'));
+  await cp(path.join(unpack, `node-${runtimeVersion}-darwin-arm64/LICENSE`), path.join(destination, 'runtime/LICENSE'));
   await chmod(path.join(destination, 'runtime/node'), 0o755);
 } finally { await rm(unpack, { recursive: true, force: true }); }
 
@@ -58,12 +59,12 @@ await licenseDirectory(path.join(root, 'node_modules'));
 await writeFile(path.join(destination, 'THIRD_PARTY_NOTICES.txt'), notices);
 await mkdir(path.join(output, '.agents/plugins'), { recursive: true });
 await writeFile(path.join(output, '.agents/plugins/marketplace.json'), JSON.stringify({ name: 'auvgit-local', interface: { displayName: 'AuvGit Local' }, plugins: [{ name: 'auvgit', source: { source: 'local', path: './plugins/auvgit' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Developer Tools' }] }, null, 2) + '\n');
-const zip = path.resolve(output, '../auvgit-codex-plugin-0.3.2-macos-arm64.zip');
+const zip = path.resolve(output, `../auvgit-codex-plugin-${manifest.version}-macos-arm64.zip`);
 await rm(zip, { force: true });
 execFileSync('/usr/bin/zip', ['-q', '-r', zip, 'auvgit'], { cwd: path.dirname(destination) });
 const nodeVersion = execFileSync(path.join(destination, 'runtime/node'), ['--version'], { encoding: 'utf8' }).trim();
-await writeFile(path.join(output, 'BUILD.json'), JSON.stringify({ plugin: 'auvgit', version: '0.3.2', platform: 'darwin-arm64', nodeVersion, runtimeSHA256: expected, archiveSHA256: createHash('sha256').update(await readFile(zip)).digest('hex') }, null, 2) + '\n');
-const marketplaceZip = path.resolve(output, '../auvgit-codex-marketplace-0.3.2-macos-arm64.zip');
+await writeFile(path.join(output, 'BUILD.json'), JSON.stringify({ plugin: manifest.name, version: manifest.version, platform: 'darwin-arm64', nodeVersion, runtimeSHA256: expected, archiveSHA256: createHash('sha256').update(await readFile(zip)).digest('hex') }, null, 2) + '\n');
+const marketplaceZip = path.resolve(output, `../auvgit-codex-marketplace-${manifest.version}-macos-arm64.zip`);
 await rm(marketplaceZip, { force: true });
 execFileSync('/usr/bin/zip', ['-q', '-r', marketplaceZip, path.basename(output)], { cwd: path.dirname(output) });
 console.log(JSON.stringify({ marketplace: output, plugin: destination, archive: zip, marketplaceArchive: marketplaceZip, nodeVersion }, null, 2));
