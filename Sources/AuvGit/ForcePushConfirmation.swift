@@ -82,14 +82,14 @@ struct ForcePushPrompt: Identifiable {
     let repository: GitRepository
     let preview: ForcePushPreview
     let credential: NetworkCredential?
-    let saveCredential: Bool
+    let credentialSaveTarget: RemoteAuthenticationTarget?
 
     init(repository: GitRepository, preview: ForcePushPreview,
-         credential: NetworkCredential? = nil, saveCredential: Bool = false) {
+         credential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         self.repository = repository
         self.preview = preview
         self.credential = credential
-        self.saveCredential = saveCredential
+        self.credentialSaveTarget = credentialSaveTarget
     }
 }
 

@@ -240,7 +240,7 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         let key = FileManager.default.temporaryDirectory.appendingPathComponent("id_ed25519")
         let context = RemoteAuthenticationRetryContext(
             credential: .ssh(username: "git", privateKey: key, passphrase: nil),
-            saveCredential: false,
+            credentialSaveTarget: nil,
             remoteChanged: true
         )
 

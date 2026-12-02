@@ -46,7 +46,7 @@ struct RemoteAuthenticationSubmission {
 
 struct RemoteAuthenticationRetryContext {
     let credential: NetworkCredential
-    let saveCredential: Bool
+    let credentialSaveTarget: RemoteAuthenticationTarget?
     let remoteChanged: Bool
 
     var acceptsMigratedPushIdentity: Bool { remoteChanged }
@@ -216,7 +216,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
             }
             guard canContinue() else { return }
             self.request = nil
-            request.retry(.init(credential: submission.credential, saveCredential: !remoteChanged, remoteChanged: remoteChanged))
+            request.retry(.init(credential: submission.credential, credentialSaveTarget: remoteChanged ? nil : request.target, remoteChanged: remoteChanged))
         } catch {
             guard canContinue() else { return }
             submissionError = OperationFailure.message(error, repository: request.repository.url)
@@ -231,9 +231,12 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         if submissionError != nil { submissionError = nil }
     }
 
-    func save(_ credential: NetworkCredential, for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async throws {
-        let target = try await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
-        try credentials.save(credential, for: target.endpoint)
+    func save(_ credential: NetworkCredential, for repository: GitRepository, operation: NetworkOperation,
+              remoteName: String? = nil, expected: RemoteAuthenticationTarget) async throws {
+        let current = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
+        try Task.checkCancellation()
+        guard current == expected else { throw GitError(networkText("authenticationTargetChanged")) }
+        try credentials.save(credential, for: expected.endpoint)
     }
 
     func perform<T>(with credential: NetworkCredential?, _ operation: () async throws -> T) async throws -> T {

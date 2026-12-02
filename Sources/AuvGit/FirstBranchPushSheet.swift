@@ -78,7 +78,7 @@ struct FirstBranchPushSheet: View {
 extension RepositoryStore {
     func submitFirstBranchPush(_ prompt: FirstBranchPushPrompt, remote: String, branch: String,
                                authentication: RemoteAuthenticationCoordinator, credential supplied: NetworkCredential? = nil,
-                               save: Bool = false, onError: ((Error?) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
+                               credentialSaveTarget: RemoteAuthenticationTarget? = nil, onError: ((Error?) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
         let repository = prompt.repository
         guard self.repository === repository, !isBusy else { return }
         Task { [self, authentication] in
@@ -93,7 +93,7 @@ extension RepositoryStore {
                         isCurrent: { self.canPresentAuthentication(for: repository) }) { [weak self, weak authentication] retry in
                         guard let self, let authentication else { return }
                         self.submitFirstBranchPush(prompt, remote: remote, branch: branch, authentication: authentication,
-                                                   credential: retry.credential, save: retry.saveCredential,
+                                                   credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget,
                                                    onError: onError, onSuccess: onSuccess)
                     }
                 }
@@ -101,8 +101,8 @@ extension RepositoryStore {
                 try await authentication.perform(with: credential) {
                     try await active.pushFirstBranch(prompt.request, remote: remote, remoteBranch: branch, credential: credential)
                 }
-                if save, let credential {
-                    do { try await authentication.save(credential, for: active, operation: .push, remoteName: remote) }
+                if let credentialSaveTarget, let credential {
+                    do { try await authentication.save(credential, for: active, operation: .push, remoteName: remote, expected: credentialSaveTarget) }
                     catch { self.report(error) }
                 }
                 onSuccess?()

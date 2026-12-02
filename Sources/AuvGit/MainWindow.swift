@@ -592,7 +592,7 @@ struct MainWindow: View {
         let root = store.repositoryURL
         confirmation = PendingAction(title: title, message: message) { guard store.repositoryURL == root else { return }; action() }
     }
-    private func runToolbarNetwork(_ operation: NetworkOperation, remoteName: String? = nil, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func runToolbarNetwork(_ operation: NetworkOperation, remoteName: String? = nil, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard let repository = store.repository, !store.isBusy else { return }
         Task { @MainActor in
             let credential = await authentication.credential(for: repository, operation: operation, remoteName: remoteName,
@@ -603,7 +603,7 @@ struct MainWindow: View {
                 Task { @MainActor in
                     let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation, remoteName: remoteName,
                         isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
-                        runToolbarNetwork(operation, remoteName: remoteName, credential: retry.credential, saveCredential: retry.saveCredential)
+                        runToolbarNetwork(operation, remoteName: remoteName, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                     }
                     if operation == .pull, !prompted, store.repository === repository {
                         confirmation = PendingAction(title: networkText("pullRecoveryTitle"), message: PullResultNotice(error: error).message, action: {}, informational: true)
@@ -626,7 +626,7 @@ struct MainWindow: View {
                         }
                     }
                 }
-                await saveToolbarCredentialAfterSuccess(credential, requested: saveCredential, repository: active, operation: operation, remoteName: remoteName)
+                await saveToolbarCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: active, operation: operation, remoteName: remoteName)
             }
         }
     }
@@ -646,7 +646,7 @@ struct MainWindow: View {
             } catch { if store.repository === repository { store.report(error) } }
         }
     }
-    private func executeToolbarPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func executeToolbarPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === repository, !store.isBusy else { return }
         Task { @MainActor in
             let credential = await authentication.credential(for: repository, operation: .push,
@@ -654,34 +654,34 @@ struct MainWindow: View {
             guard store.repository === repository, !store.isBusy else { return }
             store.operation("Push", onFailure: { error in
                 if ForcePushRejection.isNonFastForward(error), store.repository === repository {
-                    prepareRejectedPush(repository, credential: credential, saveCredential: saveCredential)
+                    prepareRejectedPush(repository, credential: credential, credentialSaveTarget: credentialSaveTarget)
                 } else {
                     Task { @MainActor in
                         _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push,
                             isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
-                            executeToolbarPush(repository, credential: retry.credential, saveCredential: retry.saveCredential)
+                            executeToolbarPush(repository, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                         }
                     }
                 }
             }) { active in
                 try await authentication.perform(with: credential) {
                     if let preview = try await active.preparePush(credential: credential) {
-                        await saveToolbarCredentialAfterSuccess(credential, requested: saveCredential, repository: active, operation: .push)
+                        await saveToolbarCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: active, operation: .push)
                         await MainActor.run {
                             if store.repository === active {
                                 forcePushPrompt = ForcePushPrompt(repository: active, preview: preview,
-                                                                  credential: credential, saveCredential: saveCredential)
+                                                                  credential: credential, credentialSaveTarget: credentialSaveTarget)
                             }
                         }
                         throw CancellationError()
                     }
                     try await active.push(credential: credential)
                 }
-                await saveToolbarCredentialAfterSuccess(credential, requested: saveCredential, repository: active, operation: .push)
+                await saveToolbarCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: active, operation: .push)
             }
         }
     }
-    private func prepareRejectedPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func prepareRejectedPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === repository, !store.isBusy else { return }
         Task { @MainActor in
             let credential = await authentication.credential(for: repository, operation: .push,
@@ -691,35 +691,35 @@ struct MainWindow: View {
                 Task { @MainActor in
                     _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push,
                         isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
-                        prepareRejectedPush(repository, credential: retry.credential, saveCredential: retry.saveCredential)
+                        prepareRejectedPush(repository, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                     }
                 }
             }) { active in
                 let preview = try await authentication.perform(with: credential) { try await active.prepareForcePush(credential: credential) }
-                await saveToolbarCredentialAfterSuccess(credential, requested: saveCredential, repository: active, operation: .push)
+                await saveToolbarCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: active, operation: .push)
                 await MainActor.run {
                     guard store.repository === active else { return }
                     forcePushPrompt = ForcePushPrompt(repository: active, preview: preview,
-                                                      credential: credential, saveCredential: saveCredential)
+                                                      credential: credential, credentialSaveTarget: credentialSaveTarget)
                 }
             }
         }
     }
-    private func runToolbarForcePush(_ prompt: ForcePushPrompt, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func runToolbarForcePush(_ prompt: ForcePushPrompt, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === prompt.repository, !store.isBusy else { return }
         Task { @MainActor in
             let credential = await authentication.credential(for: prompt.repository, operation: .push,
                                                              preferring: suppliedCredential ?? prompt.credential)
-            let shouldSaveCredential = suppliedCredential == nil ? prompt.saveCredential : saveCredential
+            let saveTarget = suppliedCredential == nil ? prompt.credentialSaveTarget : credentialSaveTarget
             guard store.repository === prompt.repository, !store.isBusy else { return }
             store.operation(forcePushText("action"), onFailure: { error in
                 Task { @MainActor in
                     _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push,
                         isCurrent: { store.canPresentAuthentication(for: prompt.repository) }) { retry in
                         if retry.requiresFreshForcePushPreparation {
-                            executeToolbarPush(prompt.repository, credential: retry.credential, saveCredential: retry.saveCredential)
+                            executeToolbarPush(prompt.repository, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                         } else {
-                            runToolbarForcePush(prompt, credential: retry.credential, saveCredential: retry.saveCredential)
+                            runToolbarForcePush(prompt, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                         }
                     }
                 }
@@ -727,13 +727,13 @@ struct MainWindow: View {
                 _ = try await authentication.perform(with: credential) {
                     try await active.forcePush(prompt.preview, credential: credential) { _ in }
                 }
-                await saveToolbarCredentialAfterSuccess(credential, requested: shouldSaveCredential, repository: active, operation: .push)
+                await saveToolbarCredentialAfterSuccess(credential, target: saveTarget, repository: active, operation: .push)
             }
         }
     }
-    private func saveToolbarCredentialAfterSuccess(_ credential: NetworkCredential?, requested: Bool, repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async {
-        guard requested, let credential else { return }
-        do { try await authentication.save(credential, for: repository, operation: operation, remoteName: remoteName) }
+    private func saveToolbarCredentialAfterSuccess(_ credential: NetworkCredential?, target: RemoteAuthenticationTarget?, repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async {
+        guard let target, let credential else { return }
+        do { try await authentication.save(credential, for: repository, operation: operation, remoteName: remoteName, expected: target) }
         catch {
             guard store.repository === repository else { return }
             store.error = OperationFailure.message(error, repository: repository.url)
@@ -1268,7 +1268,7 @@ extension MainWindow {
             if let stash = store.stashes.first(where: { $0.ref == value }) { dropStashes([stash]) }
         }
     }
-    private func executeRemoteBranchDeletion(_ repository: GitRepository, reference: String, credential supplied: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func executeRemoteBranchDeletion(_ repository: GitRepository, reference: String, credential supplied: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === repository, !store.isBusy else { return }
         Task { @MainActor in
             do {
@@ -1281,12 +1281,12 @@ extension MainWindow {
                         guard store.repository === repository else { return }
                         _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push, remoteName: target.remote,
                             isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
-                            executeRemoteBranchDeletion(repository, reference: reference, credential: retry.credential, saveCredential: retry.saveCredential)
+                            executeRemoteBranchDeletion(repository, reference: reference, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                         }
                     }
                 }) { active in
                     try await authentication.perform(with: credential) { try await active.deleteRemoteBranch(reference: reference, credential: credential) }
-                    if saveCredential, let credential { try await authentication.save(credential, for: active, operation: .push, remoteName: target.remote) }
+                    await saveToolbarCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: active, operation: .push, remoteName: target.remote)
                 }
             } catch { if store.repository === repository { store.report(error) } }
         }
