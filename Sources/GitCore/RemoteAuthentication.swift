@@ -65,6 +65,13 @@ public struct RemoteEndpoint: Equatable, Hashable, Sendable {
         return RemoteEndpoint(transport: .ssh, host: host, port: 22, username: username, remoteURL: value)
     }
 
+    static func authenticated(_ value: String) throws -> RemoteEndpoint {
+        guard let endpoint = parse(value) else {
+            throw GitError("The configured remote does not use HTTPS or SSH authentication.")
+        }
+        return endpoint
+    }
+
     private static func validField(_ value: String) -> Bool {
         !value.isEmpty && !value.contains(where: { $0.isWhitespace || $0 == "\0" || $0 == "/" || $0 == "\\" })
     }
@@ -192,7 +199,7 @@ public extension GitRepository {
         guard let remote else { throw GitError("Cannot resolve a single configured remote for authentication.") }
         let arguments = ["remote", "get-url"] + (push ? ["--push"] : []) + [remote]
         let effectiveURL = try await GitProcess.run(at: url, arguments: arguments).text.trimmingCharacters(in: .newlines)
-        guard let endpoint = RemoteEndpoint.parse(effectiveURL) else { throw GitError("The configured remote does not use HTTPS or SSH authentication.") }
+        let endpoint = try RemoteEndpoint.authenticated(effectiveURL)
         let usesPushURL: Bool
         if push {
             let configured = try await GitProcess.run(at: url, arguments: ["config", "--get-all", "remote." + remote + ".pushurl"], allowedCodes: [0, 1])

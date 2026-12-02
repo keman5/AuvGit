@@ -36,25 +36,29 @@ public extension GitRepository {
 
     func deleteRemoteBranch(reference: String, credential: NetworkCredential? = nil) async throws {
         let target = try await remoteBranchDestination(reference)
-        let urls = try await workflowRead(["remote", "get-url", "--push", "--all", target.remote]).split(separator: "\n")
-        guard urls.count == 1 else { throw GitError("Remote branch deletion requires a single push URL") }
+        let endpointArguments = ["remote", "get-url", "--push", "--all", target.remote]
+        let urls = try await workflowRead(endpointArguments).split(separator: "\n")
+        guard urls.count == 1, let endpoint = urls.first else { throw GitError("Remote branch deletion requires a single push URL") }
         let hash = try await workflowRevision(reference)
+        let changedMessage = "Remote branch changed; fetch updates and confirm deletion again"
         // Query the push endpoint: fetch and push URLs may refer to different servers.
         _ = try await NetworkAuthentication.withCredential(credential, endpoint: {
-            try await remoteAuthenticationTarget(for: .push, remoteName: target.remote).endpoint
+            try RemoteEndpoint.authenticated(String(endpoint))
         }) { authentication in
             let advertised = try await GitProcess.run(at: url, arguments: authentication.arguments +
-                ["ls-remote", "--refs", "--", String(urls[0]), target.branch],
+                ["ls-remote", "--refs", "--", String(endpoint), target.branch],
                 environmentOverrides: authentication.environment)
             let serverHash = advertised.text.split(separator: "\n").compactMap { line -> String? in
                 let fields = line.split(whereSeparator: { $0.isWhitespace })
                 return fields.count == 2 && fields[1] == target.branch ? String(fields[0]) : nil
             }.first
+            let currentURLs = try? await workflowRead(endpointArguments).split(separator: "\n")
+            try Task.checkCancellation()
+            guard currentURLs == urls else { throw GitError(changedMessage) }
             if serverHash == nil {
                 // Already deleted on the server. Remove only the unchanged local tracking ref.
                 return try await GitProcess.run(at: url, arguments: ["update-ref", "--no-deref", "-d", reference, hash])
             }
-            let changedMessage = "Remote branch changed; fetch updates and confirm deletion again"
             guard serverHash == hash else { throw GitError(changedMessage) }
             // Keep the lease: a commit can still arrive between this read and the push.
             do {

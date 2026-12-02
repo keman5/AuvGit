@@ -251,7 +251,7 @@ private extension GitRepository {
                           credential: NetworkCredential?, allowedCodes: Set<Int32> = [0],
                           progress: (@Sendable (String) -> Void)? = nil) async throws -> GitOutput {
         return try await NetworkAuthentication.withCredential(credential, endpoint: {
-            if let endpoint, let parsed = RemoteEndpoint.parse(endpoint) { return parsed }
+            if let endpoint { return try RemoteEndpoint.authenticated(endpoint) }
             return try await remoteAuthenticationTarget(for: operation).endpoint
         }) { authentication in
             try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
