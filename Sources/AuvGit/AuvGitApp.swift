@@ -149,15 +149,13 @@ final class RepositoryStore: ObservableObject {
     private var lastAutomaticRefresh = Date.distantPast
     private var activationTask: Task<Void, Never>?
     private var activationVersion = UUID()
-    private let sessionKey = "repositorySession.v1"
     private var session = RepositorySession()
+    private var sessionPersistence = RepositorySessionPersistence()
     private var sessionObserver: AnyCancellable?
     private var commandObserver: AnyCancellable?
     private var failureObserver: AnyCancellable?
-    private var lastSavedSession: Data?
-    private var lastPersistedSession: RepositorySession?
     private let sessionSaveRequests = PassthroughSubject<Void, Never>()
-    private(set) var sessionEncodingCount = 0
+    var sessionEncodingCount: Int { sessionPersistence.encodingCount }
     var isRestoringViewState = false
     let followsCurrentBranch: Bool
     private let usesCheckedHistoryScope: Bool
@@ -198,10 +196,8 @@ final class RepositoryStore: ObservableObject {
                 if self.commandLog.count > 300 { self.commandLog.removeLast(self.commandLog.count - 300) }
             }
         guard persistsSession else { return }
-        let recovery = RepositorySession.recover(primary: UserDefaults.standard.data(forKey: sessionKey), backup: UserDefaults.standard.data(forKey: sessionKey + ".backup"))
-        session = recovery.session; openRepositories = AuvGitPreferences.restoreRepositories ? session.openRepositories : []; lastSavedSession = recovery.source
-        lastPersistedSession = recovery.source == nil ? nil : recovery.session
-        if let corrupt = recovery.corruptPrimary { UserDefaults.standard.set(corrupt, forKey: sessionKey + ".corrupt") }
+        session = sessionPersistence.restore()
+        openRepositories = AuvGitPreferences.restoreRepositories ? session.openRepositories : []
         sessionObserver = Publishers.Merge(sessionChanges, sessionSaveRequests.eraseToAnyPublisher())
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main).sink { [weak self] _ in self?.flushSession() }
     }
@@ -269,18 +265,11 @@ final class RepositoryStore: ObservableObject {
             }
             session.openRepositories = Array(Set(workspaceProjects.sessions.flatMap(\.openRepositories))).sorted()
             session.activeRepository = workspaceProjects.active.repositoryURL?.path
-            persistSessionIfChanged()
-            return
+        } else {
+            session.openRepositories = openRepositories
+            session.activeRepository = repositoryURL?.path ?? (openRepositories.isEmpty ? nil : session.activeRepository)
         }
-        session.openRepositories = openRepositories; session.activeRepository = repositoryURL?.path ?? (openRepositories.isEmpty ? nil : session.activeRepository)
-        persistSessionIfChanged()
-    }
-    private func persistSessionIfChanged() {
-        guard lastPersistedSession != session else { return }
-        sessionEncodingCount += 1
-        guard let data = try? session.encoded() else { return }
-        if let previous = lastSavedSession, previous != data { UserDefaults.standard.set(previous, forKey: sessionKey + ".backup") }
-        UserDefaults.standard.set(data, forKey: sessionKey); lastSavedSession = data; lastPersistedSession = session
+        sessionPersistence.save(session)
     }
     private func applyViewState(_ value: RepositoryViewState) {
         commitMessage = value.commitMessage; amend = value.amend; historySearch = value.historySearch; historyAuthor = value.historyAuthor
@@ -627,8 +616,8 @@ final class RepositoryStore: ObservableObject {
     }
     func clearSessionDrafts() {
         session.repositories = [:]; commitMessage = ""; amend = false
-        for suffix in ["", ".backup", ".corrupt"] { UserDefaults.standard.removeObject(forKey: sessionKey + suffix) }
-        lastSavedSession = nil; lastPersistedSession = nil; flushSession()
+        sessionPersistence.clear()
+        flushSession()
     }
     func chooseRepository() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
