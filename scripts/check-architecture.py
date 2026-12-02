@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check desktop and plugin dependency and source-control boundaries."""
+from graphlib import CycleError, TopologicalSorter
 import json
 from pathlib import Path
 import re
@@ -15,6 +16,32 @@ UI_DEPENDENCIES = {"GitCore", "AuvGitLocalization", "SwiftTerm"}
 SWIFT_IMPORT = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*import\s+"
                           r"(?:(?:class|enum|func|let|protocol|struct|typealias|var)\s+)?(\w+)")
 PLUGIN_IMPORT = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?)['"](\.{1,2}/[^'"]+)['"]""")
+
+
+def plugin_violations(plugin):
+    plugin = plugin.resolve()
+    roots = [plugin / name for name in ("src", "ui")]
+    modules = sorted(source for root in roots for source in root.rglob("*.mjs"))
+    dependencies = {
+        module: {
+            (module.parent / match[1]).resolve()
+            for match in PLUGIN_IMPORT.finditer(module.read_text())
+        }
+        for module in modules
+    }
+    for module, imports in dependencies.items():
+        for other_root in roots:
+            if module.is_relative_to(other_root):
+                continue
+            for imported in sorted(imports):
+                if imported.is_relative_to(other_root):
+                    yield f"{module.relative_to(plugin)} imports {imported.relative_to(plugin)} across the MCP boundary"
+    graph = {module: sorted(imports & dependencies.keys()) for module, imports in dependencies.items()}
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        cycle = " -> ".join(str(module.relative_to(plugin)) for module in error.args[1])
+        yield f"Plugin import cycle: {cycle}"
 
 
 def check():
@@ -42,14 +69,7 @@ def check():
                 if match and match[1] not in permitted:
                     yield f"{source.relative_to(ROOT)}:{number} imports {match[1]} outside the {name} boundary"
 
-    plugin = ROOT / "plugins" / "auvgit"
-    for source_name, other_name in [("ui", "src"), ("src", "ui")]:
-        other = (plugin / other_name).resolve()
-        for source in (plugin / source_name).rglob("*.mjs"):
-            for match in PLUGIN_IMPORT.finditer(source.read_text()):
-                imported = (source.parent / match[1]).resolve()
-                if imported.is_relative_to(other):
-                    yield f"{source.relative_to(ROOT)} imports {match[1]} across the MCP boundary"
+    yield from plugin_violations(ROOT / "plugins" / "auvgit")
 
 
 if __name__ == "__main__":
