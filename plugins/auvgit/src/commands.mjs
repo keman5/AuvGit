@@ -1,8 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { configFile, writeConfig } from './config.mjs';
 import { exclusive, status } from './git.mjs';
 
 const defaults = [
@@ -13,10 +12,10 @@ const defaults = [
 const jobs = new Map();
 const pending = new Set();
 const digest = value => createHash('sha256').update(value).digest('hex');
-const configFile = repo => path.join(process.env.AUVGIT_CONFIG_DIR || path.join(homedir(), '.config', 'auvgit'), digest(repo) + '.json');
+const commandFile = repo => configFile(digest(repo) + '.json');
 export async function commands(repo) {
   let raw = '[]';
-  try { raw = await readFile(configFile(repo), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try { raw = await readFile(commandFile(repo), 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const custom = JSON.parse(raw);
   if (!Array.isArray(custom)) throw new Error('命令配置损坏，请检查 AuvGit 用户配置。');
   return { commands: [...defaults, ...custom], revision: digest(raw) };
@@ -37,9 +36,7 @@ export async function configureCommand(repo, { revision, id, label, command, rem
       if (id) custom[custom.findIndex(item => item.id === id)] = item; else custom.push(item);
       if (custom.length > 20) throw new Error('每个仓库最多 20 个自定义按钮。');
     }
-    const file = configFile(repo); await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temp = file + '.' + randomUUID();
-    await writeFile(temp, JSON.stringify(custom, null, 2) + '\n', { mode: 0o600 }); await rename(temp, file);
+    await writeConfig(commandFile(repo), JSON.stringify(custom, null, 2) + '\n');
     return commands(repo);
   });
 }

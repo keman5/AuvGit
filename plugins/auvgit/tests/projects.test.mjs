@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, realpath, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, realpath, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { git } from '../src/git.mjs';
@@ -18,6 +18,7 @@ test('project catalog paginates, preserves labels, caches offline, restores hist
  const catalog=await projectCatalog([],{fetchProjects});
  assert.equal(catalog.projects.length,3);assert.equal(catalog.projects[0].name,'自定义名称');assert.equal(catalog.projects[2].available,false);
  await rememberProject(b,'Beta');
+ assert.equal((await stat(path.join(parent,'settings/workspace.json'))).mode & 0o777, 0o600);
  const offline=await projectCatalog([],{fetchProjects:async()=>{throw Error('offline');}});
  assert.equal(offline.projects.length,3);assert.equal(offline.lastRepo,b);assert.ok(offline.catalogWarning);
  assert.equal((await selectOpeningRepository({needsRepository:true},offline)).repo,b);
