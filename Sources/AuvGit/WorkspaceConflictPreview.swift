@@ -39,7 +39,7 @@ final class WorkspaceConflictEdits: ObservableObject {
         errors[file] = nil
     }
 
-    func save(_ snapshot: FileComparisonSnapshot, repository: GitRepository, reload: () async -> Void) async {
+    func save(_ snapshot: FileComparisonSnapshot, repository: GitRepository, didSave: () async -> Void) async {
         let file = repository.url.appendingPathComponent(snapshot.path)
         guard let draft = drafts[file], !isSaving(file) else { return }
         saving.insert(file)
@@ -56,9 +56,8 @@ final class WorkspaceConflictEdits: ObservableObject {
             let format = source?.data.map { ComparisonTextDecoder.format(of: $0) }
             _ = try await repository.saveWorktree(path: snapshot.path, text: draft.text, expected: original.worktree,
                 format: format, newFileMode: source?.gitMode)
-            await reload()
+            await didSave()
             drafts[file] = nil
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
         } catch {
             errors[file] = compareText(OperationFailure.message(error, repository: repository.url))
         }
@@ -70,7 +69,7 @@ struct WorkspaceConflictPreview: View {
     let repository: GitRepository
     @ObservedObject var edits: WorkspaceConflictEdits
     let permitsEditing: Bool
-    let reload: () async -> Void
+    let didSave: () async -> Void
     var onOpenEditorSearch: ((ComparisonSearchOptions, String) -> Void)? = nil
     var onOpenEditorLine: ((String, Int) -> Void)? = nil
     @StateObject private var blockCache = WorkspaceConflictBlockCache()
@@ -110,7 +109,7 @@ struct WorkspaceConflictPreview: View {
 
     private func save() {
         guard canSave else { return }
-        Task { await edits.save(snapshot, repository: repository, reload: reload) }
+        Task { await edits.save(snapshot, repository: repository, didSave: didSave) }
     }
     private var searchError: String? {
         if case .failure = ComparisonSearch.matches(in: "", options: searchOptions) { return comparisonSearchText("Invalid regular expression") }

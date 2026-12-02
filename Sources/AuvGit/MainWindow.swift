@@ -847,9 +847,11 @@ struct MainWindow: View {
             if let snapshot = store.conflictPreview, let repository = store.repository {
                 WorkspaceConflictPreview(snapshot: snapshot, repository: repository, edits: conflictEdits,
                     permitsEditing: !store.isBusy && store.canMutateDisplayedDiff && store.selectedFile?.path == snapshot.path,
-                    reload: {
-                        guard store.repository === repository, store.selectedFile?.path == snapshot.path else { return }
-                        await store.loadDiff()
+                    didSave: {
+                        if store.repository === repository {
+                            await store.refreshAfterRepositoryChange(at: repository.url)
+                        }
+                        store.notifyRepositoryChange(repository)
                     }, onOpenEditorSearch: { options, replacement in
                     guard !store.isBusy, store.canMutateDisplayedDiff, store.selectedFile?.path == snapshot.path, let repository = store.repository else { return }
                     ComparePresenter.show(title: (snapshot.path as NSString).lastPathComponent, repository: repository,

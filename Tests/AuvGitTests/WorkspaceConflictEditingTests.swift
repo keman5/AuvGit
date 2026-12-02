@@ -49,7 +49,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let edits = WorkspaceConflictEdits()
         _ = NSApplication.shared
         let host = NSHostingView(rootView: WorkspaceConflictPreview(snapshot: snapshot, repository: repository,
-            edits: edits, permitsEditing: store.canMutateDisplayedDiff, reload: { await store.loadDiff() }))
+            edits: edits, permitsEditing: store.canMutateDisplayedDiff, didSave: {}))
         host.frame = NSRect(x: 0, y: 0, width: 900, height: 350)
         host.layoutSubtreeIfNeeded()
         let panes = textViews(in: host).compactMap { $0 as? ComparisonTextView }
@@ -60,7 +60,9 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "merged by typing\n")
         XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
 
-        await edits.save(snapshot, repository: repository, reload: { await store.loadDiff() })
+        await edits.save(snapshot, repository: repository, didSave: {
+            await store.refreshAfterRepositoryChange(at: repository.url)
+        })
         let saved = try await repository.fileComparison(path: snapshot.path)
         XCTAssertEqual(saved.worktree.text, "merged by typing\n")
         XCTAssertEqual(store.conflictPreview?.worktree.text, "merged by typing\n")
@@ -79,7 +81,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         edits.edit("local draft\n", file: file, snapshot: snapshot)
         try Data("external edit\n".utf8).write(to: file)
 
-        await edits.save(snapshot, repository: repository, reload: { XCTFail("File must not have been saved") })
+        await edits.save(snapshot, repository: repository, didSave: { XCTFail("File must not have been saved") })
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external edit\n")
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
@@ -104,7 +106,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(changed.theirs?.objectID, ours)
         XCTAssertEqual(changed.status, snapshot.status)
 
-        await edits.save(snapshot, repository: repository, reload: { XCTFail("File must not have been saved") })
+        await edits.save(snapshot, repository: repository, didSave: { XCTFail("File must not have been saved") })
         XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
