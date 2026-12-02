@@ -296,9 +296,8 @@ struct NetworkOperationsView: View {
         store.isBusy = true; events = []; output = ""; previewReady = false
         task = Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else { credential = await authentication.savedCredential(for: repository, operation: operation) }
+            let credential = await authentication.credential(for: repository, operation: operation,
+                                                             preferring: suppliedCredential)
             var repositoryChanged = false
             do { try await authentication.perform(with: credential) { try await GitCommandLog.$operationID.withValue(operationID) { try await GitCommandLog.$userInitiated.withValue(true) { try await GitCommandLog.$progress.withValue(progress) {
                 let identity = try await repository.networkPreviewIdentity()
@@ -378,10 +377,8 @@ struct NetworkOperationsView: View {
         store.isBusy = true; store.error = nil; events = []
         task = Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else if let promptCredential = prompt.credential { credential = promptCredential }
-            else { credential = await authentication.savedCredential(for: prompt.repository, operation: .push) }
+            let credential = await authentication.credential(for: prompt.repository, operation: .push,
+                                                             preferring: suppliedCredential ?? prompt.credential)
             let shouldSaveCredential = suppliedCredential == nil ? prompt.saveCredential : saveCredential
             var repositoryChanged = false
             do {

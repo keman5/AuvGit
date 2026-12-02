@@ -151,4 +151,38 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         XCTAssertTrue(context.acceptsMigratedPushIdentity)
         XCTAssertTrue(context.requiresFreshForcePushPreparation)
     }
+
+    @MainActor
+    func testFirstPushDispatchUsesChosenBranchAndReportsCompletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = root.appendingPathComponent("local")
+        let remote = root.appendingPathComponent("remote.git")
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: local, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: remote, arguments: ["init", "--bare"])
+        _ = try await GitProcess.run(at: local, arguments: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Initial"])
+        _ = try await GitProcess.run(at: local, arguments: ["remote", "add", "chosen", remote.path])
+        let repository = GitRepository(url: local)
+        let pending = try await repository.firstPushRequest()
+        let prompt = FirstBranchPushPrompt(repository: repository, request: try XCTUnwrap(pending))
+        let store = RepositoryStore(persistsSession: false)
+        store.repository = repository
+        store.repositoryURL = repository.url
+        defer { store.closeTransientSession() }
+        let pushed = expectation(description: "First push completed")
+        let authentication = RemoteAuthenticationCoordinator()
+
+        store.submitFirstBranchPush(prompt, remote: "chosen", branch: "review/selected", authentication: authentication, onError: {
+            XCTAssertNil($0)
+        }, onSuccess: { pushed.fulfill() })
+
+        await fulfillment(of: [pushed], timeout: 5)
+        let revision = try await GitRepository(url: remote).workflowRevision("refs/heads/review/selected")
+        let branches = try await repository.branches()
+        XCTAssertEqual(revision, prompt.request.commit)
+        XCTAssertEqual(branches.first(where: \.isCurrent)?.upstream, "chosen/review/selected")
+    }
 }

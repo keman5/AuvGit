@@ -1307,7 +1307,7 @@ final class RepositoryStore: ObservableObject {
                         let remotes = (try await repo.workflowRead(["remote"])).split(separator: "\n").map(String.init)
                         var credentials: [String: NetworkCredential] = [:]
                         for remote in remotes {
-                            credentials[remote] = await authentication.savedCredential(for: repo, operation: .fetch, remoteName: remote)
+                            credentials[remote] = await authentication.credential(for: repo, operation: .fetch, remoteName: remote)
                         }
                         try await repo.backgroundFetch(credentialsByRemote: credentials)
                         nextRemoteSync[path] = Date().addingTimeInterval(Double.random(in: 90...150))

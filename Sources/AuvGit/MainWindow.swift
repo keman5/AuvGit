@@ -479,7 +479,7 @@ struct MainWindow: View {
         .auvGitSheet(item: $firstPushPrompt, focusesOnPresentation: false) { prompt in
             FirstBranchPushSheet(store: store, prompt: prompt, close: { firstPushPrompt = nil }, submit: { remote, branch in
                 firstPushPrompt = nil
-                runFirstBranchPush(prompt, remote: remote, branch: branch)
+                store.submitFirstBranchPush(prompt, remote: remote, branch: branch, authentication: authentication)
             })
         }
         .auvGitSheet(isPresented: Binding(get: { trackingBranch != nil }, set: { if !$0 { trackingBranch = nil; trackingRepository = nil } }), onDismiss: { trackingRepository = nil }) {
@@ -531,7 +531,7 @@ struct MainWindow: View {
                 else { runToolbarNetwork(operation) }
             }, submitFirstPush: { prompt, remote, branch in
                 showNetwork = false
-                runFirstBranchPush(prompt, remote: remote, branch: branch)
+                store.submitFirstBranchPush(prompt, remote: remote, branch: branch, authentication: authentication)
             }, submitForcePush: { prompt in
                 showNetwork = false
                 runToolbarForcePush(prompt)
@@ -595,9 +595,8 @@ struct MainWindow: View {
     private func runToolbarNetwork(_ operation: NetworkOperation, remoteName: String? = nil, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
         guard let repository = store.repository, !store.isBusy else { return }
         Task { @MainActor in
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else { credential = await authentication.savedCredential(for: repository, operation: operation, remoteName: remoteName) }
+            let credential = await authentication.credential(for: repository, operation: operation, remoteName: remoteName,
+                                                             preferring: suppliedCredential)
             guard store.repository === repository, !store.isBusy else { return }
             let name = operation == .pull ? "Pull" : "Fetch"
             store.operation(name, onFailure: { error in
@@ -630,33 +629,6 @@ struct MainWindow: View {
             }
         }
     }
-    private func runFirstBranchPush(_ prompt: FirstBranchPushPrompt, remote: String, branch: String,
-                                    credential supplied: NetworkCredential? = nil, save: Bool = false) {
-        let repository = prompt.repository
-        guard store.repository === repository, !store.isBusy else { return }
-        Task { @MainActor in
-            let credential: NetworkCredential?
-            if let supplied { credential = supplied }
-            else { credential = await authentication.savedCredential(for: repository, operation: .push, remoteName: remote) }
-            guard store.repository === repository, !store.isBusy else { return }
-            store.operation("Push", onFailure: { failure in
-                Task { @MainActor in
-                    guard store.repository === repository else { return }
-                    _ = await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: remote) { retry in
-                        runFirstBranchPush(prompt, remote: remote, branch: branch, credential: retry.credential, save: retry.saveCredential)
-                    }
-                }
-            }) { active in
-                try await authentication.perform(with: credential) {
-                    try await active.pushFirstBranch(prompt.request, remote: remote, remoteBranch: branch, credential: credential)
-                }
-                if save, let credential {
-                    do { try await authentication.save(credential, for: active, operation: .push, remoteName: remote) }
-                    catch { store.report(error) }
-                }
-            }
-        }
-    }
     private func prepareToolbarPush() {
         guard let repository = store.repository, !store.isBusy else { return }
         Task { @MainActor in
@@ -676,9 +648,8 @@ struct MainWindow: View {
     private func executeToolbarPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
         guard store.repository === repository, !store.isBusy else { return }
         Task { @MainActor in
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else { credential = await authentication.savedCredential(for: repository, operation: .push) }
+            let credential = await authentication.credential(for: repository, operation: .push,
+                                                             preferring: suppliedCredential)
             guard store.repository === repository, !store.isBusy else { return }
             store.operation("Push", onFailure: { error in
                 if ForcePushRejection.isNonFastForward(error), store.repository === repository {
@@ -711,9 +682,8 @@ struct MainWindow: View {
     private func prepareRejectedPush(_ repository: GitRepository, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
         guard store.repository === repository, !store.isBusy else { return }
         Task { @MainActor in
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else { credential = await authentication.savedCredential(for: repository, operation: .push) }
+            let credential = await authentication.credential(for: repository, operation: .push,
+                                                             preferring: suppliedCredential)
             guard store.repository === repository, !store.isBusy else { return }
             store.operation("Push preview", onFailure: { error in
                 Task { @MainActor in
@@ -735,10 +705,8 @@ struct MainWindow: View {
     private func runToolbarForcePush(_ prompt: ForcePushPrompt, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
         guard store.repository === prompt.repository, !store.isBusy else { return }
         Task { @MainActor in
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else if let promptCredential = prompt.credential { credential = promptCredential }
-            else { credential = await authentication.savedCredential(for: prompt.repository, operation: .push) }
+            let credential = await authentication.credential(for: prompt.repository, operation: .push,
+                                                             preferring: suppliedCredential ?? prompt.credential)
             let shouldSaveCredential = suppliedCredential == nil ? prompt.saveCredential : saveCredential
             guard store.repository === prompt.repository, !store.isBusy else { return }
             store.operation(forcePushText("action"), onFailure: { error in
@@ -1301,9 +1269,8 @@ extension MainWindow {
         Task { @MainActor in
             do {
                 let target = try await repository.remoteBranchDestination(reference)
-                let credential: NetworkCredential?
-                if let supplied { credential = supplied }
-                else { credential = await authentication.savedCredential(for: repository, operation: .push, remoteName: target.remote) }
+                let credential = await authentication.credential(for: repository, operation: .push, remoteName: target.remote,
+                                                                 preferring: supplied)
                 guard store.repository === repository, !store.isBusy else { return }
                 store.operation(sidebarRefinementText("Delete Remote Branch…"), onFailure: { error in
                     Task { @MainActor in

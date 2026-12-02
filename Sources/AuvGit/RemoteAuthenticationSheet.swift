@@ -122,7 +122,9 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
 
     init(credentials: RemoteCredentialStore = .shared) { self.credentials = credentials }
 
-    func savedCredential(for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async -> NetworkCredential? {
+    func credential(for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil,
+                    preferring supplied: NetworkCredential? = nil) async -> NetworkCredential? {
+        if let supplied { return supplied }
         guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName) else { return nil }
         let username = credentials.preferredUsername(for: target.endpoint) ?? target.endpoint.username
         guard let username else { return nil }
