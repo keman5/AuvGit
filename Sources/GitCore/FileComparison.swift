@@ -98,13 +98,8 @@ private func decodeContent(_ data: Data, reason: String? = nil) -> FileRevisionC
 }
 
 extension GitRepository {
-    private func validateComparisonPath(_ path: String) throws {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !parts.contains(".."), !parts.contains("."), !parts.contains(""), !parts.contains(where: { $0.lowercased() == ".git" }), !path.contains("\0") else { throw GitError("Invalid repository file path.") }
-    }
     private func comparisonURL(_ path: String) throws -> URL {
-        try validateComparisonPath(path)
-        let parts = path.split(separator: "/")
+        let parts = try RepositoryFilePath.components(path)
         var current = url
         for part in parts.dropLast() {
             current.appendPathComponent(String(part))
@@ -200,7 +195,7 @@ extension GitRepository {
         switch target {
         case let .worktree(value, _), let .staged(value), let .commit(_, value), let .between(_, _, value, _): path = value
         }
-        try validateComparisonPath(path)
+        try RepositoryFilePath.components(path)
         let file = url.appendingPathComponent(path)
         var raw: String?
         if case .worktree = target,
@@ -245,14 +240,14 @@ extension GitRepository {
             let right = try await indexComparisonContent(path: path)
             return FileComparisonSnapshot(path: path, head: left, index: left, worktree: right, base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .between(from, to, path, originalPath):
-            try validateComparisonPath(path)
-            if let originalPath { try validateComparisonPath(originalPath) }
+            try RepositoryFilePath.components(path)
+            if let originalPath { try RepositoryFilePath.components(originalPath) }
             let left = try await historyComparisonContent(endpoint: from, path: originalPath ?? path)
             let right = try await historyComparisonContent(endpoint: to, path: path)
             return FileComparisonSnapshot(path: path, head: left, index: left, worktree: right, base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .commit(hash, path):
             // Git object reads do not traverse the current filesystem path.
-            try validateComparisonPath(path)
+            try RepositoryFilePath.components(path)
             let revision = try await workflowRevision(hash)
             let parent = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", revision + "^"], allowedCodes: [0, 128])
             let original = try await commitFiles(hash: revision).first(where: { $0.path == path })?.originalPath ?? path
@@ -262,7 +257,7 @@ extension GitRepository {
         }
     }
     public func historyComparisonContent(endpoint: HistoryEndpoint, path: String) async throws -> FileRevisionContent {
-        try validateComparisonPath(path)
+        try RepositoryFilePath.components(path)
         switch endpoint {
         case let .commit(hash): return try await treeComparisonContent(revision: try await workflowRevision(hash), path: path)
         case .index: return try await indexComparisonContent(path: path)

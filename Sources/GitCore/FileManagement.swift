@@ -17,8 +17,7 @@ public struct WorkspaceFileNode: Identifiable, Sendable, Codable {
 
 extension GitRepository {
     private func managedURL(_ path: String, allowMissing: Bool = false) throws -> URL {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !parts.contains(""), !parts.contains("."), !parts.contains(".."), !parts.contains(where: { $0.lowercased() == ".git" }), !path.contains("\0") else { throw GitError("Invalid repository file path.") }
+        let parts = try RepositoryFilePath.components(path)
         var file = url
         for (index, part) in parts.enumerated() {
             file.appendPathComponent(String(part))
@@ -51,10 +50,8 @@ extension GitRepository {
         for path in Set(paths).sorted() {
             guard let file = entries[path], file.isUnstaged || file.isConflict else { throw GitError("Cannot discard this worktree path: " + path) }
             if file.isUntracked {
-                let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-                guard !path.isEmpty, !path.hasPrefix("/"), !parts.contains(""), !parts.contains("."),
-                      !parts.contains(".."), !parts.contains(where: { $0.lowercased() == ".git" }),
-                      !path.contains("\0"), let name = parts.last else { throw GitError("Invalid repository file path.") }
+                let parts = try RepositoryFilePath.components(path)
+                guard let name = parts.last else { throw GitError("Invalid repository file path.") }
                 let parent = parts.dropLast().joined(separator: "/")
                 let leaf = (parent.isEmpty ? url : try managedURL(parent)).appendingPathComponent(String(name))
                 let attributes = try FileManager.default.attributesOfItem(atPath: leaf.path)

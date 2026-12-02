@@ -170,8 +170,7 @@ extension GitRepository {
         }
     }
     public func streamingWorktree(path: String) throws -> StreamingTextFile {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git" }) else { throw GitError("Invalid repository file path.") }
+        let parts = try RepositoryFilePath.components(path)
         var file = url
         for part in parts {
             file.appendPathComponent(String(part))
@@ -185,8 +184,7 @@ extension GitRepository {
 public enum StreamingRevision: String, CaseIterable, Sendable { case worktree, head, index, base, ours, theirs }
 extension GitRepository {
     private func streamingBlob(path: String, revision: StreamingRevision) async throws -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git" }) else { throw GitError("Invalid repository file path.") }
+        try RepositoryFilePath.components(path)
         let listing: GitOutput
         if revision == .head {
             let head = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
