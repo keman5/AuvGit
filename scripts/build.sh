@@ -126,12 +126,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>2</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string><string>zh-Hant</string><string>ja</string></array>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-python3 - "$APP/Contents/Info.plist" /Applications/AuvGit.app/Contents/Info.plist <<'PYTHON'
+python3 - "$APP/Contents/Info.plist" /Applications/AuvGit.app/Contents/Info.plist "$RESOURCE_BUNDLE" <<'PYTHON'
 import pathlib
 import plistlib
 import sys
@@ -139,6 +138,12 @@ import sys
 output = pathlib.Path(sys.argv[1])
 with output.open('rb') as stream:
     info = plistlib.load(stream)
+resources = pathlib.Path("Sources/AuvGitLocalization/Resources")
+locales = sorted(directory.stem for directory in resources.glob("*.lproj") if directory.is_dir())
+shipped = {directory.stem.lower() for directory in pathlib.Path(sys.argv[3]).glob("*.lproj") if directory.is_dir()}
+if {locale.lower() for locale in locales} != shipped:
+    raise SystemExit("Packaged language resources do not match the source manifest")
+info["CFBundleLocalizations"] = locales
 installed = pathlib.Path(sys.argv[2])
 if installed.is_file():
     with installed.open('rb') as stream:

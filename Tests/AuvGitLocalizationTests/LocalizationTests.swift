@@ -3,7 +3,14 @@ import Foundation
 @testable import AuvGitLocalization
 
 final class LocalizationTests: XCTestCase {
-    private let languages = ["en", "zh-Hans", "zh-Hant", "ja"]
+    private let languages = AppLanguage.allCases.filter { $0 != .system }.map(\.rawValue)
+
+    func testLanguagesMatchPackagedResourceDirectories() throws {
+        let root = L10n.resourceBundle.resourceURL ?? L10n.resourceBundle.bundleURL
+        let directories = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        let bundled = directories.filter { $0.pathExtension == "lproj" }.map { $0.deletingPathExtension().lastPathComponent.lowercased() }
+        XCTAssertEqual(Set(bundled), Set(languages.map { $0.lowercased() }))
+    }
 
     func testCloneConfirmationMessagesUseTheWorkflowTable() throws {
         let messages = [

@@ -8,7 +8,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 resources = root / 'Sources/AuvGitLocalization/Resources'
-locales = ('en', 'zh-Hans', 'zh-Hant', 'ja')
+locales = sorted(directory.stem for directory in resources.glob('*.lproj') if directory.is_dir())
+assert 'en' in locales, 'Missing English source resources'
 def table(locale, name):
     path = resources / (locale + '.lproj') / (name + '.strings')
     return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', str(path)]))
@@ -44,6 +45,9 @@ for name, original in all_tables.items():
                 pattern = r'%(?:([1-9]\d*)\$)?[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?((?:hh|ll|[hljztL])?[@diuoxXfFeEgGaAcCsSp])'
                 return Counter(match.group(2) for match in re.finditer(pattern, text.replace('%%', '')))
             assert placeholders(value) == placeholders(translated[key]), f'{locale}/{name}/{key}: placeholder mismatch'
+for locale in locales:
+    tables = {path.stem for path in (resources / (locale + '.lproj')).glob('*.strings')}
+    assert tables == all_tables.keys(), f'{locale}: table mismatch'
 # Helpers shared across UI files must be checked at every static call site.
 # A literal key must end the argument; concatenated prefixes are dynamic keys.
 for path in (root / 'Sources/AuvGit').glob('*.swift'):
