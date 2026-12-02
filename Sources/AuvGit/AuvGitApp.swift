@@ -238,6 +238,8 @@ final class RepositoryStore: ObservableObject {
         openRepositories.removeAll { $0 == path }
         guard repositoryURL?.path == path else { flushSession(); return }
         cancelAutomaticRefresh()
+        refreshGate.invalidate()
+        repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
         historyTask?.cancel(); detailTask?.cancel(); diffTask?.cancel()
         fileObserver = nil; filesystemRefresh?.cancel(); repository = nil; repositoryURL = nil
         files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; commitFiles = []; selectedPaths = []; selectedCommit = nil; selectedCommitPath = nil

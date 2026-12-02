@@ -5,6 +5,26 @@ import Combine
 
 @MainActor
 final class RepositoryQuietRefreshTests: XCTestCase {
+    func testClosingRepositoryDuringRefreshCannotRestoreItsBranches() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for arguments in [["init", "-b", "main"], ["config", "user.name", "Test"],
+                          ["config", "user.email", "test@example.invalid"], ["commit", "--allow-empty", "-m", "Fixture"]] {
+            _ = try await GitProcess.run(at: root, arguments: arguments)
+        }
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        let opened = try XCTUnwrap(store.repositoryURL)
+        XCTAssertEqual(store.branches.map(\.name), ["main"])
+
+        await store.refresh(onFileStatus: { $0.closeRepositoryTab(opened.path) })
+
+        XCTAssertNil(store.repositoryURL)
+        XCTAssertTrue(store.branches.isEmpty, "An obsolete metadata read must not repopulate a closed project")
+    }
+
     func testProjectSwitchSelectsFirstFileButKeepsSavedSelectionAndQuietDeselection() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
