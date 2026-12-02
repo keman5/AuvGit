@@ -38,15 +38,20 @@ final class ComparisonSearchShortcutFocusTests: XCTestCase {
         NotificationCenter.default.post(name: NSPopover.didShowNotification, object: NSPopover())
         drain(host)
         assertSelected(query, in: window)
+        XCTAssertTrue(ComparisonSearchField.isEditingQuery(in: window))
         XCTAssertFalse(window.isVisible)
 
         for flags: NSEvent.ModifierFlags in [.shift, .command, .control] {
             window.makeFirstResponder(replacement)
+            XCTAssertFalse(ComparisonSearchField.isEditingQuery(in: window))
             XCTAssertNil(region.handle(try findEvent(in: window, flags: flags)))
             assertSelected(query, in: window)
         }
         XCTAssertEqual(openings, 1, "Refocusing must reuse the existing search")
+        let editor = try XCTUnwrap(query.currentEditor() as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 2, length: 0))
         XCTAssertNotNil(region.handle(try findEvent(in: window, flags: .shift)), "Typing uppercase F in the query must remain native")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
         XCTAssertFalse(window.isVisible)
     }
 
