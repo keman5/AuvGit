@@ -182,7 +182,7 @@ final class BranchSwitchTests: XCTestCase {
         if isRemote { try await addLocalRemote(repo) }
         store.switchBranch(to: isRemote ? "origin/other" : "other", isRemote: isRemote)
         for _ in 0..<500 {
-            if store.repositoryURL.map({ RepositoryStore.sameRepositoryLocation($0, linked) }) == true, !store.isBusy { break }
+            if store.repositoryURL.map({ RepositoryLocation.matches($0, linked) }) == true, !store.isBusy { break }
             try await Task.sleep(for: .milliseconds(10))
         }
 

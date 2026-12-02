@@ -612,8 +612,8 @@ final class RepositoryStore: ObservableObject {
         var added: [String] = []
         for path in paths {
             let url = URL(fileURLWithPath: path)
-            if !openRepositories.contains(where: { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), url) }) { openRepositories.append(path) }
-            if !recentPaths.contains(where: { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), url) }) {
+            if !openRepositories.contains(where: { RepositoryLocation.matches(URL(fileURLWithPath: $0), url) }) { openRepositories.append(path) }
+            if !recentPaths.contains(where: { RepositoryLocation.matches(URL(fileURLWithPath: $0), url) }) {
                 recentPaths.append(path)
                 added.append(path)
             }
@@ -652,7 +652,7 @@ final class RepositoryStore: ObservableObject {
         let task: Task<Void, Never>
         if !isBusy, let current = repositoryURL, current.standardizedFileURL.path != path, historyMemoryCache[path] == nil {
             task = Task {
-                let same = await Task.detached(priority: .userInitiated) { Self.sameRepositoryLocation(url, current) }.value
+                let same = await Task.detached(priority: .userInitiated) { RepositoryLocation.matches(url, current) }.value
                 guard !Task.isCancelled, openingVersion == version, canOpenRepository else {
                     if openingVersion == version { openingTask = nil }
                     return
@@ -730,7 +730,7 @@ final class RepositoryStore: ObservableObject {
             if promptsIfUnavailable { unavailableRepository = UnavailableRepository(path: url.path) }
             return
         }
-        if !isBusy, !isRestoringViewState, let repositoryURL, Self.sameRepositoryLocation(url, repositoryURL) {
+        if !isBusy, !isRestoringViewState, let repositoryURL, RepositoryLocation.matches(url, repositoryURL) {
             defer { if openingVersion == version { pendingRepositoryPath = nil; openingTask = nil } }
             await refreshFileStatus()
             return
@@ -777,7 +777,7 @@ final class RepositoryStore: ObservableObject {
             if cachedPath == nil {
                 let paths = Array(historyMemoryCache.keys), root = selectedURL
                 cachedPath = await Task.detached(priority: .userInitiated) {
-                    paths.first { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), root) }
+                    paths.first { RepositoryLocation.matches(URL(fileURLWithPath: $0), root) }
                 }.value
                 guard !Task.isCancelled, openingVersion == version else { return }
             }
@@ -792,7 +792,7 @@ final class RepositoryStore: ObservableObject {
                 }
                 let validated = try await GitRepository.open(selectedURL)
                 guard !Task.isCancelled, openingVersion == version else { return }
-                guard Self.sameRepositoryLocation(validated.url, repo.url) else {
+                guard RepositoryLocation.matches(validated.url, repo.url) else {
                     throw GitError("fatal: not a git repository (or any of the parent directories): .git")
                 }
                 needsWorkspaceComparison = await refreshOpeningRepository(repo, version: version)
@@ -802,7 +802,7 @@ final class RepositoryStore: ObservableObject {
             } else {
                 repo = try await GitRepository.open(selectedURL)
                 guard !Task.isCancelled, openingVersion == version else { return }
-                if registered, !Self.sameRepositoryLocation(repo.url, selectedURL) {
+                if registered, !RepositoryLocation.matches(repo.url, selectedURL) {
                     throw GitError("fatal: not a git repository (or any of the parent directories): .git")
                 }
                 let prepared = try await prepareRepositoryView(repo, viewState: session.repositories[repo.url.path] ?? session.repositories[url.path] ?? defaultViewState(),
@@ -972,7 +972,7 @@ final class RepositoryStore: ObservableObject {
                 do {
                     try await GitCommandLog.$suppressRoutineReads.withValue(true) {
                         let repo = try await GitRepository.open(url)
-                        guard Self.sameRepositoryLocation(repo.url, url) else { return }
+                        guard RepositoryLocation.matches(repo.url, url) else { return }
                         let prepared = try await prepareRepositoryView(repo, viewState: session.repositories[path] ?? defaultViewState(), loadsWorkspaceComparison: false, includesTree: false)
                         defer { prepared.closeTransientSession() }
                         guard !Task.isCancelled, path != repositoryURL?.path, historyMemoryCache[path] == nil,
@@ -1188,7 +1188,7 @@ final class RepositoryStore: ObservableObject {
         } catch { /* A canceled background read never becomes an operation error. */ }
     }
     func refreshAfterRepositoryChange(at url: URL) async {
-        guard let repositoryURL, Self.sameRepositoryLocation(repositoryURL, url), !isBusy else { return }
+        guard let repositoryURL, RepositoryLocation.matches(repositoryURL, url), !isBusy else { return }
         // A refresh already reading the old refs must not swallow the write notification.
         cancelAutomaticRefresh()
         refreshingRepository = nil
@@ -1286,9 +1286,6 @@ final class RepositoryStore: ObservableObject {
         guard !Task.isCancelled, version == repoVersion, self.repository?.url == repository.url else { return false }
         report(error)
         return true
-    }
-    nonisolated static func sameRepositoryLocation(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.resolvingSymlinksInPath().standardizedFileURL.path == rhs.resolvingSymlinksInPath().standardizedFileURL.path
     }
     nonisolated static func repositoryRootIsMissing(_ url: URL) -> Bool {
         do {
@@ -1790,7 +1787,7 @@ final class RepositoryStore: ObservableObject {
                 text = result.text; preview = result.preview; conflict = nil
             }
             guard !Task.isCancelled, diffVersion == version, self.repository === repository, requestedDiffIdentity == identity,
-                  pendingRepositoryPath.map({ Self.sameRepositoryLocation(URL(fileURLWithPath: $0), repository.url) }) ?? true else { return }
+                  pendingRepositoryPath.map({ RepositoryLocation.matches(URL(fileURLWithPath: $0), repository.url) }) ?? true else { return }
             displayedDiffIdentity = identity
             if diffText != text { diffText = text }
             staticPreview = preview; conflictPreview = conflict

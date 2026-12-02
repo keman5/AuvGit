@@ -28,8 +28,8 @@ final class WorktreeRepositoryStoreTests: XCTestCase {
         XCTAssertEqual(store.openRepositories.count, 2)
         XCTAssertEqual(store.recentPaths.count, 2)
         for expected in [main, linked] {
-            XCTAssertTrue(store.openRepositories.contains { RepositoryStore.sameRepositoryLocation(URL(fileURLWithPath: $0), expected) })
-            XCTAssertTrue(store.recentPaths.contains { RepositoryStore.sameRepositoryLocation(URL(fileURLWithPath: $0), expected) })
+            XCTAssertTrue(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
+            XCTAssertTrue(store.recentPaths.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
         }
     }
 }

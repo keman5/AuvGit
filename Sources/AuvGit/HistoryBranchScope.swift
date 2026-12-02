@@ -14,16 +14,15 @@ struct HistoryBranchScope {
     static let allStashes = "$allStashes"
     static let preferenceKey = "history.checkedRefs.v2"
     static let legacyPreferenceKey = "history.checkedRefs.v1"
-    static func repositoryKey(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
     static func load(repository: URL, defaults: UserDefaults = .standard) -> Set<String>? {
-        let key = repositoryKey(repository)
+        let key = RepositoryLocation.key(for: repository)
         if let values = defaults.dictionary(forKey: preferenceKey)?[key] as? [String] { return Set(values) }
         if let legacy = defaults.dictionary(forKey: legacyPreferenceKey)?[key] as? [String] { return Set(legacy).union([allStashes]) }
         return nil
     }
     static func save(_ refs: Set<String>, repository: URL, defaults: UserDefaults = .standard) {
         var values = defaults.dictionary(forKey: preferenceKey) ?? [:]
-        values[repositoryKey(repository)] = refs.sorted()
+        values[RepositoryLocation.key(for: repository)] = refs.sorted()
         defaults.set(values, forKey: preferenceKey)
     }
     static func branchRef(_ branch: GitBranch) -> String { (branch.isRemote ? "refs/remotes/" : "refs/heads/") + branch.name }

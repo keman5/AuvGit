@@ -38,7 +38,7 @@ final class HistoryScopeAndDateTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let repository = URL(fileURLWithPath: "/tmp/migration-repository")
-        defaults.set([HistoryBranchScope.repositoryKey(repository): ["refs/heads/topic"]], forKey: HistoryBranchScope.legacyPreferenceKey)
+        defaults.set([RepositoryLocation.key(for: repository): ["refs/heads/topic"]], forKey: HistoryBranchScope.legacyPreferenceKey)
         XCTAssertEqual(HistoryBranchScope.load(repository: repository, defaults: defaults), ["refs/heads/topic", HistoryBranchScope.allStashes])
         HistoryBranchScope.save([], repository: repository, defaults: defaults)
         XCTAssertEqual(HistoryBranchScope.load(repository: repository, defaults: defaults), [])

@@ -37,7 +37,7 @@ enum LogFileSorting {
 
 @MainActor
 enum LogPresenter {
-    private static var controllers: [URL: LogWindowController] = [:]
+    private static var controllers: [String: LogWindowController] = [:]
     static var hasWindows: Bool { !controllers.isEmpty }
     static var isLogWindowActive: Bool { controllers.values.contains { $0.window === NSApp.keyWindow } }
     static func refreshCurrentWindow() -> Bool {
@@ -52,7 +52,7 @@ enum LogPresenter {
     }
     static func show(repository: GitRepository, path: String? = nil, ref: String? = nil, search: String? = nil, selectedCommit: String? = nil, stashCommit: String? = nil, stashRef: String? = nil, applyFilter: Bool = false) {
         NSApp.activate()
-        let key = repository.url.resolvingSymlinksInPath().standardizedFileURL
+        let key = RepositoryLocation.key(for: repository.url)
         if let existing = controllers[key] {
             existing.apply(path: path, ref: ref, search: search, selectedCommit: selectedCommit, stashCommit: stashCommit, stashRef: stashRef)
             existing.showWindow(nil); existing.window?.makeKeyAndOrderFront(nil)
@@ -227,7 +227,7 @@ private struct LogWindowContent: View {
             .onReceive(NotificationCenter.default.publisher(for: .auvGitWorktreeChanged)) { event in
                 guard (event.userInfo?["sourceStore"] as? RepositoryStore) !== store,
                       let url = event.object as? URL, let root = store.repositoryURL,
-                      RepositoryStore.sameRepositoryLocation(url, root) else { return }
+                      RepositoryLocation.matches(url, root) else { return }
                 Task { await store.refreshAfterRepositoryChange(at: url); await loadTags() }
             }
             .auvGitSheet(item: $resetRequest) { HistoryResetSheet(store: store, request: $0) }

@@ -69,7 +69,7 @@ extension RepositoryStore {
             }
             if let worktrees = try? await source.worktrees(),
                let target = worktrees.first(where: {
-                   $0.branch == destination.branch && !$0.isBare && !$0.isPrunable && !Self.sameRepositoryLocation(URL(fileURLWithPath: $0.path), source.url)
+                   $0.branch == destination.branch && !$0.isBare && !$0.isPrunable && !RepositoryLocation.matches(URL(fileURLWithPath: $0.path), source.url)
                }),
                let linked = try? await GitRepository.open(URL(fileURLWithPath: target.path)),
                self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil {

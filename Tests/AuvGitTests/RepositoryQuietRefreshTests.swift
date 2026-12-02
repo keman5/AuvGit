@@ -165,6 +165,6 @@ final class RepositoryQuietRefreshTests: XCTestCase {
         XCTAssertEqual(store.filesGeneration, generation)
         XCTAssertTrue(store.diffText.contains("second content with same M status"))
         XCTAssertTrue(busyTransitions.isEmpty)
-        XCTAssertTrue(RepositoryStore.sameRepositoryLocation(root, alias))
+        XCTAssertTrue(RepositoryLocation.matches(root, alias))
     }
 }

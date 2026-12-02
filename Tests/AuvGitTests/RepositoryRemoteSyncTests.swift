@@ -37,7 +37,7 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         // Receive the same repository notification as the Log window without opening a window.
         var logRefresh: Task<Void, Never>?
         let observation = NotificationCenter.default.publisher(for: .auvGitWorktreeChanged).sink { event in
-            guard let url = event.object as? URL, RepositoryStore.sameRepositoryLocation(url, local) else { return }
+            guard let url = event.object as? URL, RepositoryLocation.matches(url, local) else { return }
             logRefresh = Task { await log.refreshAfterRepositoryChange(at: url) }
         }
         defer { observation.cancel() }
