@@ -126,8 +126,8 @@ private final class LogWindowController: NSWindowController, NSWindowDelegate {
         store.historyPinnedCommit = request.stashCommit == nil && reference == request.selection ? request.selection : nil
         store.historySearch = request.search ?? ""; store.historyAuthor = ""
         store.historyStashHash = request.stashCommit; store.historyStashRef = request.stashRef
-        store.selectedCommit = request.selection; store.selectedCommitPath = nil
-        store.commitFiles = []
+        store.selectedCommit = request.selection
+        store.clearHistoryFileSelection()
         await store.loadHistory(reset: true)
         guard version == requestVersion else { return }
         if let selection = request.selection {

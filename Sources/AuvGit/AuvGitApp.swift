@@ -85,7 +85,15 @@ final class RepositoryStore: ObservableObject {
     lazy var creationOperation = RepositoryCreationOperation(store: self)
 
     @Published var repository: GitRepository? {
-        didSet { if oldValue !== repository { repositoryOperation = nil; recreatableConflicts = []; historySelectionTask?.cancel(); historySelectionVersion = UUID(); selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil; detailTask?.cancel(); diffTask?.cancel(); detailVersion = UUID(); diffVersion = UUID() } }
+        didSet {
+            if oldValue !== repository {
+                repositoryOperation = nil; recreatableConflicts = []
+                historySelectionTask?.cancel(); historySelectionVersion = UUID()
+                selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil
+                detailTask?.cancel(); diffTask?.cancel()
+                detailVersion = UUID(); diffVersion = UUID(); historyFileDetails = nil
+            }
+        }
     }
     @Published var recreatableConflicts: Set<String> = []
     @Published var repositoryOperation: RepositoryOperationState?
@@ -236,7 +244,9 @@ final class RepositoryStore: ObservableObject {
         repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
         historyTask?.cancel(); detailTask?.cancel(); diffTask?.cancel()
         fileRefresh.stop(); repository = nil; repositoryURL = nil
-        files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; commitFiles = []; selectedPaths = []; selectedCommit = nil; selectedCommitPath = nil
+        files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; selectedPaths = []
+        selectedCommit = nil
+        clearHistoryFileSelection()
         commitMessage = ""; amend = false; recentCommitMessages = []; accessedURL?.stopAccessingSecurityScopedResource(); accessedURL = nil
         let candidates = Array(openRepositories.reversed()); session.activeRepository = candidates.first; flushSession()
         guard workspaceProjects == nil || workspaceProjects?.active === self else { return }
@@ -338,15 +348,14 @@ final class RepositoryStore: ObservableObject {
     @Published var branch = ""
     @Published var commits: [GitCommit] = []
     @Published var localUnpushedCommitHashes: Set<String>?
-    @Published var commitFiles: [GitCommitFile] = []
+    @Published private(set) var commitFiles: [GitCommitFile] = []
     @Published var selectedPaths: Set<String> = []
     @Published private(set) var automaticallySelectedPath: String?
     @Published private(set) var initialWorkspaceSelectionReady = false
     @Published var historyNavigationGeneration = UUID()
     @Published var historyStashRef: String?
     @Published var historyStashHash: String?
-    private var activeDetailStashHash: String?
-    private var stashUntrackedPaths = Set<String>()
+    private var historyFileDetails: (source: HistoryFileSource, untracked: Set<String>)?
     @Published var staticPreview: FileComparisonSnapshot?
     @Published var displaysHistorySelection = false
     var isHistoryDiff: Bool { !followsCurrentBranch && (mode == "history" || displaysHistorySelection) }
@@ -1122,7 +1131,8 @@ final class RepositoryStore: ObservableObject {
                 lastHistoryState = nil
                 if followsCurrentBranch { resetMainHistorySelection() }
                 else if let selectedCommit, stashes.contains(where: { $0.hash == selectedCommit }), !result.3.contains(where: { $0.hash == selectedCommit }) {
-                    self.selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+                    self.selectedCommit = nil
+                    clearHistoryFileSelection()
                     historyStashHash = nil; historyStashRef = nil; selectFirstHistoryCommit = true
                 }
                 stashes = result.3; checkedHistoryRefs = nil
@@ -1372,7 +1382,8 @@ final class RepositoryStore: ObservableObject {
     private func resetMainHistorySelection() {
         historyRef = nil; historyPath = nil
         if selectedHistoryIDs.isEmpty {
-            selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+            selectedCommit = nil
+            clearHistoryFileSelection()
             selectFirstHistoryCommit = true
         } else { selectFirstHistoryCommit = false }
         historyNavigationGeneration = UUID()
@@ -1406,7 +1417,8 @@ final class RepositoryStore: ObservableObject {
             diffIdentity: displayedDiffIdentity, diffFilename: diffRevisionFilename,
             diffLeft: diffLeftRevision, diffRight: diffRightRevision,
             diffTitle: diffTitleKey, diffArguments: diffTitleArguments,
-            retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }), workspaceStatusFailure: workspaceStatusFailure
+            retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }),
+            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails
         )
     }
     private func restoreHistorySnapshot(_ snapshot: HistoryMemorySnapshot) {
@@ -1416,6 +1428,7 @@ final class RepositoryStore: ObservableObject {
         automaticallySelectedPath = nil; initialWorkspaceSelectionReady = true
         checkedHistoryRefs = nil; historyPinnedCommit = nil; historyStashHash = nil; historyStashRef = nil
         commitFiles = snapshot.commitFiles
+        historyFileDetails = snapshot.historyFileDetails
         diffText = snapshot.diffText; staticPreview = snapshot.staticPreview; conflictPreview = snapshot.conflictPreview
         displayedDiffIdentity = snapshot.diffIdentity; diffRevisionFilename = snapshot.diffFilename
         diffLeftRevision = snapshot.diffLeft; diffRightRevision = snapshot.diffRight
@@ -1439,7 +1452,7 @@ final class RepositoryStore: ObservableObject {
         let restoredVirtualSelection = !(snapshot.viewState.selectedHistoryIDs ?? []).isDisjoint(with: virtualIDs)
             || snapshot.viewState.selectedCommit.map(virtualIDs.contains) == true
         if usesCheckedHistoryScope && restoredVirtualSelection {
-            commitFiles = []; selectedCommitPath = nil; clearDiff(); setDiffTitle("Select a file to view changes")
+            clearHistoryFileSelection(); clearDiff(); setDiffTitle("Select a file to view changes")
         }
         if followsCurrentBranch {
             normalizeJournalSelection()
@@ -1469,7 +1482,8 @@ final class RepositoryStore: ObservableObject {
         if let repositoryURL { HistoryBranchScope.save(refs, repository: repositoryURL) }
         historyStashHash = nil; historyStashRef = nil; historyPath = nil; historyPinnedCommit = nil
         if historyRef?.hasPrefix("refs/tags/") == true { historyRef = ref }
-        selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+        selectedCommit = nil
+        clearHistoryFileSelection()
         // A scope checkbox reloads commits without navigating the reference sidebar.
         selectFirstHistoryCommit = true
         Task { await loadHistory(reset: true) }
@@ -1541,7 +1555,7 @@ final class RepositoryStore: ObservableObject {
             }
             if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
                 if !followsCurrentBranch, checkedHistoryRefs == nil || historyStashHash != nil, let selected = try? await repository.log(limit: 1, ref: selectedCommit).first, historyVersion == version { commits.append(selected) }
-                else if !isRestoringViewState { self.selectedCommit = nil; commitFiles = []; selectedCommitPath = nil }
+                else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
             }
             loadedHistoryScope = currentHistoryScope
             cacheCurrentHistory(for: repository.url.path)
@@ -1561,7 +1575,6 @@ final class RepositoryStore: ObservableObject {
     func showHistory(path: String?, ref: String?) {
         historyPinnedCommit = nil
         historyStashHash = nil; historyStashRef = nil
-        stashUntrackedPaths = []
         if persistsSession {
             guard let repository else { return }
             LogPresenter.show(repository: repository, path: path, ref: ref, applyFilter: true)
@@ -1570,11 +1583,11 @@ final class RepositoryStore: ObservableObject {
         selectFirstHistoryCommit = true
         historyPath = path; historyRef = HistoryReference.canonical(ref, branches: branches); historySearch = ""; historyAuthor = ""; selectedCommit = nil
         historyNavigationGeneration = UUID()
-        commitFiles = []; selectedCommitPath = nil; mode = "history"
+        clearHistoryFileSelection(); mode = "history"
         Task { await loadHistory(reset: true) }
     }
     func scheduleSearch() {
-        if !isRestoringViewState { selectedCommit = nil; selectedCommitPath = nil; commitFiles = [] }
+        if !isRestoringViewState { selectedCommit = nil; clearHistoryFileSelection() }
         historyVersion = UUID(); searchTask?.cancel()
         searchTask = Task { try? await Task.sleep(nanoseconds: 250_000_000); guard !Task.isCancelled else { return }; await loadHistory(reset: true) }
     }
@@ -1585,36 +1598,48 @@ final class RepositoryStore: ObservableObject {
         detailTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
-    private func performLoadCommitFiles() async {
-        guard !Task.isCancelled else { return }
-        guard isHistoryDiff else { return }
-        let retainedPath = selectedCommitPath
-        let version = UUID(); detailVersion = version; commitFiles = []; selectedCommitPath = nil
-        guard let repository, let selectedCommit else { await loadDiff(); return }
-        do {
-            let result: [GitCommitFile]
-            activeDetailStashHash = historyStashHash == selectedCommit ? selectedCommit : stashes.first(where: { $0.hash == selectedCommit })?.hash
-            if let range = historyComparisonRange {
-                activeDetailStashHash = nil; stashUntrackedPaths = []
-                result = try await repository.comparisonFiles(from: range.from, to: range.to)
-            } else if selectedCommit == HistoryEndpoint.index.id {
-                activeDetailStashHash = nil; stashUntrackedPaths = []
-                result = try await repository.status().filter(\.isStaged).map { GitCommitFile(path: $0.path, status: $0.indexStatus, originalPath: $0.originalPath) }
-            } else if activeDetailStashHash == selectedCommit {
-                let stash = try await StashHistory.files(repository: repository, hash: selectedCommit)
-                guard !Task.isCancelled, detailVersion == version else { return }
-                stashUntrackedPaths = stash.untracked
-                result = stash.files
-            } else { stashUntrackedPaths = []; result = try await repository.commitFiles(hash: selectedCommit) }
-            guard !Task.isCancelled, detailVersion == version, self.repository === repository else { return }
-            commitFiles = result
-            selectedCommitPath = retainedPath.flatMap { path in result.contains(where: { $0.path == path }) ? path : nil } ?? result.first?.path
-            await loadDiff()
-        } catch { if !Task.isCancelled, !(error is CancellationError), detailVersion == version { report(error) } }
+    func clearHistoryFileSelection() {
+        historyFileDetails = nil
+        if !commitFiles.isEmpty { commitFiles = [] }
+        if selectedCommitPath != nil { selectedCommitPath = nil }
     }
-    func comparisonRevision(for path: String) -> String? {
+
+    private func performLoadCommitFiles() async {
+        guard !Task.isCancelled, isHistoryDiff else { return }
+        let retainedPath = selectedCommitPath
+        let version = UUID()
+        detailVersion = version
+        guard let repository, let source = historyFileSource else {
+            clearHistoryFileSelection()
+            await loadDiff()
+            return
+        }
+        let refreshing = historyFileDetails?.source == source
+        if !refreshing { clearHistoryFileSelection() }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && detailVersion == version && self.repository === repository
+                && isHistoryDiff && historyFileSource == source
+        }
+        do {
+            let result = try await source.read(in: repository)
+            guard isCurrent() else { return }
+            let keepDeselection = refreshing && !commitFiles.isEmpty && selectedCommitPath == nil
+            let preferredPath = selectedCommitPath ?? retainedPath
+            if commitFiles != result.files { commitFiles = result.files }
+            historyFileDetails = (source, result.untracked)
+            let nextPath = preferredPath.flatMap { path in result.files.contains { $0.path == path } ? path : nil } ?? result.files.first?.path
+            if selectedCommitPath != nextPath, !keepDeselection { selectedCommitPath = nextPath }
+            await loadDiff()
+        } catch { if !(error is CancellationError), isCurrent() { report(error) } }
+    }
+    private var historyFileSource: HistoryFileSource? {
         guard let hash = selectedCommit else { return nil }
-        return hash == activeDetailStashHash && stashUntrackedPaths.contains(path) ? hash + "^3" : hash
+        if let historyComparisonRange { return .range(historyComparisonRange) }
+        if hash == HistoryEndpoint.index.id { return .index }
+        if hash == HistoryEndpoint.workingTree.id { return .range(.init(from: .index, to: .workingTree)) }
+        guard selectedHistoryIDs.count <= 1 else { return nil }
+        if historyStashHash == hash || stashes.contains(where: { $0.hash == hash }) { return .stash(hash) }
+        return .commit(hash)
     }
     func loadDiff() async {
         guard !Task.isCancelled else { return }
@@ -1640,9 +1665,7 @@ final class RepositoryStore: ObservableObject {
         let identity = requestedDiffIdentity, requestedIgnoreWhitespace = ignoreWhitespace
         guard let repository else { clearDiff(); return }
         let target: DiffTarget, title: String, arguments: [String]
-        let stashHash = isHistoryDiff && selectedCommit == activeDetailStashHash ? selectedCommit : nil
-        let stashPath = selectedCommitPath
-        let untrackedStash = selectedCommitPath.map { stashUntrackedPaths.contains($0) } ?? false
+        let requestedHistorySource = isHistoryDiff ? historyFileSource : nil
         let conflictPath = !isHistoryDiff && mode == "workspace" && selectedFile?.isConflict == true ? selectedFile?.path : nil
         if isHistoryDiff {
             guard let hash = selectedCommit, let path = selectedCommitPath else {
@@ -1666,11 +1689,11 @@ final class RepositoryStore: ObservableObject {
                 let snapshot = try await repository.fileComparison(path: conflictPath)
                 text = ""; preview = snapshot.requiresStaticPreview ? snapshot : nil
                 conflict = snapshot.requiresStaticPreview ? nil : snapshot
-            } else if let stashHash, let path = stashPath {
+            } else if case let .stash(stashHash) = requestedHistorySource, case let .commit(revision, path) = target {
                 let snapshot = try await repository.comparisonPreview(target: target)
                 if snapshot.requiresStaticPreview { text = ""; preview = snapshot }
                 else {
-                    let raw = try await StashHistory.diff(repository: repository, hash: stashHash, path: path, untracked: untrackedStash)
+                    let raw = try await StashHistory.diff(repository: repository, hash: stashHash, path: path, untracked: revision != stashHash)
                     text = try await snapshot.displayPatch(fallingBackFrom: raw, ignoreWhitespace: requestedIgnoreWhitespace)
                     preview = nil
                 }
@@ -1680,6 +1703,7 @@ final class RepositoryStore: ObservableObject {
                 text = result.text; preview = result.preview; conflict = nil
             }
             guard !Task.isCancelled, diffVersion == version, self.repository === repository, requestedDiffIdentity == identity,
+                  requestedHistorySource == (isHistoryDiff ? historyFileSource : nil),
                   pendingRepositoryPath.map({ RepositoryLocation.matches(URL(fileURLWithPath: $0), repository.url) }) ?? true else { return }
             displayedDiffIdentity = identity
             if diffText != text { diffText = text }
@@ -1991,7 +2015,7 @@ extension RepositoryStore {
         selectedHistoryIDs = realIDs
         selectedCommit = primary
         displaysHistorySelection = false; historyComparisonRange = nil
-        selectedCommitPath = nil; commitFiles = []; mode = "workspace"
+        clearHistoryFileSelection(); mode = "workspace"
     }
 
     /// Cached log selections may predate the removal of workspace/index rows.
@@ -2003,7 +2027,7 @@ extension RepositoryStore {
         selectedHistoryIDs = realIDs
         if hasVirtualPrimary { selectedCommit = realIDs.sorted().first }
         historyComparisonRange = nil
-        selectedCommitPath = nil; commitFiles = []
+        clearHistoryFileSelection()
     }
 
     func selectHistoryRows(_ ids: Set<String>) {
@@ -2020,7 +2044,7 @@ extension RepositoryStore {
         if !selected.contains(selectedCommit ?? "") {
             selectedCommit = (historyVirtualRows.map(\.id) + commits.map(\.hash)).first(where: selected.contains)
         }
-        commitFiles = []; selectedCommitPath = nil; clearDiff()
+        clearHistoryFileSelection(); clearDiff()
         guard let repository, !selected.isEmpty else { return }
         let ordered = commits.map(\.hash)
         historySelectionTask = Task {
@@ -2051,15 +2075,10 @@ extension RepositoryStore {
     }
 
     func historyComparisonTarget(for path: String) -> DiffTarget? {
-        guard let hash = selectedCommit else { return nil }
-        if let range = historyComparisonRange {
-            let file = commitFiles.first { $0.path == path } ?? GitCommitFile(path: path, status: "M")
-            return range.target(for: file)
-        }
-        if hash == HistoryEndpoint.index.id { return .staged(path: path) }
-        if hash == HistoryEndpoint.workingTree.id { return .between(from: .index, to: .workingTree, path: path) }
-        guard selectedHistoryIDs.count <= 1 else { return nil }
-        return .commit(hash: comparisonRevision(for: path) ?? hash, path: path)
+        guard let source = historyFileSource else { return nil }
+        let file = commitFiles.first { $0.path == path } ?? GitCommitFile(path: path, status: "M")
+        let untracked = historyFileDetails?.source == source && historyFileDetails?.untracked.contains(path) == true
+        return source.target(for: file, untrackedStashFile: untracked)
     }
 
     func showWorkspaceDiff() {
