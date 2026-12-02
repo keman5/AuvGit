@@ -211,12 +211,10 @@ public extension GitRepository {
 
     func migrateRemoteToSSH(_ plan: RemoteSSHMigrationPlan, credential: NetworkCredential) async throws {
         try await migrateRemoteToSSH(plan, credential: credential) { endpoint, credential in
-            let lease = try NetworkCredentialLease(endpoint: endpoint, credential: credential)
-            defer { lease.remove() }
-            _ = try await GitCommandLog.$privateCredentials.withValue(lease.privateValues) {
+            _ = try await NetworkAuthentication.withCredential(credential, endpoint: { endpoint }) { authentication in
                 try await GitProcess.run(at: self.url,
-                                         arguments: lease.gitArguments + ["ls-remote", "--heads", endpoint.remoteURL],
-                                         environmentOverrides: lease.environment)
+                                         arguments: authentication.arguments + ["ls-remote", "--heads", endpoint.remoteURL],
+                                         environmentOverrides: authentication.environment)
             }
         }
     }

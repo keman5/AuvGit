@@ -2,6 +2,42 @@ import XCTest
 @testable import GitCore
 
 final class RemoteAuthenticationTests: XCTestCase {
+    func testCommandAuthenticationKeepsParentRedactionAndCleansUpAfterFailure() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = directory.appendingPathComponent("fixture-key")
+        try Data("fixture".utf8).write(to: key)
+        let endpoint = try XCTUnwrap(RemoteEndpoint.parse("ssh://git@example.invalid:2222/group/project.git"))
+        let passphrase = "fixture passphrase"
+        let parentValue = "parent private value"
+        var authenticationDirectory: URL?
+        do {
+            try await GitCommandLog.$privateCredentials.withValue([parentValue]) {
+                try await NetworkAuthentication.withCredential(.ssh(username: "git", privateKey: key, passphrase: passphrase),
+                                                                endpoint: { endpoint }) { authentication in
+                    let helper = try XCTUnwrap(authentication.environment["SSH_ASKPASS"])
+                    authenticationDirectory = URL(fileURLWithPath: helper).deletingLastPathComponent()
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: helper))
+                    try await NetworkAuthentication.withCredential(nil, endpoint: {
+                        XCTFail("A command without explicit credentials does not need to resolve a remote")
+                        return endpoint
+                    }) { _ in
+                        XCTAssertEqual(GitCommandLog.privateCredentials, [parentValue, passphrase])
+                        let redacted = GitCommandLog.redact(parentValue + " " + passphrase)
+                        XCTAssertFalse(redacted.contains(parentValue))
+                        XCTAssertFalse(redacted.contains(passphrase))
+                    }
+                    throw CancellationError()
+                }
+            }
+            XCTFail("Expected command cancellation")
+        } catch is CancellationError {}
+        let temporaryFiles = try XCTUnwrap(authenticationDirectory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temporaryFiles.path))
+        XCTAssertTrue(GitCommandLog.privateCredentials.isEmpty)
+    }
+
     func testParsesHTTPSAndNormalizesDefaultPort() throws {
         let endpoint = try XCTUnwrap(RemoteEndpoint.parse("https://User@GitLab.Example.com/group/project.git"))
         XCTAssertEqual(endpoint.transport, .https)

@@ -55,14 +55,11 @@ public extension GitRepository {
     internal func runRemoteBranchCommand(remote: String, arguments: [String], credential: NetworkCredential?) async throws -> GitOutput {
         let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
         guard remotes.contains(remote), !remote.hasPrefix("-"), !remote.contains("\0") else { throw GitError("Invalid remote name") }
-        let lease: NetworkCredentialLease?
-        if let credential {
-            lease = try NetworkCredentialLease(endpoint: try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint, credential: credential)
-        } else { lease = nil }
-        defer { lease?.remove() }
-        return try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-            try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + arguments,
-                                     environmentOverrides: lease?.environment ?? [:])
+        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+            try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
+        }) { authentication in
+            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
+                                     environmentOverrides: authentication.environment)
         }
     }
 }

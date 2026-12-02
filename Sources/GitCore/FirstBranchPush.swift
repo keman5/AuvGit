@@ -35,14 +35,12 @@ public extension GitRepository {
         guard mirror.text.trimmingCharacters(in: .newlines) != "true" else { throw GitError("A mirror remote cannot be used for a single branch push.") }
         let urls = try await workflowRead(["remote", "get-url", "--push", "--all", remote]).split(separator: "\n")
         guard urls.count == 1 else { throw GitError("Select a remote with a single push URL.") }
-        let lease: NetworkCredentialLease?
-        if let credential { lease = try NetworkCredentialLease(endpoint: try await remoteAuthenticationTarget(for: .push, remoteName: remote).endpoint, credential: credential) }
-        else { lease = nil }
-        defer { lease?.remove() }
-        _ = try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-            try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) +
+        _ = try await NetworkAuthentication.withCredential(credential, endpoint: {
+            try await remoteAuthenticationTarget(for: .push, remoteName: remote).endpoint
+        }) { authentication in
+            try await GitProcess.run(at: url, arguments: authentication.arguments +
                 ["push", "--set-upstream", "--porcelain", "--progress", "--", remote,
-                 "refs/heads/" + request.branch + ":refs/heads/" + remoteBranch], environmentOverrides: lease?.environment ?? [:])
+                 "refs/heads/" + request.branch + ":refs/heads/" + remoteBranch], environmentOverrides: authentication.environment)
         }
     }
 }

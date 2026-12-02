@@ -250,17 +250,12 @@ private extension GitRepository {
     func authenticatedGit(arguments: [String], operation: NetworkOperation = .push, endpoint: String? = nil,
                           credential: NetworkCredential?, allowedCodes: Set<Int32> = [0],
                           progress: (@Sendable (String) -> Void)? = nil) async throws -> GitOutput {
-        let lease: NetworkCredentialLease?
-        if let credential {
-            let resolved: RemoteEndpoint
-            if let endpoint, let parsed = RemoteEndpoint.parse(endpoint) { resolved = parsed }
-            else { resolved = try await remoteAuthenticationTarget(for: operation).endpoint }
-            lease = try NetworkCredentialLease(endpoint: resolved, credential: credential)
-        } else { lease = nil }
-        defer { lease?.remove() }
-        return try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-            try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + arguments,
-                                     allowedCodes: allowedCodes, progress: progress, environmentOverrides: lease?.environment ?? [:])
+        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+            if let endpoint, let parsed = RemoteEndpoint.parse(endpoint) { return parsed }
+            return try await remoteAuthenticationTarget(for: operation).endpoint
+        }) { authentication in
+            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
+                                     allowedCodes: allowedCodes, progress: progress, environmentOverrides: authentication.environment)
         }
     }
     func forcePushConfigurationIdentity() async throws -> String {

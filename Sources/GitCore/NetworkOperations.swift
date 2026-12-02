@@ -50,6 +50,24 @@ public struct CredentialConfiguration: Sendable {
     public let sshAgentAvailable: Bool
 }
 enum NetworkAuthentication {
+    struct CommandOptions {
+        let arguments: [String]
+        let environment: [String: String]
+    }
+
+    static func withCredential<T>(_ credential: NetworkCredential?, endpoint: () async throws -> RemoteEndpoint,
+                                  run: (CommandOptions) async throws -> T) async throws -> T {
+        guard let credential else {
+            return try await run(CommandOptions(arguments: arguments, environment: [:]))
+        }
+        let lease = try await NetworkCredentialLease(endpoint: endpoint(), credential: credential)
+        defer { lease.remove() }
+        let options = CommandOptions(arguments: lease.gitArguments, environment: lease.environment)
+        return try await GitCommandLog.$privateCredentials.withValue(GitCommandLog.privateCredentials + lease.privateValues) {
+            try await run(options)
+        }
+    }
+
     // Command-local configuration leaves repository and global credential settings untouched.
     // Existing helpers are tried first; gh supplies an already signed-in GitHub account.
     static func arguments(ghPath: String?) -> [String] {
@@ -99,26 +117,22 @@ extension GitRepository {
         case .push: args = ["push", "--porcelain", "--progress"]
         }
         let before = operation == .fetch ? try await fetchTrackingSnapshot(remote: remoteName) : nil
-        let lease: NetworkCredentialLease?
-        if let credential {
-            lease = try NetworkCredentialLease(endpoint: try await remoteAuthenticationTarget(for: operation, remoteName: remoteName).endpoint, credential: credential)
-        } else { lease = nil }
-        defer { lease?.remove() }
         let lines = ProgressLines(progress)
         defer { lines.finish() }
-        let result = try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
+        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+            try await remoteAuthenticationTarget(for: operation, remoteName: remoteName).endpoint
+        }) { authentication in
             if operation == .pull {
-                return try await pullWithRecovery(arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + args,
-                    environment: lease?.environment ?? [:], fetchArguments: ["fetch", "--progress"] + destination, progress: { lines.accept($0) })
+                return try await pullWithRecovery(arguments: authentication.arguments + args,
+                    environment: authentication.environment, fetchArguments: ["fetch", "--progress"] + destination, progress: { lines.accept($0) })
             }
-            let output = try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + args,
-                                     progress: { lines.accept($0) }, environmentOverrides: lease?.environment ?? [:])
+            let output = try await GitProcess.run(at: url, arguments: authentication.arguments + args,
+                                     progress: { lines.accept($0) }, environmentOverrides: authentication.environment)
             let outcome: FetchOperationOutcome?
             if let before { outcome = try await fetchOutcome(before: before, remote: remoteName, credential: credential) }
             else { outcome = nil }
             return NetworkOperationResult(output: GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
         }
-        return result
     }
     /// Poll advertised heads first; fetch changed heads without touching the checked-out branch or worktree.
     public func backgroundFetch(credentialsByRemote: [String: NetworkCredential] = [:]) async throws {
@@ -127,41 +141,38 @@ extension GitRepository {
         for remote in remotes {
             try Task.checkCancellation()
             do {
-                let lease: NetworkCredentialLease?
-                if let credential = credentialsByRemote[remote] {
-                    lease = try NetworkCredentialLease(endpoint: try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint, credential: credential)
-                } else { lease = nil }
-                defer { lease?.remove() }
-                let endpoint = try await GitProcess.run(at: url, arguments: ["remote", "get-url", remote], timeout: 30).text.trimmingCharacters(in: .newlines)
-                var sshCommand: String?
-                if lease == nil && (["ssh://", "git+ssh://", "ssh+git://"].contains(where: endpoint.hasPrefix) || (!endpoint.contains("://") && !endpoint.hasPrefix("/") && endpoint.contains(":"))) {
-                    let configured = try await GitProcess.run(at: url, arguments: ["config", "--get", "core.sshCommand"], allowedCodes: [0, 1], timeout: 30).text.trimmingCharacters(in: .newlines)
-                    let environment = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
-                    let ssh = environment["GIT_SSH_COMMAND"] ?? (configured.isEmpty ? (environment["GIT_SSH"] ?? "ssh") : configured)
-                    guard let executable = ["ssh", "/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"].first(where: { ssh == $0 || ssh.hasPrefix($0 + " ") }) else {
-                        // ponytail: custom SSH wrappers need a noninteractive contract before background use.
-                        throw GitError("Background refresh requires a noninteractive SSH command.")
+                let credential = credentialsByRemote[remote]
+                try await NetworkAuthentication.withCredential(credential, endpoint: {
+                    try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
+                }) { authentication in
+                    let endpoint = try await GitProcess.run(at: url, arguments: ["remote", "get-url", remote], timeout: 30).text.trimmingCharacters(in: .newlines)
+                    var sshCommand: String?
+                    if credential == nil && (["ssh://", "git+ssh://", "ssh+git://"].contains(where: endpoint.hasPrefix) || (!endpoint.contains("://") && !endpoint.hasPrefix("/") && endpoint.contains(":"))) {
+                        let configured = try await GitProcess.run(at: url, arguments: ["config", "--get", "core.sshCommand"], allowedCodes: [0, 1], timeout: 30).text.trimmingCharacters(in: .newlines)
+                        let environment = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
+                        let ssh = environment["GIT_SSH_COMMAND"] ?? (configured.isEmpty ? (environment["GIT_SSH"] ?? "ssh") : configured)
+                        guard let executable = ["ssh", "/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"].first(where: { ssh == $0 || ssh.hasPrefix($0 + " ") }) else {
+                            // ponytail: custom SSH wrappers need a noninteractive contract before background use.
+                            throw GitError("Background refresh requires a noninteractive SSH command.")
+                        }
+                        sshCommand = executable + " -oBatchMode=yes" + ssh.dropFirst(executable.count)
                     }
-                    sshCommand = executable + " -oBatchMode=yes" + ssh.dropFirst(executable.count)
-                }
-                let advertised = try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-                    try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + ["ls-remote", "--heads", "--", remote], timeout: 10, environmentOverrides: lease?.environment ?? [:], noninteractive: lease == nil, sshCommand: sshCommand).text
-                }
-                let tracking = try await GitProcess.run(at: url, arguments: ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/" + remote + "/"], timeout: 10).text
-                let localHeads = Set(tracking.split(separator: "\n").map { line in
-                    line.replacingOccurrences(of: " refs/remotes/" + remote + "/", with: " refs/heads/")
-                })
-                let changed = advertised.split(separator: "\n").contains { line in
-                    let fields = line.split(whereSeparator: { $0.isWhitespace })
-                    return fields.count == 2 && !localHeads.contains(String(fields[0]) + " " + fields[1])
-                }
-                guard changed else { continue }
-                _ = try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-                    try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + [
-                    "fetch", "--quiet", "--no-prune", "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
-                    "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "--", remote,
-                    "+refs/heads/*:refs/remotes/" + remote + "/*"
-                    ], timeout: 30, environmentOverrides: lease?.environment ?? [:], noninteractive: lease == nil, sshCommand: sshCommand)
+                    let advertised = try await GitProcess.run(at: url, arguments: authentication.arguments + ["ls-remote", "--heads", "--", remote],
+                        timeout: 10, environmentOverrides: authentication.environment, noninteractive: credential == nil, sshCommand: sshCommand).text
+                    let tracking = try await GitProcess.run(at: url, arguments: ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/" + remote + "/"], timeout: 10).text
+                    let localHeads = Set(tracking.split(separator: "\n").map { line in
+                        line.replacingOccurrences(of: " refs/remotes/" + remote + "/", with: " refs/heads/")
+                    })
+                    let changed = advertised.split(separator: "\n").contains { line in
+                        let fields = line.split(whereSeparator: { $0.isWhitespace })
+                        return fields.count == 2 && !localHeads.contains(String(fields[0]) + " " + fields[1])
+                    }
+                    guard changed else { return }
+                    _ = try await GitProcess.run(at: url, arguments: authentication.arguments + [
+                        "fetch", "--quiet", "--no-prune", "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
+                        "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "--", remote,
+                        "+refs/heads/*:refs/remotes/" + remote + "/*"
+                        ], timeout: 30, environmentOverrides: authentication.environment, noninteractive: credential == nil, sshCommand: sshCommand)
                 }
             }
             catch { if Task.isCancelled { throw CancellationError() }; failure = error }
