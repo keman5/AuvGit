@@ -44,9 +44,9 @@ extension GitRepository {
                    merged.count == 1, let merge = merged.first, merge.hasPrefix("refs/heads/") {
                     // A retained tracking ref is not evidence that the branch still exists.
                     if let endpoint = authentication.endpoint {
-                        let current = try? await remoteAuthenticationTarget(for: .fetch, remoteName: trackedRemote)
+                        let current = try? await effectiveRemoteURL(trackedRemote)
                         try Task.checkCancellation()
-                        guard current?.endpoint == endpoint else {
+                        guard current == endpoint.remoteURL else {
                             throw GitError("The remote changed after fetching. Fetch again to check the upstream branch.")
                         }
                     }

@@ -197,8 +197,7 @@ public extension GitRepository {
         let remote = remoteName ?? preferred.compactMap { $0 }.first(where: { $0 != "." && names.contains($0) })
             ?? (names.contains("origin") ? "origin" : names.count == 1 ? names[0] : nil)
         guard let remote else { throw GitError("Cannot resolve a single configured remote for authentication.") }
-        let arguments = ["remote", "get-url"] + (push ? ["--push"] : []) + [remote]
-        let effectiveURL = try await GitProcess.run(at: url, arguments: arguments).text.trimmingCharacters(in: .newlines)
+        let effectiveURL = try await effectiveRemoteURL(remote, push: push)
         let endpoint = try RemoteEndpoint.authenticated(effectiveURL)
         let usesPushURL: Bool
         if push {
@@ -242,5 +241,13 @@ public extension GitRepository {
     private func remoteConfigurationValue(_ key: String) async throws -> String? {
         let output = try await GitProcess.run(at: url, arguments: ["config", "--get", key], allowedCodes: [0, 1])
         return output.code == 0 ? output.text.trimmingCharacters(in: .newlines) : nil
+    }
+}
+
+extension GitRepository {
+    func effectiveRemoteURL(_ remote: String, push: Bool = false, timeout: TimeInterval? = nil) async throws -> String {
+        let arguments = ["remote", "get-url"] + (push ? ["--push"] : []) + ["--", remote]
+        let result = try await GitProcess.run(at: url, arguments: arguments, timeout: timeout)
+        return result.text.trimmingCharacters(in: .newlines)
     }
 }

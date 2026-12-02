@@ -148,10 +148,10 @@ extension GitRepository {
             try Task.checkCancellation()
             do {
                 let credential = credentialsByRemote[remote]
+                let endpoint = try await effectiveRemoteURL(remote, timeout: 30)
                 try await NetworkAuthentication.withCredential(credential, endpoint: {
-                    try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
+                    try RemoteEndpoint.authenticated(endpoint)
                 }) { authentication in
-                    let endpoint = try await GitProcess.run(at: url, arguments: ["remote", "get-url", remote], timeout: 30).text.trimmingCharacters(in: .newlines)
                     var sshCommand: String?
                     if credential == nil && (["ssh://", "git+ssh://", "ssh+git://"].contains(where: endpoint.hasPrefix) || (!endpoint.contains("://") && !endpoint.hasPrefix("/") && endpoint.contains(":"))) {
                         let configured = try await GitProcess.run(at: url, arguments: ["config", "--get", "core.sshCommand"], allowedCodes: [0, 1], timeout: 30).text.trimmingCharacters(in: .newlines)
@@ -174,6 +174,11 @@ extension GitRepository {
                         return fields.count == 2 && !localHeads.contains(String(fields[0]) + " " + fields[1])
                     }
                     guard changed else { return }
+                    let current = try? await effectiveRemoteURL(remote, timeout: 30)
+                    try Task.checkCancellation()
+                    guard current == endpoint else {
+                        throw GitError("The remote changed during background refresh. Fetch again to check the updated remote.")
+                    }
                     _ = try await GitProcess.run(at: url, arguments: authentication.arguments + [
                         "fetch", "--quiet", "--no-prune", "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
                         "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "--", remote,
