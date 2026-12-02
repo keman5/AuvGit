@@ -183,36 +183,24 @@ extension GitRepository {
     }
     public func fileComparison(path: String) async throws -> FileComparisonSnapshot {
         let file = try comparisonURL(path)
-        async let statusRead = status()
-        async let headRead = GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-        async let indexRead = GitProcess.run(at: url, arguments: ["ls-files", "--stage", "-z", "--", path])
-        let fileStatus = try await statusRead.first(where: { $0.path == path })
-        let original = fileStatus?.originalPath ?? path
-        let headCheck = try await headRead
-        var versions: [Int: (oid: String, mode: String)] = [:]
-        if headCheck.code == 0 {
-            let tree = try await GitProcess.run(at: url, arguments: ["ls-tree", "-z", headCheck.text.trimmingCharacters(in: .whitespacesAndNewlines), "--", original])
-            if let entry = tree.data.split(separator: 0).first, let tab = entry.firstIndex(of: 9) {
-                let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-                if fields.count == 3 { versions[-1] = (String(fields[2]), String(fields[0])) }
-            }
-        }
-        let listing = try await indexRead
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9), String(decoding: entry[entry.index(after: tab)...], as: UTF8.self) == path else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            if fields.count == 3, let stage = Int(fields[2]) { versions[stage] = (String(fields[1]), String(fields[0])) }
-        }
+        let sources = try await comparisonSources(path: path)
         // HEAD and index commonly point at the same immutable blob. Read/decode it once.
-        let unique = Dictionary(versions.values.map { ($0.mode + ":" + $0.oid, $0) }, uniquingKeysWith: { first, _ in first })
-        let content = try await withThrowingTaskGroup(of: (String, FileRevisionContent).self) { group in
-            for (key, version) in unique { group.addTask { (key, try await self.blobContent(version.oid, mode: version.mode)) } }
-            var result: [String: FileRevisionContent] = [:]
-            for try await (key, value) in group { result[key] = value }
+        var objects = Set(sources.index.values)
+        if let head = sources.head { objects.insert(head) }
+        let content = try await withThrowingTaskGroup(of: (RepositoryFileObject, FileRevisionContent).self) { group in
+            for object in objects {
+                group.addTask { (object, try await self.blobContent(object.oid, mode: object.mode)) }
+            }
+            var result: [RepositoryFileObject: FileRevisionContent] = [:]
+            for try await (object, value) in group { result[object] = value }
             return result
         }
-        func revision(_ stage: Int) -> FileRevisionContent? { versions[stage].flatMap { content[$0.mode + ":" + $0.oid] } }
-        return FileComparisonSnapshot(path: path, head: revision(-1) ?? missingContent(), index: revision(0) ?? missingContent(), worktree: try diskContent(file), base: revision(1), ours: revision(2), theirs: revision(3), status: fileStatus)
+        func revision(_ stage: RepositoryIndexStage) -> FileRevisionContent? {
+            sources.index[stage].flatMap { content[$0] }
+        }
+        return FileComparisonSnapshot(path: path, head: sources.head.flatMap { content[$0] } ?? missingContent(),
+            index: revision(.index) ?? missingContent(), worktree: try diskContent(file),
+            base: revision(.base), ours: revision(.ours), theirs: revision(.theirs), status: sources.status)
     }
 
     /// Ordinary working-tree text needs only Git's patch; decoded/media previews retain their revisions.
@@ -260,10 +248,10 @@ extension GitRepository {
             return FileComparisonSnapshot(path: path, head: original, index: original, worktree: try diskContent(file), base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .staged(path):
             _ = try comparisonURL(path)
-            let original = try await status().first(where: { $0.path == path })?.originalPath ?? path
-            let headCheck = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-            let left = headCheck.code == 0 ? try await treeComparisonContent(revision: "HEAD", path: original) : missingContent()
-            let right = try await indexComparisonContent(path: path)
+            let sources = try await comparisonSources(path: path)
+            async let head = comparisonContent(sources.head)
+            async let index = comparisonContent(sources.index[.index])
+            let (left, right) = try await (head, index)
             return FileComparisonSnapshot(path: path, head: left, index: left, worktree: right, base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .between(from, to, path, originalPath):
             try RepositoryFilePath.components(path)
@@ -291,20 +279,14 @@ extension GitRepository {
         }
     }
     private func indexComparisonContent(path: String) async throws -> FileRevisionContent {
-        let listing = try await GitProcess.run(at: url, arguments: ["ls-files", "--stage", "-z", "--", path])
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9) else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            if fields.count == 3, fields[2] == "0" { return try await blobContent(String(fields[1]), mode: String(fields[0])) }
-        }
-        return missingContent()
+        try await comparisonContent(indexFileObjects(path: path)[.index])
     }
     private func treeComparisonContent(revision: String, path: String) async throws -> FileRevisionContent {
-        let tree = try await GitProcess.run(at: url, arguments: ["ls-tree", "-z", revision, "--", path])
-        guard let entry = tree.data.split(separator: 0).first, let tab = entry.firstIndex(of: 9) else { return missingContent() }
-        let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-        guard fields.count == 3 else { return missingContent() }
-        return try await blobContent(String(fields[2]), mode: String(fields[0]))
+        try await comparisonContent(treeFileObject(commit: revision, path: path))
+    }
+    private func comparisonContent(_ object: RepositoryFileObject?) async throws -> FileRevisionContent {
+        guard let object else { return missingContent() }
+        return try await blobContent(object.oid, mode: object.mode)
     }
     private func checkedWorktree(_ path: String, expected: FileRevisionContent, encoding: ComparisonEncoding? = nil, allowMissing: Bool = false) throws -> (URL, FileRevisionContent) {
         let file = try comparisonURL(path), current = try diskContent(file)

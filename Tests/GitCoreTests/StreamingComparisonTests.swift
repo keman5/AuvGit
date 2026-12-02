@@ -166,4 +166,23 @@ final class StreamingComparisonTests: XCTestCase {
     }
 
 
+    func testDirectoryDoesNotUseDescendantIndexContent() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        let directory = root.appendingPathComponent("folder")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("nested contents\n".utf8).write(to: directory.appendingPathComponent("child.txt"))
+        let repository = GitRepository(url: root)
+        try await repository.stage(paths: ["folder/child.txt"])
+
+        let compared = try await repository.fileComparison(path: "folder")
+        XCTAssertFalse(compared.index.exists)
+        let preview = try await repository.comparisonPreview(target: .worktree(path: "folder", untracked: false))
+        XCTAssertFalse(preview.index.exists)
+        let streams = try await repository.availableStreamingRevisions(path: "folder")
+        XCTAssertFalse(streams.contains(.index))
+    }
+
 }

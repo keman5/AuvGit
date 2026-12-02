@@ -114,13 +114,9 @@ extension GitRepository {
         guard parents.count == 4 else { return saved }
         let listing = try await GitProcess.run(at: url, arguments: ["ls-tree", "-r", "-z", parents[3]])
         var duplicates: [String] = []
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9) else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            guard fields.count == 3 else { continue }
-            let path = String(decoding: entry[entry.index(after: tab)...], as: UTF8.self)
+        for (path, object) in RepositoryFileObject.treeEntries(listing.data) {
             let indexed = try await historyComparisonContent(endpoint: .index, path: path)
-            guard indexed.gitMode == String(fields[0]), indexed.objectID == String(fields[2]), let data = indexed.data else { continue }
+            guard indexed.gitMode == object.mode, indexed.objectID == object.oid, let data = indexed.data else { continue }
             let working = try await historyComparisonContent(endpoint: .workingTree, path: path)
             guard indexed.gitMode == working.gitMode, data == working.data else { continue }
             duplicates.append(path)
