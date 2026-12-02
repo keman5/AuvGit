@@ -298,3 +298,4 @@
 "Everything up-to-date" = "Everything up-to-date";
 "The remote changed after fetching. Fetch again to check the upstream branch." = "The remote changed after fetching. Fetch again to check the upstream branch.";
 "The remote changed during background refresh. Fetch again to check the updated remote." = "The remote changed during background refresh. Fetch again to check the updated remote.";
+"The remote changed before the authenticated fetch. Fetch again." = "The remote changed before the authenticated fetch. Fetch again.";

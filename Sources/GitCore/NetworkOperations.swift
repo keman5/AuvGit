@@ -115,9 +115,10 @@ extension GitRepository {
                 destination.append(ref)
             }
         }
+        let fetchArguments = ["fetch", "--progress", GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune"]
         let args: [String]
         switch operation {
-        case .fetch: args = ["fetch", "--progress"] + (remoteName == nil ? ["--all"] : []) + (GitRuntimePreferences.shared.fetchPrune ? ["--prune"] : ["--no-prune"]) + destination
+        case .fetch: args = fetchArguments + (remoteName == nil ? ["--all"] : []) + destination
         case .pull: args = ["pull", "--rebase", "--ff", "--no-autostash", "--progress"] + destination
         case .pushPreview: args = ["push", "--dry-run", "--porcelain", "--progress"]
         case .push: args = ["push", "--porcelain", "--progress"]
@@ -125,6 +126,11 @@ extension GitRepository {
         let before = operation == .fetch ? try await fetchTrackingSnapshot(remote: remoteName) : nil
         let lines = ProgressLines(progress)
         defer { lines.finish() }
+        if let before, remoteName == nil, let credential, case .ssh = credential {
+            let target = try await remoteAuthenticationTarget(for: .fetch)
+            return try await fetchAllWithSSHCredential(credential, target: target, before: before, arguments: fetchArguments,
+                                                       progress: { lines.accept($0) })
+        }
         return try await NetworkAuthentication.withCredential(credential, endpoint: {
             try await remoteAuthenticationTarget(for: operation, remoteName: remoteName).endpoint
         }) { authentication in
@@ -140,6 +146,65 @@ extension GitRepository {
             return NetworkOperationResult(output: GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
         }
     }
+
+    private func fetchAllWithSSHCredential(_ credential: NetworkCredential, target: RemoteAuthenticationTarget,
+                                           before: [String: String], arguments: [String],
+                                           progress: @escaping @Sendable (String) -> Void) async throws -> NetworkOperationResult {
+        let remote = target.remoteName
+        let settings = try await GitProcess.run(at: url, arguments: [
+            "config", "--type=bool", "--get-regexp", #"^remote\..*\.(skipfetchall|skipdefaultupdate)$"#
+        ], allowedCodes: [0, 1])
+        let keys = ["remote." + remote + ".skipfetchall", "remote." + remote + ".skipdefaultupdate"]
+        let skipped = settings.text.split(separator: "\n").last { setting in
+            keys.contains { setting.hasPrefix($0 + " ") }
+        }?.hasSuffix(" true") == true
+
+        let configured = NetworkAuthentication.CommandOptions.configured
+        var configuration: [String: String] = [:]
+        if !skipped {
+            // Git's -c syntax splits the key at the first "=". Remote names can contain "=".
+            let count = Int(ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] ?? "") ?? 0
+            let next = count.addingReportingOverflow(1)
+            guard count >= 0, !next.overflow else { throw GitError("Invalid Git configuration count.") }
+            configuration = [
+                "GIT_CONFIG_COUNT": String(next.partialValue),
+                "GIT_CONFIG_KEY_\(count)": "remote." + remote + ".skipFetchAll",
+                "GIT_CONFIG_VALUE_\(count)": "true",
+            ]
+        }
+        var output: [String] = []
+        var otherFailure: Error?
+        do {
+            let result = try await GitProcess.run(at: url, arguments: configured.arguments + arguments + ["--all"],
+                                                 progress: progress, environmentOverrides: configuration)
+            output += [result.text, result.error]
+        } catch {
+            try Task.checkCancellation()
+            otherFailure = error
+        }
+        if skipped {
+            if let otherFailure { throw otherFailure }
+            let outcome = try await fetchOutcome(before: before, excludedUpstreamRemote: remote)
+            return NetworkOperationResult(output: GitCommandLog.redact(output.filter { !$0.isEmpty }.joined(separator: "\n")), fetchOutcome: outcome)
+        }
+
+        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+            let current = try await effectiveRemoteURL(remote)
+            guard current == target.endpoint.remoteURL else {
+                throw GitError("The remote changed before the authenticated fetch. Fetch again.")
+            }
+            return target.endpoint
+        }) { authentication in
+            let result = try await GitProcess.run(at: url,
+                arguments: authentication.arguments + arguments + ["--no-all", "--", remote],
+                progress: progress, environmentOverrides: authentication.environment)
+            if let otherFailure { throw otherFailure }
+            output += [result.text, result.error]
+            let outcome = try await fetchOutcome(before: before, authentication: authentication)
+            return NetworkOperationResult(output: GitCommandLog.redact(output.filter { !$0.isEmpty }.joined(separator: "\n")), fetchOutcome: outcome)
+        }
+    }
+
     /// Poll advertised heads first; fetch changed heads without touching the checked-out branch or worktree.
     public func backgroundFetch(credentialsByRemote: [String: NetworkCredential] = [:]) async throws {
         let remotes = try await GitProcess.run(at: url, arguments: ["remote"], timeout: 30, noninteractive: true).text.split(separator: "\n").map(String.init)

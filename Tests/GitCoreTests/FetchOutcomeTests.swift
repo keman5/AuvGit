@@ -123,6 +123,7 @@ final class FetchOutcomeTests: XCTestCase {
                 for arg in "$@"; do
                   case "$arg" in
                     fetch)
+                      case "$SSH_ASKPASS" in */auvgit-ssh-*/askpass.sh) ;; *) exit 0 ;; esac
                       printf '%s\\n' "$SSH_ASKPASS" > .git/fetch-askpass
                       if [ -f .git/change-url ]; then
                         /usr/bin/git remote set-url origin ssh://git@replacement.example.invalid:2222/fixture.git || exit $?
@@ -164,5 +165,62 @@ final class FetchOutcomeTests: XCTestCase {
                 XCTAssertFalse(FileManager.default.fileExists(atPath: fetchLease.trimmingCharacters(in: .newlines)))
             }
         }
+    }
+
+    func testFetchAllKeepsExplicitSSHCredentialOffOtherRemotes() async throws {
+        let f = try await fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let repository = f.repository
+        _ = try await repository.workflowRead(["remote", "rename", "origin", "team=review"])
+        _ = try await repository.workflowRead(["remote", "set-url", "team=review", "ssh://git@original.example.invalid/fixture.git"])
+        _ = try await repository.workflowRead(["remote", "add", "other", f.root.appendingPathComponent("remote.git").path])
+        _ = try await repository.workflowRead(["remote", "add", "ignored", f.root.appendingPathComponent("missing.git").path])
+        _ = try await repository.workflowRead(["config", "remote.ignored.skipDefaultUpdate", "yes"])
+        let key = f.root.appendingPathComponent("fixture-key")
+        try Data("fixture".utf8).write(to: key)
+        let wrapper = f.root.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        command=
+        leased=no
+        case "$SSH_ASKPASS" in */auvgit-ssh-*/askpass.sh) leased=yes ;; esac
+        for arg in "$@"; do
+          case "$arg" in
+            fetch) command=fetch ;;
+            --all)
+              if [ "$command" = fetch ] && [ "$leased" = yes ]; then
+                touch .git/unscoped-credential
+                exit 0
+              fi ;;
+            team=review)
+              if [ "$command" = fetch ] && [ "$leased" = yes ]; then
+                touch .git/scoped-fetch
+                exit 0
+              fi ;;
+            ls-remote) exit 0 ;;
+          esac
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let preference = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(wrapper.path, forKey: preference)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+            else { UserDefaults.standard.removeObject(forKey: preference) }
+        }
+
+        let credential = NetworkCredential.ssh(username: "git", privateKey: key, passphrase: "fixture")
+        let result = try await repository.runNetwork(.fetch, credential: credential, progress: { _ in })
+        let scopedFetch = repository.url.appendingPathComponent(".git/scoped-fetch")
+        XCTAssertEqual(result.fetchOutcome?.addedBranches, ["other/dev"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: scopedFetch.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: repository.url.appendingPathComponent(".git/unscoped-credential").path))
+
+        try FileManager.default.removeItem(at: scopedFetch)
+        _ = try await repository.workflowRead(["config", "remote.team=review.skipFetchAll", "yes"])
+        let skipped = try await repository.runNetwork(.fetch, credential: credential, progress: { _ in })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scopedFetch.path))
+        XCTAssertNil(skipped.fetchOutcome?.missingUpstream)
     }
 }

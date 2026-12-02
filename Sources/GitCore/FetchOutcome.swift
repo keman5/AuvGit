@@ -29,7 +29,8 @@ extension GitRepository {
     }
 
     func fetchOutcome(before: [String: String], remote: String? = nil,
-                      authentication: NetworkAuthentication.CommandOptions = .configured) async throws -> FetchOperationOutcome {
+                      authentication: NetworkAuthentication.CommandOptions = .configured,
+                      excludedUpstreamRemote: String? = nil) async throws -> FetchOperationOutcome {
         let after = try await fetchTrackingSnapshot(remote: remote)
         var missing: MissingRemoteUpstream?, checkFailure: String?
         do {
@@ -40,7 +41,7 @@ extension GitRepository {
                 let merged = try await upstreamConfiguration(branch: branch, field: "merge").split(separator: "\n").map(String.init)
                 let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
                 if let trackedRemote = configuredRemote.split(separator: "\n").first.map(String.init),
-                   remotes.contains(trackedRemote), remote == nil || remote == trackedRemote,
+                   remotes.contains(trackedRemote), trackedRemote != excludedUpstreamRemote, remote == nil || remote == trackedRemote,
                    merged.count == 1, let merge = merged.first, merge.hasPrefix("refs/heads/") {
                     // A retained tracking ref is not evidence that the branch still exists.
                     if let endpoint = authentication.endpoint {
