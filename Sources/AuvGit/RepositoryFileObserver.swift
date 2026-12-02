@@ -90,13 +90,11 @@ final class RepositoryFileRefresh {
         setupTask = Task { [weak self] in
             let repository = GitRepository(url: root)
             async let gitDirectory = repository.workflowRead(["rev-parse", "--absolute-git-dir"])
-            async let commonDirectory = repository.workflowRead(["rev-parse", "--git-common-dir"])
+            async let commonDirectory = repository.commonGitDirectory()
             guard let paths = try? await (gitDirectory, commonDirectory), let self,
                   !Task.isCancelled, self.observationID == id else { return }
             let gitPath = paths.0.trimmingCharacters(in: .newlines)
-            let commonPath = paths.1.trimmingCharacters(in: .newlines)
-            let common = commonPath.hasPrefix("/") ? URL(fileURLWithPath: commonPath) : root.appendingPathComponent(commonPath).standardizedFileURL
-            let metadata = Set([gitPath, common.path]).sorted { $0.count > $1.count }
+            let metadata = Set([gitPath, paths.1.path]).sorted { $0.count > $1.count }
             self.observer = RepositoryFileObserver(paths: Array(Set([root.path] + metadata))) { [weak self] changes in
                 Task { @MainActor [weak self] in
                     guard let self, self.observationID == id, isEnabled() else { return }

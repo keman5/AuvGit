@@ -31,5 +31,12 @@ final class WorktreeRepositoryStoreTests: XCTestCase {
             XCTAssertTrue(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
             XCTAssertTrue(store.sidebarState.recentPaths.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
         }
+
+        let newer = parent.appendingPathComponent("new worktree")
+        _ = try await GitProcess.run(at: main, arguments: ["worktree", "add", "-b", "feature/new", newer.path])
+        await store.open(main)
+        XCTAssertEqual(store.openRepositories.count, 3)
+        XCTAssertTrue(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), newer) })
+        XCTAssertTrue(RepositoryLocation.matches(try XCTUnwrap(store.repositoryURL), main))
     }
 }

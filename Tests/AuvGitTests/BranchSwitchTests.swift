@@ -199,6 +199,34 @@ final class BranchSwitchTests: XCTestCase {
         XCTAssertTrue(entries.contains { $0.branch == "other" && $0.isPrunable })
     }
 
+    func testUnrelatedRepositoryAtRegisteredWorktreePathDoesNotOpen() async throws {
+        let repo = try await fixture()
+        let parent = repo.url.appendingPathComponent("linked-fixture")
+        let linked = parent.appendingPathComponent("linked")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repo.url) }
+        _ = try await GitProcess.run(at: repo.url, arguments: ["worktree", "add", linked.path, "other"])
+        _ = try await GitProcess.run(at: repo.url, arguments: ["worktree", "lock", linked.path])
+        try FileManager.default.moveItem(at: linked, to: parent.appendingPathComponent("moved"))
+        _ = try await GitProcess.run(at: parent, arguments: ["init", "-b", "other", linked.path])
+        let worktrees = try await repo.worktrees()
+        let registered = try XCTUnwrap(worktrees.first { $0.branch == "other" })
+        XCTAssertFalse(registered.isPrunable)
+
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(repo.url)
+        XCTAssertFalse(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), linked) })
+        store.switchBranch(to: "other")
+        let deadline = ContinuousClock.now + .seconds(4)
+        while store.error == nil, store.repositoryURL.map({ RepositoryLocation.matches($0, repo.url) }) == true,
+              ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(try XCTUnwrap(store.error).contains(linked.lastPathComponent))
+        XCTAssertTrue(RepositoryLocation.matches(try XCTUnwrap(store.repositoryURL), repo.url))
+    }
+
     private func checkBranchOwnedByLinkedWorktree(isRemote: Bool) async throws {
         let repo = try await fixture()
         let linked = repo.url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)

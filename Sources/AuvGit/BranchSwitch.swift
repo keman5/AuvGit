@@ -73,7 +73,7 @@ extension RepositoryStore {
                 }
                 guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
                 for target in targets {
-                    let linked = await GitRepository.openWorktreeIfAvailable(target)
+                    let linked = await source.openWorktreeIfAvailable(target)
                     guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
                     if let linked {
                         self.requestOpen(linked.url)

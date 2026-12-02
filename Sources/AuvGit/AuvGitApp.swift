@@ -627,9 +627,11 @@ final class RepositoryStore: ObservableObject {
             if promptsIfUnavailable { unavailableRepository = UnavailableRepository(path: url.path) }
             return
         }
-        if !isBusy, !isRestoringViewState, let repositoryURL, RepositoryLocation.matches(url, repositoryURL) {
+        if !isBusy, !isRestoringViewState, let repository,
+           RepositoryLocation.matches(url, repository.url) {
             defer { if openingVersion == version { pendingRepositoryPath = nil; openingTask = nil } }
             await refreshFileStatus()
+            await registerLinkedWorktrees(in: repository, opening: version)
             return
         }
         if openingFallback == nil { openingFallback = (repository, repositoryURL, currentHistorySnapshot()) }
@@ -742,16 +744,7 @@ final class RepositoryStore: ObservableObject {
                 guard !Task.isCancelled, openingVersion == version else { return }
                 cacheCurrentHistory(for: repo.url.path)
             }
-            if let worktrees = try? await repo.worktrees() {
-                guard !Task.isCancelled, openingVersion == version else { return }
-                var linkedPaths: [String] = []
-                for worktree in worktrees {
-                    guard let linked = await GitRepository.openWorktreeIfAvailable(worktree) else { continue }
-                    guard !Task.isCancelled, openingVersion == version else { return }
-                    linkedPaths.append(linked.url.path)
-                }
-                registerRepositoryPaths(linkedPaths)
-            }
+            await registerLinkedWorktrees(in: repo, opening: version)
         } catch {
             if openingVersion == version, !Task.isCancelled, !(error is CancellationError) {
                 report(error)
@@ -762,6 +755,21 @@ final class RepositoryStore: ObservableObject {
             }
         }
     }
+    private func registerLinkedWorktrees(in repository: GitRepository, opening version: UUID) async {
+        func isCurrent() -> Bool {
+            !Task.isCancelled && openingVersion == version && self.repository === repository
+        }
+        guard isCurrent(), let worktrees = try? await repository.worktrees() else { return }
+        var linkedPaths: [String] = []
+        for worktree in worktrees {
+            guard isCurrent() else { return }
+            if let linked = await repository.openWorktreeIfAvailable(worktree), linked !== repository {
+                linkedPaths.append(linked.url.path)
+            }
+        }
+        if isCurrent() { registerRepositoryPaths(linkedPaths) }
+    }
+
     private func loadSavedPresentation(_ url: URL) async -> HistoryMemorySnapshot? {
         guard followsCurrentBranch, let presentationCache, let saved = await presentationCache.load(repository: url) else { return nil }
         var viewState = session.repositories[url.path] ?? defaultViewState()
