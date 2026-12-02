@@ -59,17 +59,24 @@ export class ComparisonEditor {
       if (request !== this.generation) return;
       this.data = data; this.target = scope === 'staged' && !data.conflict ? 'index' : 'worktree';
       this.drafts = { worktree: data.versions.worktree.text ?? '', index: data.versions.index.text ?? '' };
-      for (const id of ['compare-left', 'compare-third']) {
-        $(id).replaceChildren(); if (id === 'compare-third') { const none = new Option('双栏', ''); $(id).append(none); }
-        for (const key of Object.keys(labels)) if (data.versions[key]) $(id).append(new Option(labels[key], key));
-      }
       $('compare-target').value = this.target;
-      $('compare-left').value = data.conflict ? 'ours' : this.target === 'index' ? 'head' : 'index';
-      $('compare-third').value = data.conflict ? 'theirs' : '';
+      this.updateVersionPickers(data.conflict ? 'ours' : this.target === 'index' ? 'head' : 'index', data.conflict ? 'theirs' : '');
       this.mount(); this.showThird();
       if (data.versions[this.target].editable && data.versions[$('compare-left').value].text !== undefined) this.message(data.conflict ? '冲突文件：编辑工作区，检查冲突标记后保存并标记解决。' : '左侧只读；右侧可编辑。箭头将左侧差异块应用到右侧草稿，保存后才写入文件。');
     } catch (error) { this.message(error.message, true); }
     finally { if (request === this.generation) { this.loading = false; this.buttons(); } }
+  }
+  updateVersionPickers(left, third) {
+    for (const [id, selected] of [['compare-left', left], ['compare-third', third]]) {
+      const picker = $(id);
+      picker.replaceChildren();
+      if (id === 'compare-third') picker.append(new Option('双栏', ''));
+      for (const key of Object.keys(labels)) {
+        if (this.data.versions[key]) picker.append(new Option(labels[key], key));
+      }
+      picker.value = this.data.versions[selected] ? selected : id === 'compare-left' ? 'index' : '';
+    }
+    $('compare-stage').textContent = this.data.conflict ? '保存并标记解决' : '保存并暂存';
   }
   extensions(editable, label, wrap) {
     return [theme, EditorState.phrases.of({ 'Find': '查找', 'Replace': '替换为', 'next': '下一个', 'previous': '上一个', 'all': '全部', 'match case': '区分大小写', 'regexp': '正则表达式', 'by word': '整词', 'replace': '替换', 'replace all': '全部替换', 'close': '关闭搜索' }), lineNumbers(), drawSelection(), highlightActiveLine(), highlightActiveLineGutter(), bracketMatching(),
@@ -95,7 +102,6 @@ export class ComparisonEditor {
     this.merge.a.scrollDOM.addEventListener('scroll', () => this.syncScroll(this.merge.a), { passive: true });
     $('compare-left-label').textContent = labels[$('compare-left').value] + (left.exists ? '' : ' · 文件不存在');
     $('compare-right-label').textContent = labels[this.target] + (editable ? ' · 可编辑' : ' · 只读');
-    $('compare-stage').textContent = this.data.conflict ? '保存并标记解决' : '保存并暂存';
     if (!editable || left.text === undefined) this.message([left.reason, right.reason].filter(Boolean).join('；') || '此版本只读。', true);
     this.buttons();
   }
@@ -112,8 +118,8 @@ export class ComparisonEditor {
     const right = this.data?.versions[this.target];
     const editable = available && right?.editable && !(this.target === 'index' && this.data.conflict);
     if (this.merge && this.wasEditable !== !!editable) { this.wasEditable = !!editable; this.merge.b.dispatch({ effects: this.editing.reconfigure([EditorState.readOnly.of(!editable), EditorView.editable.of(!!editable)]) }); }
-    $('compare-save').disabled = !editable || this.drafts[this.target] === right?.text;
-    $('compare-stage').disabled = !editable || this.target !== 'worktree';
+    $('compare-save').disabled = !editable || !this.data?.token || this.drafts[this.target] === right?.text;
+    $('compare-stage').disabled = !editable || !this.data?.token || this.target !== 'worktree';
     $('compare-accept').disabled = !editable || this.data?.versions[$('compare-left').value]?.text === undefined;
     $('compare-dirty').textContent = this.saving ? '保存中…' : this.dirty() ? '● 未保存' : '已保存';
     $('compare-format').textContent = right?.text === undefined ? (right?.reason || '') : `UTF-8${right.bom ? ' BOM' : ''} · ${right.eol} · ${this.merge?.chunks.length ?? 0} 个差异块`;
@@ -146,16 +152,30 @@ export class ComparisonEditor {
     this.merge.b.dispatch({ changes: { from: 0, to: this.merge.b.state.doc.length, insert: this.data.versions[$('compare-left').value].text } });
   }
   async save(stage) {
-    if (!this.data || this.saving || this.loading || !this.data.versions[this.target].editable) return;
-    if (stage && !await this.confirm(this.data.conflict ? '保存并标记解决' : '保存并暂存', '将当前工作区草稿保存，并把这个文件加入索引。', this.data.file)) return;
-    const dirtyTargets = Object.keys(this.drafts).filter(key => this.drafts[key] !== this.data.versions[key].text);
+    const { data, target } = this;
+    if (!data?.token || this.saving || this.loading || !data.versions[target].editable) return;
+    if (stage) {
+      if (target !== 'worktree') return;
+      if (!await this.confirm(data.conflict ? '保存并标记解决' : '保存并暂存', '将当前工作区草稿保存，并把这个文件加入索引。', data.file)) return;
+      if (this.data !== data || this.target !== target || this.saving || this.loading) return;
+    }
+    const dirtyTargets = Object.keys(this.drafts).filter(key => this.drafts[key] !== (this.data.versions[key]?.text ?? ''));
     this.saving = true; this.buttons();
     try {
-      const result = await this.call('save', { repo: this.data.repo, file: this.data.file, token: this.data.token, target: this.target, text: this.drafts[this.target], stage });
+      const result = await this.call('save', { repo: data.repo, file: data.file, token: data.token, target, text: this.drafts[target], stage });
+      const left = $('compare-left').value, third = $('compare-third').value;
       this.data = result;
-      for (const key of Object.keys(this.drafts)) if (key === this.target || !dirtyTargets.includes(key)) this.drafts[key] = result.versions[key].text ?? '';
-      this.changeBase(); this.showThird(); this.message(result.notice);
-      await this.onSaved();
+      for (const key of Object.keys(this.drafts)) {
+        if (key === target ? !result.write?.superseded : !dirtyTargets.includes(key)) {
+          this.drafts[key] = result.versions[key].text ?? '';
+        }
+      }
+      this.updateVersionPickers(left, third);
+      this.changeBase();
+      this.showThird();
+      const warnings = [result.write?.stagingError, result.refreshError].filter(Boolean);
+      try { await this.onSaved(); } catch (error) { warnings.push(error.message); }
+      this.message([result.notice, ...warnings].join(' '), warnings.length > 0);
     } catch (error) { this.message(error.message, true); }
     finally { this.saving = false; this.buttons(); }
   }

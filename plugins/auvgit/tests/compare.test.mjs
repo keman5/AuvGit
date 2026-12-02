@@ -87,3 +87,56 @@ test('deleted directories remain comparable and a saved draft restores the file'
   const data=await comparison(repo,'nested/deleted.txt');assert.equal(data.versions.worktree.exists,false);assert.equal(data.versions.index.text,'before\n');
   await saveComparison(repo,{file:'nested/deleted.txt',token:data.token,text:'restored\n'});assert.equal(await readFile(path.join(repo,'nested/deleted.txt'),'utf8'),'restored\n');
 });
+
+test('worktree save reports completed bytes when staging is blocked', async t => {
+  const repo = await fixture(t);
+  const file = path.join(repo, 'file.txt');
+  const lock = path.join(repo, '.git', 'index.lock');
+  await writeFile(lock, '', { flag: 'wx' });
+
+  const saved = await save(repo, 'saved despite lock\n', { stage: true });
+  assert.equal(saved.write.target, 'worktree');
+  assert.equal(saved.write.staged, false);
+  assert.match(saved.write.stagingError, /index\.lock/);
+  assert.equal(saved.versions.worktree.text, 'saved despite lock\n');
+  assert.equal(await readFile(file, 'utf8'), 'saved despite lock\n');
+  assert.equal(saved.versions.index.text, 'first\nsecond\n');
+
+  await rm(lock);
+  const retry = await saveComparison(repo, {
+    file: 'file.txt', token: saved.token, text: saved.versions.worktree.text, stage: true,
+  });
+  assert.equal(retry.write.staged, true);
+  assert.equal(retry.versions.index.text, 'saved despite lock\n');
+});
+
+test('worktree save survives comparison refresh failure and requires a fresh token', async t => {
+  const repo = await fixture(t);
+  const before = await comparison(repo, 'file.txt');
+  const bin = path.join(repo, '.git', 'test-bin');
+  await mkdir(bin);
+  await writeFile(path.join(bin, 'git'), [
+    '#!/bin/sh',
+    'root=""',
+    'for arg do',
+    '  if [ "$previous" = "-C" ]; then root=$arg; fi',
+    '  if [ "$arg" = "status" ] && /usr/bin/grep -qx "saved without refresh" "$root/file.txt"; then',
+    '    printf "%s\\n" "comparison refresh unavailable" >&2; exit 1',
+    '  fi',
+    '  previous=$arg',
+    'done',
+    'exec /usr/bin/git "$@"',
+    '',
+  ].join('\n'), { mode: 0o700 });
+  const previous = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + previous;
+  t.after(() => { process.env.PATH = previous; });
+
+  const result = await saveComparison(repo, { file: 'file.txt', token: before.token, text: 'saved without refresh\n' });
+  assert.equal(result.versions.worktree.text, 'saved without refresh\n');
+  assert.equal(await readFile(path.join(repo, 'file.txt'), 'utf8'), 'saved without refresh\n');
+  assert.equal(result.token, null);
+  assert.equal(result.snapshot, null);
+  assert.match(result.refreshError, /refresh unavailable/);
+  assert.equal(result.write.staged, false);
+});
