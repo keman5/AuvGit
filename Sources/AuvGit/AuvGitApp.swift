@@ -70,18 +70,17 @@ struct AuvGitApp: App {
 @MainActor
 final class RepositoryStore: ObservableObject {
     let sessionIdentity = UUID()
+    let sidebarMetrics: RepositorySidebarMetrics
     weak var workspaceProjects: WorkspaceProjects?
     var persistsWorkspaceSession: Bool { persistsSession }
     func makeWorkspaceProjectStore() -> RepositoryStore {
-        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: .shared)
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: .shared, sidebarMetrics: sidebarMetrics)
         let owner = workspaceProjects?.sessions.first ?? self
         store.session = owner.session
         store.historyMemoryCache = owner.historyMemoryCache
         store.recentPaths = recentPaths
         store.openRepositories = openRepositories
         store.repositoryGroups = repositoryGroups
-        store.repositoryChangeCounts = owner.repositoryChangeCounts
-        store.repositorySyncStates = owner.repositorySyncStates
         return store
     }
     lazy var creationOperation = RepositoryCreationOperation(store: self)
@@ -123,10 +122,12 @@ final class RepositoryStore: ObservableObject {
     private let presentationCache: RepositoryPresentationCache?
     private var lastMainHistoryHead: String?
     init(persistsSession: Bool = true, followsCurrentBranch: Bool? = nil, usesCheckedHistoryScope: Bool = false,
-         commitHistoryDefaults: UserDefaults = .standard, presentationCache: RepositoryPresentationCache? = nil) {
+         commitHistoryDefaults: UserDefaults = .standard, presentationCache: RepositoryPresentationCache? = nil,
+         sidebarMetrics: RepositorySidebarMetrics? = nil) {
         self.persistsSession = persistsSession
         self.presentationCache = presentationCache ?? (persistsSession ? .shared : nil)
         self.commitHistory = CommitMessageHistory(defaults: commitHistoryDefaults)
+        self.sidebarMetrics = sidebarMetrics ?? RepositorySidebarMetrics()
         self.followsCurrentBranch = followsCurrentBranch ?? persistsSession
         self.usesCheckedHistoryScope = usesCheckedHistoryScope
         Self.stores.add(self)
@@ -260,23 +261,6 @@ final class RepositoryStore: ObservableObject {
     }
     func setGroup(path: String, group: String) { repositoryGroups[path] = group; UserDefaults.standard.set(repositoryGroups, forKey: "repositoryGroups") }
     @Published var recentPaths = UserDefaults.standard.stringArray(forKey: "recentRepositories") ?? []
-    @Published var repositoryChangeCounts: [String: Int] = [:]
-    struct RepositorySyncState: Equatable { let ahead: Int?; let behind: Int?; let conflicts: Int }
-    @Published var repositorySyncStates: [String: RepositorySyncState] = [:]
-    private func publishRepositoryChangeCount(_ count: Int, path: String) {
-        var targets = workspaceProjects?.sessions ?? [self]
-        if !targets.contains(where: { $0 === self }) { targets.append(self) }
-        for target in targets where target.repositoryChangeCounts[path] != count {
-            target.repositoryChangeCounts[path] = count
-        }
-    }
-    private func publishRepositorySyncState(_ state: RepositorySyncState, path: String) {
-        var targets = workspaceProjects?.sessions ?? [self]
-        if !targets.contains(where: { $0 === self }) { targets.append(self) }
-        for target in targets where target.repositorySyncStates[path] != state {
-            target.repositorySyncStates[path] = state
-        }
-    }
     let commandRecords = RepositoryCommandRecords()
     @Published private var userOperationLog: [GitCommandRecord] = []
     var operationLog: [GitCommandRecord] {
@@ -1146,7 +1130,7 @@ final class RepositoryStore: ObservableObject {
             let shouldLoadWorkspaceDiff = loadsWorkspaceComparison && mode == "workspace" && !cachedDiffIsCurrent
             async let workspaceDiff: Void = shouldLoadWorkspaceDiff ? loadDiff() : ()
             guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
-            publishRepositoryChangeCount(fileStatus.count, path: repository.url.path)
+            sidebarMetrics.updateChangeCount(fileStatus.count, path: repository.url.path)
             let result = try await (fileStatus, newBranches, newBranch, newStashes, newRemotes)
             guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
             if branches != result.1 { branches = result.1 }
@@ -1188,7 +1172,7 @@ final class RepositoryStore: ObservableObject {
             let divergence = await syncRead
             guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
             let syncState = RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: result.0.filter(\.isConflict).count)
-            publishRepositorySyncState(syncState, path: repository.url.path)
+            sidebarMetrics.updateSyncState(syncState, path: repository.url.path)
             await workspaceDiff
             workspaceStatusFailure = nil
         } catch {
@@ -1289,10 +1273,10 @@ final class RepositoryStore: ObservableObject {
             repositoryOperation = state.operation
             recreatableConflicts = state.recreatableConflicts ?? []
             if workspaceStatusFailure != nil { workspaceStatusFailure = nil; errorMessage = nil }
-            publishRepositoryChangeCount(newFiles.count, path: repository.url.path)
-            let previous = repositorySyncStates[repository.url.path]
+            sidebarMetrics.updateChangeCount(newFiles.count, path: repository.url.path)
+            let previous = sidebarMetrics.syncStates[repository.url.path]
             let sync = RepositorySyncState(ahead: previous?.ahead, behind: previous?.behind, conflicts: newFiles.filter(\.isConflict).count)
-            publishRepositorySyncState(sync, path: repository.url.path)
+            sidebarMetrics.updateSyncState(sync, path: repository.url.path)
             setStatus("Refreshed · %@ changes · %@ staged", arguments: [String(files.count), String(stagedCount)])
             if state != lastObservedState {
                 if isHistoryDiff && historyUsesLocalEndpoints { await loadCommitFiles() }
@@ -1385,8 +1369,8 @@ final class RepositoryStore: ObservableObject {
         guard let files = try? await RepositoryReadCoordinator.shared.status(repository: repo) else { return }
         let divergence = await RepositoryReadCoordinator.shared.upstreamDivergence(repository: repo)
         guard mayPublish() else { return }
-        publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: divergence?.ahead,
+        sidebarMetrics.updateChangeCount(files.count, path: path)
+        sidebarMetrics.updateSyncState(RepositorySyncState(ahead: divergence?.ahead,
             behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     private func resetMainHistorySelection() {
@@ -1815,8 +1799,8 @@ final class RepositoryStore: ObservableObject {
         let target = GitRepository(url: URL(fileURLWithPath: path))
         guard let files = try? await target.status() else { return }
         let divergence = try? await target.upstreamDivergence()
-        publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
+        sidebarMetrics.updateChangeCount(files.count, path: path)
+        sidebarMetrics.updateSyncState(RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     var canStageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .stage, files: files, selection: selectedPaths).isEmpty }
     var canUnstageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .unstage, files: files, selection: selectedPaths).isEmpty }

@@ -40,16 +40,17 @@ final class WorkspaceProjectsTests: XCTestCase {
         await store.open(other)
         let selected = projects.active
         XCTAssertFalse(selected === store)
+        XCTAssertTrue(selected.sidebarMetrics === store.sidebarMetrics)
         await store.refresh()
-        XCTAssertEqual(selected.repositorySyncStates[local.path]?.ahead, 1)
-        XCTAssertEqual(selected.repositorySyncStates[local.path]?.behind, 0)
+        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.ahead, 1)
+        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.behind, 0)
         _ = try await GitProcess.run(at: local, arguments: ["branch", "-f", "tracking", "main"])
         await store.refresh()
-        XCTAssertEqual(selected.repositorySyncStates[local.path]?.ahead, 0)
+        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.ahead, 0)
         _ = try await GitProcess.run(at: local, arguments: ["reset", "--soft", "HEAD~1"])
         await selected.refreshRepositoryContext(path: local.path)
-        XCTAssertEqual(store.repositorySyncStates[local.path]?.behind, 1)
-        XCTAssertEqual(selected.repositorySyncStates[local.path]?.behind, 1)
+        XCTAssertEqual(store.sidebarMetrics.syncStates[local.path]?.behind, 1)
+        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.behind, 1)
     }
     func testSwitchingDuringGitOperationRetainsOwnerAndAllowsOtherProjectWork() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

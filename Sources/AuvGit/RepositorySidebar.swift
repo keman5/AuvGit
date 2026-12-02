@@ -79,6 +79,7 @@ private struct RepositoryRowButtonStyle: ButtonStyle {
 
 struct RepositorySidebar: View {
     @ObservedObject var store: RepositoryStore
+    @ObservedObject private var metrics: RepositorySidebarMetrics
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
     @State private var renameStash: String?
     @State private var stashName = ""
@@ -95,6 +96,19 @@ struct RepositorySidebar: View {
     @State private var contextTarget: RepositoryContextTarget?
     @AppStorage("sidebar.localBranchesExpanded") private var localBranchesExpanded = true
     @AppStorage("sidebar.stashesExpanded") private var stashesExpanded = true
+
+    init(store: RepositoryStore, onAction: @escaping (SidebarAction, String) -> Void,
+         onDropStashes: (([GitStash]) -> Void)? = nil, repositoryFocusRequest: UUID? = nil,
+         branchFocus: WorkspaceFileFocus? = nil, isActiveProject: Bool = true) {
+        self.store = store
+        metrics = store.sidebarMetrics
+        self.onAction = onAction
+        self.onDropStashes = onDropStashes
+        self.repositoryFocusRequest = repositoryFocusRequest
+        self.branchFocus = branchFocus
+        self.isActiveProject = isActiveProject
+    }
+
     var body: some View {
         RepositorySidebarSplit(repositories: repositoryPane, branches: branchPane,
                                repositoryViewport: store.workspaceProjects?.repositoryListViewport,
@@ -212,7 +226,7 @@ struct RepositorySidebar: View {
     }
     private func repositoryRow(_ path: String) -> some View {
         let active = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: store.recentPaths).contains(path)
-        let sync = store.repositorySyncStates[path]
+        let sync = metrics.syncStates[path]
         let ahead = sync?.ahead ?? 0, behind = sync?.behind ?? 0, conflicts = sync?.conflicts ?? 0
         let hasPush = ahead > 0, hasPull = behind > 0, hasConflict = conflicts > 0
         let symbol = hasConflict ? "exclamationmark.triangle.fill" : hasPush && hasPull ? "arrow.up.arrow.down.circle" : hasPull ? "arrow.down.circle" : hasPush ? "arrow.up.circle" : "folder"
@@ -238,7 +252,7 @@ struct RepositorySidebar: View {
                 if hasPush {
                     syncBadge("↑", count: ahead, help: sidebarRefinementText("push", ahead))
                 }
-                if let count = store.repositoryChangeCounts[path], count > 0 {
+                if let count = metrics.changeCounts[path], count > 0 {
                     Text(String(count)).font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background((active ? Color.white : Color.secondary).opacity(0.14), in: RoundedRectangle(cornerRadius: 5))

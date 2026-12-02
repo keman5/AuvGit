@@ -24,6 +24,6 @@ final class RepositoryContextTargetingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: active.appendingPathComponent(".gitignore").path))
         XCTAssertEqual(try String(contentsOf: clicked.appendingPathComponent(".gitignore"), encoding: .utf8), "clicked-only\n")
         XCTAssertTrue(store.status.contains("clicked"))
-        XCTAssertEqual(store.repositoryChangeCounts[clicked.path], 1)
+        XCTAssertEqual(store.sidebarMetrics.changeCounts[clicked.path], 1)
     }
 }
