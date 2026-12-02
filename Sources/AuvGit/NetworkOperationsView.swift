@@ -249,7 +249,7 @@ struct NetworkOperationsView: View {
                 divergence = currentDivergence
                 outgoing = commits
             }
-        } catch { output = GitProgressParser.redact(OperationFailure.message(error, repository: store.repositoryURL)) }
+        } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }
     }
     private func progressHandler(for repository: GitRepository, operationID: UUID) -> @Sendable (NetworkProgress) -> Void {
         let footerProgress = store.progressHandler(for: repository, operationID: operationID)
@@ -344,7 +344,7 @@ struct NetworkOperationsView: View {
                 store.finishUserOperation(name, repository: repository, failure: CancellationError())
             }
             catch {
-                output = GitProgressParser.redact(OperationFailure.message(error, repository: repository.url))
+                output = OperationFailure.message(error, repository: repository.url)
                 if (operation == .push || operation == .pushPreview), ForcePushRejection.isNonFastForward(error),
                    let preview = try? await GitCommandLog.$progress.withValue(progress, operation: { try await repository.prepareForcePush(credential: credential) }), store.repository === repository {
                     await saveCredentialAfterSuccess(credential, requested: saveCredential, repository: repository, operation: operation)
@@ -396,7 +396,7 @@ struct NetworkOperationsView: View {
                 store.finishUserOperation(name, repository: prompt.repository, failure: CancellationError())
             }
             catch {
-                output += "\n" + GitProgressParser.redact(OperationFailure.message(error, repository: prompt.repository.url))
+                output += "\n" + OperationFailure.message(error, repository: prompt.repository.url)
                 _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push) { retry in
                     guard store.repository === prompt.repository else { return }
                     if retry.requiresFreshForcePushPreparation {

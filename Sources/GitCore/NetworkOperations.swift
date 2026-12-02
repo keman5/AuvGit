@@ -17,9 +17,8 @@ public enum GitProgressParser {
         }
         return NetworkProgress(message: safe, fraction: nil)
     }
-    public static func redact(_ text: String) -> String {
-        text.replacingOccurrences(of: #"(?:https?|ssh|git)://[^\s]+"#, with: "[remote]", options: .regularExpression)
-    }
+    /// Retains the original URL-only sanitization for callers of this API.
+    public static func redact(_ text: String) -> String { GitCommandLog.redactRemoteURLs(text) }
 }
 final class ProgressLines: @unchecked Sendable {
     private let lock = NSLock()
@@ -117,7 +116,7 @@ extension GitRepository {
             let outcome: FetchOperationOutcome?
             if let before { outcome = try await fetchOutcome(before: before, remote: remoteName, credential: credential) }
             else { outcome = nil }
-            return NetworkOperationResult(output: GitProgressParser.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
+            return NetworkOperationResult(output: GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
         }
         return result
     }

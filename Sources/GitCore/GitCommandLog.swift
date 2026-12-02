@@ -97,11 +97,14 @@ public enum GitCommandLog {
     static func redact(_ value: String, credentials: [String]) -> String {
         var text = value
         for credential in credentials where !credential.isEmpty { text = text.replacingOccurrences(of: credential, with: "[redacted]") }
-        text = text.replacingOccurrences(of: #"(?:https?|ssh|git)://[^\s]+"#, with: "[remote]", options: .regularExpression)
+        text = redactRemoteURLs(text)
         for pattern in [#"(?i)(authorization:\s*(?:bearer|basic)\s+)\S+"#, #"(?i)((?:password|token|secret|access_token)=)[^\s&]+"#, #"(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)"#] {
             text = text.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
         }
         return text
+    }
+    static func redactRemoteURLs(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?:https?|ssh|git)://[^\s]+"#, with: "[remote]", options: .regularExpression)
     }
     static func record(directory: URL, executable: String, arguments: [String], output: String, error: String?, exitCode: Int32?, started: Date) {
         var safeArguments: [String] = []

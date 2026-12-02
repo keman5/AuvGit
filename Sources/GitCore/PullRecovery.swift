@@ -28,7 +28,7 @@ extension GitRepository {
             if error is CancellationError { throw error }
             let conflicts = try await status().filter(\.isConflict).map(\.path)
             if !conflicts.isEmpty {
-                return NetworkOperationResult(output: GitProgressParser.redact(error.localizedDescription),
+                return NetworkOperationResult(output: GitCommandLog.redact(error.localizedDescription),
                     pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: nil, changesRestored: false, restorationError: nil))
             }
             let message = error.localizedDescription.lowercased()
@@ -74,7 +74,7 @@ extension GitRepository {
                 let conflicts = try await status().filter(\.isConflict).map(\.path)
                 guard !conflicts.isEmpty else { throw error }
                 // Do not apply saved work on top of an unresolved rebase.
-                return NetworkOperationResult(output: GitProgressParser.redact(error.localizedDescription),
+                return NetworkOperationResult(output: GitCommandLog.redact(error.localizedDescription),
                     pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved, changesRestored: false, restorationError: nil))
             }
 
@@ -101,7 +101,7 @@ extension GitRepository {
                 pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved, changesRestored: restored.code == 0,
                     restorationError: restored.code == 0 || !conflicts.isEmpty ? nil : pullOutput(restored)))
         } catch {
-            throw PullRecoveryFailure(stashHash: saved, message: GitProgressParser.redact(error.localizedDescription))
+            throw PullRecoveryFailure(stashHash: saved, message: GitCommandLog.redact(error.localizedDescription))
         }
     }
 
@@ -160,6 +160,6 @@ extension GitRepository {
     }
 
     private func pullOutput(_ output: GitOutput) -> String {
-        GitProgressParser.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error))
+        GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error))
     }
 }

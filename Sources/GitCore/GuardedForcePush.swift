@@ -124,7 +124,7 @@ public extension GitRepository {
         let forcedIntent = configuredForce || rows.contains { $0[0] == "+" || $0[0] == "-" }
         let rejected = rows.contains { $0[0] == "!" && ForcePushRejection.matches($0[2]) }
         guard forcedIntent || rejected else {
-            guard dryRun.code == 0 else { throw ForcePushPreparationError.unsupportedForce(GitProgressParser.redact(dryRun.error.isEmpty ? dryRun.text : dryRun.error)) }
+            guard dryRun.code == 0 else { throw ForcePushPreparationError.unsupportedForce(GitCommandLog.redact(dryRun.error.isEmpty ? dryRun.text : dryRun.error)) }
             return nil
         }
         guard rows.count == 1, rows[0][0] != "-", !rows[0][2].contains("[remote rejected]"),
@@ -181,7 +181,7 @@ public extension GitRepository {
             // preserves any concurrent fetch update while reflecting this successful push.
             _ = try? await GitProcess.run(at: url, arguments: ["update-ref", ref, preview.localCommit, previousTracking], allowedCodes: [0, 1, 128])
         }
-        return NetworkOperationResult(output: GitProgressParser.redact(result.text + "\n" + result.error))
+        return NetworkOperationResult(output: GitCommandLog.redact(result.text + "\n" + result.error))
     }
 }
 private extension GitRepository {
