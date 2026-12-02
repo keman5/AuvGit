@@ -1290,14 +1290,21 @@ final class RepositoryStore: ObservableObject {
                 }
             }
             var remaining = immediate ? [] : paths
-            while !immediateRemoteSyncPaths.isEmpty || !remaining.isEmpty {
-                let isImmediate = !immediateRemoteSyncPaths.isEmpty
-                let path = isImmediate ? immediateRemoteSyncPaths.removeFirst() : remaining.removeFirst()
+            var postponed = Set<String>()
+            while applicationActive, !Task.isCancelled {
+                let queued = immediateRemoteSyncPaths.first { !postponed.contains($0) }
+                guard let path = queued ?? remaining.first else { break }
+                let isImmediate = queued != nil
+                guard isImmediate || AuvGitPreferences.backgroundRefresh else { break }
                 remaining.removeAll { $0 == path }
-                guard applicationActive, !Task.isCancelled, isImmediate || AuvGitPreferences.backgroundRefresh else { break }
-                // A write blocks its repository, not unrelated projects in the sidebar.
-                guard !Self.stores.allObjects.contains(where: { $0.isBusy && ($0.repositoryURL == nil || $0.repositoryURL?.path == path) }) else { continue }
-                guard (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) else { continue }
+                guard (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) else {
+                    immediateRemoteSyncPaths.removeAll { $0 == path }
+                    continue
+                }
+                if Self.stores.allObjects.contains(where: { $0.isBusy && ($0.repositoryURL == nil || $0.repositoryURL?.path == path) }) {
+                    postponed.insert(path)
+                    continue
+                }
                 let repo = GitRepository(url: URL(fileURLWithPath: path))
                 var contactedRemote = false
                 if isImmediate || now >= (nextRemoteSync[path] ?? .distantPast) {
@@ -1310,6 +1317,7 @@ final class RepositoryStore: ObservableObject {
                             credentials[remote] = await authentication.credential(for: repo, operation: .fetch, remoteName: remote)
                         }
                         try await repo.backgroundFetch(credentialsByRemote: credentials)
+                        try Task.checkCancellation()
                         nextRemoteSync[path] = Date().addingTimeInterval(Double.random(in: 90...150))
                         for store in Self.stores.allObjects where store.repositoryURL == repo.url {
                             await store.refreshIfChanged()
@@ -1319,6 +1327,7 @@ final class RepositoryStore: ObservableObject {
                         nextRemoteSync[path] = Date().addingTimeInterval(300)
                     }
                 }
+                if !Task.isCancelled { immediateRemoteSyncPaths.removeAll { $0 == path } }
                 if contactedRemote { await refreshRecentRepositoryLocalState(path: path) }
             }
             recentSyncTask = nil

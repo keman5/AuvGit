@@ -5,6 +5,56 @@ import XCTest
 
 @MainActor
 final class RepositoryRemoteSyncTests: XCTestCase {
+    func testCancellingImmediateFetchKeepsTheProjectQueuedForRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let remote = root.appendingPathComponent("remote.git")
+        let local = root.appendingPathComponent("local")
+        _ = try await GitProcess.run(at: root, arguments: ["init", "--bare", "-b", "main", remote.path])
+        _ = try await GitProcess.run(at: root, arguments: ["clone", remote.path, local.path])
+        let wrapper = root.appendingPathComponent("test-git")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+            if [ "$arg" = ls-remote ]; then
+                if mkdir .git/first-request 2>/dev/null; then sleep 10; fi
+                touch .git/fetch-completed
+            fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let preference = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(wrapper.path, forKey: preference)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+            else { UserDefaults.standard.removeObject(forKey: preference) }
+        }
+
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        store.openRepositories = [local.path]
+        store.refreshRecentRepositoryStates(addedPaths: [local.path])
+        let started = local.appendingPathComponent(".git/first-request")
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        await store.cancelBackgroundRepositorySync()
+        XCTAssertNil(store.nextRemoteSync[local.path])
+
+        store.refreshRecentRepositoryStates()
+        let recovered = ContinuousClock.now.advanced(by: .seconds(3))
+        while store.nextRemoteSync[local.path] == nil, ContinuousClock.now < recovered {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await store.cancelBackgroundRepositorySync()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: local.appendingPathComponent(".git/fetch-completed").path))
+        XCTAssertNotNil(store.nextRemoteSync[local.path])
+    }
+
     func testMainWindowCommitAndPushRefreshAlreadyOpenLogWithoutBackgroundPolling() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
