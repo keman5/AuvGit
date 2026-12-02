@@ -13,6 +13,13 @@ public struct FileRevisionContent: Sendable {
     public var characterCount: Int? { text?.count }
     public var exceedsPreviewLimit: Bool { exists && data == nil && (byteCount ?? 0) > FileComparisonLimits.previewBytes }
     public var isEditable: Bool { exists && text != nil && unavailableReason == nil }
+
+    /// Compares the saved revision, independent of display encoding and preview metadata.
+    public func matchesStoredRevision(_ expected: FileRevisionContent?) -> Bool {
+        guard let expected else { return false }
+        return exists == expected.exists && data == expected.data
+            && gitMode == expected.gitMode && objectID == expected.objectID
+    }
 }
 
 public struct FileComparisonSnapshot: Sendable {
@@ -22,6 +29,18 @@ public struct FileComparisonSnapshot: Sendable {
     public var status: GitFile? = nil
     public var previewTarget: DiffTarget? = nil
     public var isConflict: Bool { status?.isConflict == true || base != nil || ours != nil || theirs != nil }
+    public func hasSameSourceRevisions(as expected: FileComparisonSnapshot) -> Bool {
+        head.matchesStoredRevision(expected.head) && index.matchesStoredRevision(expected.index)
+            && hasSameConflictStages(as: expected)
+    }
+
+    fileprivate func hasSameConflictStages(as expected: FileComparisonSnapshot) -> Bool {
+        func matches(_ revision: FileRevisionContent?, _ expected: FileRevisionContent?) -> Bool {
+            revision?.matchesStoredRevision(expected) ?? (expected == nil)
+        }
+        return matches(base, expected.base) && matches(ours, expected.ours) && matches(theirs, expected.theirs)
+    }
+
     public var requiresStaticPreview: Bool { ["svg", "pdf"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) || [head, index, worktree, base, ours, theirs].compactMap { $0 }.contains { $0.isBinary || $0.exceedsPreviewLimit || ($0.data != nil && $0.text == nil) } }
 }
 
@@ -331,7 +350,7 @@ extension GitRepository {
             }
             guard !ConflictDraft.hasConflictMarkers(in: text) else { throw GitError("Remove the conflict markers before marking this file resolved.") }
             let current = try await fileComparison(path: path)
-            guard comparisonIdentity(current.worktree, snapshot.worktree), comparisonIdentity(current.ours, snapshot.ours), comparisonIdentity(current.theirs, snapshot.theirs), comparisonIdentity(current.base, snapshot.base) else {
+            guard current.worktree.matchesStoredRevision(snapshot.worktree), current.hasSameConflictStages(as: snapshot) else {
                 throw GitError("The file or conflict changed. Reload before continuing.")
             }
             let saved = try await saveWorktree(path: path, text: text, expected: snapshot.worktree,
@@ -350,7 +369,7 @@ extension GitRepository {
         guard try await recreatableConflictPaths().contains(path), !(try await status()).contains(where: { $0.path == path && $0.isConflict }) else {
             throw GitError("No saved conflict is available for this file.")
         }
-        guard comparisonIdentity(try diskContent(file), expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
+        guard try diskContent(file).matchesStoredRevision(expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
         _ = try await GitProcess.run(at: url, arguments: ["update-index", "--unresolve", "--", path])
         let restored = try await fileComparison(path: path)
         guard restored.isConflict else { throw GitError("No saved conflict is available for this file.") }
@@ -374,7 +393,9 @@ extension GitRepository {
     /// Restores a missing regular file or chooses a conflict revision, after validating every snapshot stage.
     public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws {
         let current = try await fileComparison(path: path)
-        guard comparisonIdentity(current.worktree, expected.worktree), comparisonIdentity(current.head, expected.head), comparisonIdentity(current.index, expected.index), comparisonIdentity(current.base, expected.base), comparisonIdentity(current.ours, expected.ours), comparisonIdentity(current.theirs, expected.theirs) else { throw GitError("The file or conflict changed. Reload before continuing.") }
+        guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
+            throw GitError("The file or conflict changed. Reload before continuing.")
+        }
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil, source.exists, let data = source.data, source.gitMode?.hasPrefix("100") == true else { throw GitError("Only a regular file revision can be restored.") }
         if resolve, let text = source.text, ConflictDraft.hasConflictMarkers(in: text) { throw GitError("Remove the conflict markers before marking this file resolved.") }
@@ -385,7 +406,9 @@ extension GitRepository {
     }
     public func deleteComparedFile(path: String, expected: FileComparisonSnapshot, resolve: Bool) async throws {
         let current = try await fileComparison(path: path)
-        guard comparisonIdentity(current.worktree, expected.worktree), comparisonIdentity(current.head, expected.head), comparisonIdentity(current.index, expected.index), comparisonIdentity(current.base, expected.base), comparisonIdentity(current.ours, expected.ours), comparisonIdentity(current.theirs, expected.theirs) else { throw GitError("The file or conflict changed. Reload before continuing.") }
+        guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
+            throw GitError("The file or conflict changed. Reload before continuing.")
+        }
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil else { throw GitError("Only regular files can be removed by this comparison.") }
         if current.worktree.exists { try FileManager.default.removeItem(at: file) }
@@ -393,10 +416,6 @@ extension GitRepository {
     }
 }
 
-private func comparisonIdentity(_ a: FileRevisionContent?, _ b: FileRevisionContent?) -> Bool {
-    guard let a, let b else { return a == nil && b == nil }
-    return a.exists == b.exists && a.data == b.data && a.gitMode == b.gitMode && a.objectID == b.objectID
-}
 extension FileRevisionContent {
     public func reinterpreting(as encoding: ComparisonEncoding) -> FileRevisionContent {
         guard let data, !isBinary, let text = ComparisonTextDecoder.decode(data, as: encoding) else { return self }

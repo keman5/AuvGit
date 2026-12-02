@@ -2,6 +2,22 @@ import XCTest
 @testable import GitCore
 
 final class FileComparisonTests: XCTestCase {
+    func testStoredRevisionIdentityIgnoresDisplayAndChecksEachStorageField() {
+        let bytes = Data("original".utf8)
+        func revision(exists: Bool = true, data: Data? = nil, mode: String = "100644", oid: String = "blob") -> FileRevisionContent {
+            FileRevisionContent(data: data ?? bytes, text: "different display", exists: exists,
+                isBinary: false, unavailableReason: "display only", gitMode: mode, objectID: oid)
+        }
+        let stored = FileRevisionContent(data: bytes, text: "original", exists: true, isBinary: false,
+            unavailableReason: nil, gitMode: "100644", objectID: "blob")
+        XCTAssertTrue(stored.matchesStoredRevision(revision()))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(exists: false)))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(data: Data("changed".utf8))))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(mode: "100755")))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(oid: "other blob")))
+        XCTAssertFalse(stored.matchesStoredRevision(nil))
+    }
+
     private func fixture() async throws -> (URL, GitRepository) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

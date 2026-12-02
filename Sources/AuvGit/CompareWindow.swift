@@ -252,20 +252,12 @@ final class FileCompareSession: ObservableObject {
             self.partial = values.0; self.patch = rules.filteringPatch(displayed)
         } catch { if generation == patchGeneration { self.error = compareText(OperationFailure.message(error, repository: repository.url)) } }
     }
-    private func sameRevision(_ a: FileRevisionContent?, _ b: FileRevisionContent?) -> Bool {
-        guard let a, let b else { return a == nil && b == nil }
-        return a.exists == b.exists && a.data == b.data && a.gitMode == b.gitMode && a.objectID == b.objectID
-    }
-    private func sameIndexAndSources(_ a: FileComparisonSnapshot, _ b: FileComparisonSnapshot) -> Bool {
-        sameRevision(a.head, b.head) && sameRevision(a.index, b.index) && sameRevision(a.base, b.base)
-            && sameRevision(a.ours, b.ours) && sameRevision(a.theirs, b.theirs)
-    }
     /// Updates operation expectations, never the immutable comparison sources.
     /// Textual disk replacements flow through the existing editor as undoable edits.
     func refreshExpectations(replacingDraft: Bool = false, preservingIndexExpectation: Bool = false) async throws {
         let current = try await repository.fileComparison(path: path)
-        guard replacingDraft || sameRevision(current.worktree, savedWorktree),
-              !preservingIndexExpectation || latestSnapshot.map({ sameIndexAndSources(current, $0) }) ?? true else {
+        guard replacingDraft || current.worktree.matchesStoredRevision(savedWorktree),
+              !preservingIndexExpectation || latestSnapshot.map({ current.hasSameSourceRevisions(as: $0) }) ?? true else {
             throw GitError("The index or working tree changed. Reload before partial staging.")
         }
         latestSnapshot = current
@@ -296,12 +288,13 @@ final class FileCompareSession: ObservableObject {
     func saveToWorktree() async -> Bool { await save(paneID: savingPaneID) }
     @discardableResult
     func saveIndexDraft() async -> Bool {
-        guard !isBusy, !isHistorical, let expected = latestSnapshot?.index, snapshot?.isConflict != true, isDirty("index") else { return false }
+        guard !isBusy, !isHistorical, let expectedSnapshot = latestSnapshot, snapshot?.isConflict != true, isDirty("index") else { return false }
+        let expected = expectedSnapshot.index
         isBusy = true; error = nil
         defer { isBusy = false }
         do {
             let current = try await repository.fileComparison(path: path)
-            guard sameIndexAndSources(current, latestSnapshot!), sameRevision(current.worktree, savedWorktree) else { throw GitError("The index changed. Reload before saving to the index.") }
+            guard current.hasSameSourceRevisions(as: expectedSnapshot), current.worktree.matchesStoredRevision(savedWorktree) else { throw GitError("The index changed. Reload before saving to the index.") }
             let value = text(in: "index")
             try await repository.saveIndex(path: path, text: value, expected: expected, format: ComparisonTextDecoder.format(of: expected.data ?? Data(), encoding: preferredEncoding))
             let saved = try await repository.fileComparison(path: path)
@@ -318,7 +311,7 @@ final class FileCompareSession: ObservableObject {
         defer { isBusy = false }
         do {
             let current = try await repository.fileComparison(path: path)
-            guard sameIndexAndSources(current, expected), sameRevision(current.worktree, savedWorktree) else { throw GitError("The index or working tree changed. Reload before partial staging.") }
+            guard current.hasSameSourceRevisions(as: expected), current.worktree.matchesStoredRevision(savedWorktree) else { throw GitError("The index or working tree changed. Reload before partial staging.") }
             let source = (unstage ? current.head : current.worktree).text ?? "", index = current.index.text ?? ""
             let edit = unstage ? ComparisonTransfer.edit(source: source, target: index, selection: selection, granularity: granularity) : ComparisonTransfer.editFromSourceSelection(source: source, target: index, selection: selection, granularity: granularity)
             guard let edit else { throw GitError(comparisonParityText("noSelectedChange")) }
@@ -369,7 +362,7 @@ final class FileCompareSession: ObservableObject {
         let value = text(in: paneID), hadWorktreeDraft = isDirty("worktree"), hadCurrentDraft = isDirty("current")
         do {
             let before = try await repository.fileComparison(path: path)
-            guard sameRevision(before.worktree, expected), latestSnapshot.map({ sameIndexAndSources(before, $0) }) ?? true else {
+            guard before.worktree.matchesStoredRevision(expected), latestSnapshot.map({ before.hasSameSourceRevisions(as: $0) }) ?? true else {
                 throw GitError("The index or working tree changed. Reload before partial staging.")
             }
             let formatData = expected.data ?? revisions[paneID]?.data ?? Data()
@@ -379,7 +372,7 @@ final class FileCompareSession: ObservableObject {
             // Saving changes the clean baseline; it is not a new editor document.
             savedWorktree = saved
             let current = try await repository.fileComparison(path: path)
-            guard sameRevision(current.worktree, saved), latestSnapshot.map({ sameIndexAndSources(current, $0) }) ?? true else {
+            guard current.worktree.matchesStoredRevision(saved), latestSnapshot.map({ current.hasSameSourceRevisions(as: $0) }) ?? true else {
                 throw GitError("The index or working tree changed. Reload before partial staging.")
             }
             latestSnapshot = current
@@ -400,7 +393,7 @@ final class FileCompareSession: ObservableObject {
         defer { isBusy = false }
         do {
             let current = try await repository.fileComparison(path: path)
-            guard sameRevision(current.index, partial.file.index), sameRevision(current.worktree, savedWorktree) else {
+            guard current.index.matchesStoredRevision(partial.file.index), current.worktree.matchesStoredRevision(savedWorktree) else {
                 throw GitError("The index changed. Reload before saving to the index.")
             }
             try await repository.unstage(paths: [path])
@@ -436,7 +429,7 @@ final class FileCompareSession: ObservableObject {
         defer { isBusy = false }
         do {
             let current = try await repository.fileComparison(path: path)
-            guard sameRevision(current.worktree, expected), sameIndexAndSources(current, latestSnapshot) else {
+            guard current.worktree.matchesStoredRevision(expected), current.hasSameSourceRevisions(as: latestSnapshot) else {
                 throw GitError("The index or working tree changed. Reload before partial staging.")
             }
             let resolving = resolve || latestSnapshot.isConflict
