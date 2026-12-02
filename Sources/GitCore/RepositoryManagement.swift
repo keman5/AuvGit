@@ -253,7 +253,7 @@ public extension GitRepository {
         case .tags: args = ["tag", "-n99"]
         case .tagDelete: try name(first); args = ["tag", "-d", "--", first]
         case .annotatedTag: try name(first); args = ["tag", "-a", first, "-m", second]
-        case .aheadBehind: args = ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
+        case .aheadBehind: return try await upstreamDivergenceOutput()
         case .pushPreview: args = ["push", "--dry-run", "--porcelain"]
         case .forcePush: args = ["push", "--force-with-lease"]
         case .merge: args = ["merge", "--no-edit", try await workflowRevision(first)]

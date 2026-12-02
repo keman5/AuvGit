@@ -1208,7 +1208,7 @@ final class RepositoryStore: ObservableObject {
             async let newBranch = reuseMetadata ? cachedBranch : try await repository.currentBranch()
             let cachedStashes = stashes
             async let newStashes = reuseStashes ? cachedStashes : try await repository.stashes()
-            async let syncRead = RepositoryReadCoordinator.shared.syncCounts(repository: repository)
+            async let syncRead = RepositoryReadCoordinator.shared.upstreamDivergence(repository: repository)
             let fileStatus = try await newFiles
             guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
             applyFileStatus(fileStatus)
@@ -1257,10 +1257,9 @@ final class RepositoryStore: ObservableObject {
                 else { await loadDiff() }
             }
             if version == repoVersion, refreshReadVersion == refreshVersion { lastObservedState = observedState }
-            let syncText = await syncRead
-            let syncCounts = syncText?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
+            let divergence = await syncRead
             guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
-            let syncState = RepositorySyncState(ahead: syncCounts.count == 2 ? syncCounts[0] : nil, behind: syncCounts.count == 2 ? syncCounts[1] : nil, conflicts: result.0.filter(\.isConflict).count)
+            let syncState = RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: result.0.filter(\.isConflict).count)
             publishRepositorySyncState(syncState, path: repository.url.path)
             await workspaceDiff
             workspaceStatusFailure = nil
@@ -1456,12 +1455,11 @@ final class RepositoryStore: ObservableObject {
         guard mayPublish() else { return }
         let repo = GitRepository(url: URL(fileURLWithPath: path))
         guard let files = try? await RepositoryReadCoordinator.shared.status(repository: repo) else { return }
-        let text = await RepositoryReadCoordinator.shared.syncCounts(repository: repo)
+        let divergence = await RepositoryReadCoordinator.shared.upstreamDivergence(repository: repo)
         guard mayPublish() else { return }
-        let counts = text?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
         publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: counts.count == 2 ? counts[0] : nil,
-            behind: counts.count == 2 ? counts[1] : nil, conflicts: files.filter(\.isConflict).count), path: path)
+        publishRepositorySyncState(RepositorySyncState(ahead: divergence?.ahead,
+            behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     private func resetMainHistorySelection() {
         historyRef = nil; historyPath = nil
@@ -1905,10 +1903,9 @@ final class RepositoryStore: ObservableObject {
         if repositoryURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path { await refresh(); return }
         let target = GitRepository(url: URL(fileURLWithPath: path))
         guard let files = try? await target.status() else { return }
-        let text = try? await target.workflowRead(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-        let counts = text?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
+        let divergence = try? await target.upstreamDivergence()
         publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: counts.count == 2 ? counts[0] : nil, behind: counts.count == 2 ? counts[1] : nil, conflicts: files.filter(\.isConflict).count), path: path)
+        publishRepositorySyncState(RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     var canStageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .stage, files: files, selection: selectedPaths).isEmpty }
     var canUnstageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .unstage, files: files, selection: selectedPaths).isEmpty }

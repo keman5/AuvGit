@@ -38,10 +38,9 @@ public extension GitRepository {
         if operation == .pull {
             let upstream = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "@{upstream}"], allowedCodes: [0, 128])
             guard upstream.code == 0 else { return nil }
-            let counts = try await GitProcess.run(at: url, arguments: ["rev-list", "--left-right", "--count", "HEAD..." + upstream.text.trimmingCharacters(in: .newlines)])
-            let values = counts.text.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-            guard values.count == 2, values[0] > 0, values[1] > 0 else { return nil }
-            return .pullDiverged(remoteOnlyCount: values[1], localOnlyCount: values[0])
+            let output = try await divergenceOutput(comparedTo: upstream.text.trimmingCharacters(in: .newlines))
+            guard let divergence = BranchDivergence(gitOutput: output), divergence.ahead > 0, divergence.behind > 0 else { return nil }
+            return .pullDiverged(remoteOnlyCount: divergence.behind, localOnlyCount: divergence.ahead)
         }
         guard operation == .push || operation == .pushPreview,
               let preview = try await cachedForcePushPreview() else { return nil }

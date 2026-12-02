@@ -28,7 +28,7 @@ struct NetworkOperationsView: View {
     @State private var preflightPrompt: NetworkPreflightPrompt?
     @State private var remoteNames: [String] = []
     @State private var upstream = ""
-    @State private var divergence: (ahead: Int, behind: Int)?
+    @State private var divergence: BranchDivergence?
     @State private var outgoing: [OutgoingCommit] = []
     private struct OutgoingCommit: Identifiable {
         let hash: String
@@ -238,8 +238,7 @@ struct NetworkOperationsView: View {
             upstream = tracked?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             divergence = nil; outgoing = []
             if !upstream.isEmpty {
-                let counts = try await repository.workflowRead(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-                let values = counts.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) }
+                let currentDivergence = try await repository.upstreamDivergence()
                 let commitText = try await repository.workflowRead(["log", "-8", "--format=%H%x00%an%x00%at%x00%s", "@{upstream}..HEAD", "--"])
                 let commits: [OutgoingCommit] = commitText.split(separator: "\n").compactMap { line in
                     let fields = line.split(separator: "\0", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
@@ -247,7 +246,7 @@ struct NetworkOperationsView: View {
                     return OutgoingCommit(hash: fields[0], author: fields[1], date: Date(timeIntervalSince1970: timestamp), subject: fields[3])
                 }
                 guard store.repositoryURL == repository.url else { return }
-                if values.count == 2 { divergence = (values[0], values[1]) }
+                divergence = currentDivergence
                 outgoing = commits
             }
         } catch { output = GitProgressParser.redact(OperationFailure.message(error, repository: store.repositoryURL)) }
