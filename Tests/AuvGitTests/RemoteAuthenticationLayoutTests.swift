@@ -10,7 +10,7 @@ final class RemoteAuthenticationLayoutTests: XCTestCase {
         _ = NSApplication.shared
         let endpoint = try XCTUnwrap(RemoteEndpoint.parse("https://github.com/example/repo.git"))
         let request = RemoteAuthenticationRequest(repository: GitRepository(url: URL(fileURLWithPath: "/tmp/layout-fixture")),
-            operation: .push, remoteName: "origin", endpoint: endpoint, preferredUsername: nil,
+            operation: .push, remoteName: "origin", target: .init(remoteName: "origin", endpoint: endpoint), preferredUsername: nil,
             preferredSSHUsername: nil, privateKey: nil, retry: { _ in })
         func host(error: String?, submitting: Bool = false) -> NSHostingView<AnyView> {
             let view = NSHostingView(rootView: AnyView(RemoteAuthenticationSheet(request: request, error: error,

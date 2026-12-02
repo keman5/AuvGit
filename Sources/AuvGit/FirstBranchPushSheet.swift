@@ -59,7 +59,9 @@ struct FirstBranchPushSheet: View {
         .onDisappear { authentication.cancel() }
         .auvGitSheet(item: $authentication.request, focusesOnPresentation: false) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting,
-                submit: { authentication.submit($0) }, cancel: { authentication.cancel() })
+                submit: { submission in
+                    Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+                }, cancel: { authentication.cancel() })
         }
     }
 

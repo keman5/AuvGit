@@ -176,7 +176,7 @@ struct NetworkOperationsView: View {
         .onDisappear { task?.cancel(); authentication.cancel() }
         .auvGitSheet(item: $authentication.request) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
-                authentication.submit(submission)
+                Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
             }, cancel: { authentication.cancel() })
         }
         .auvGitAlert(item: $preflightPrompt) { prompt in

@@ -66,3 +66,4 @@
 "fetchNoTrackingCandidates" = "No available remote branch was found for tracking. Check the remote repository and fetch again.";
 "fetchChooseTracking" = "Choose a tracking branch";
 "fetchTrackingOnly" = "This only changes the upstream setting. It does not pull, push, rebase, or change local files.";
+"authenticationTargetChanged" = "The remote configuration changed. Close this dialog and start the operation again.";

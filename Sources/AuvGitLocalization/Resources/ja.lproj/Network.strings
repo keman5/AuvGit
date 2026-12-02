@@ -66,3 +66,4 @@
 "fetchNoTrackingCandidates" = "追跡可能なリモートブランチが見つかりません。リモートリポジトリを確認して再度フェッチしてください。";
 "fetchChooseTracking" = "追跡ブランチを選択";
 "fetchTrackingOnly" = "上流の設定のみを変更します。プル、プッシュ、リベースやローカルファイルの変更は行いません。";
+"authenticationTargetChanged" = "リモート設定が変更されました。このダイアログを閉じ、操作をやり直してください。";

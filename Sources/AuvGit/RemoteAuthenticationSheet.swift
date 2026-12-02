@@ -104,7 +104,8 @@ struct RemoteAuthenticationRequest: Identifiable {
     let repository: GitRepository
     let operation: NetworkOperation
     let remoteName: String?
-    let endpoint: RemoteEndpoint
+    let target: RemoteAuthenticationTarget
+    var endpoint: RemoteEndpoint { target.endpoint }
     let preferredUsername: String?
     let preferredSSHUsername: String?
     let privateKey: URL?
@@ -158,47 +159,68 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         }
         submissionError = target.endpoint.transport == .https && NetworkAuthenticationPolicy.credentialWasRejected(error)
             ? networkText("httpsCredentialRejected") : nil
-        request = RemoteAuthenticationRequest(repository: repository, operation: operation, remoteName: remoteName, endpoint: target.endpoint,
+        request = RemoteAuthenticationRequest(repository: repository, operation: operation, remoteName: remoteName, target: target,
                                               preferredUsername: preferred, preferredSSHUsername: preferredSSHUsername,
                                               privateKey: privateKey, retry: retry)
         return true
     }
 
-    func submit(_ submission: RemoteAuthenticationSubmission) {
-        guard let request, !isSubmitting else { return }
-        if case let .https(username, password) = submission.credential {
+    func submit(_ submission: RemoteAuthenticationSubmission, requestID: UUID, isCurrent: () -> Bool) async {
+        guard let request, request.id == requestID, !isSubmitting, !Task.isCancelled, isCurrent() else { return }
+        if case let .https(_, password) = submission.credential {
             if let key = NetworkAuthenticationPolicy.tokenValidationMessageKey(password, endpoint: request.endpoint) {
                 submissionError = networkText(key)
                 return
             }
-            lastHTTPSAttempt = (request.repository.url, request.endpoint, username)
         }
-        if request.endpoint.transport == .https,
-           case let .ssh(username, key, _) = submission.credential,
-           let port = submission.sshPort {
-            isSubmitting = true; submissionError = nil
-            Task { @MainActor in
-                do {
-                    let plan = try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username, port: port, remoteName: request.remoteName)
-                    let accessed = key.startAccessingSecurityScopedResource()
-                    defer { if accessed { key.stopAccessingSecurityScopedResource() } }
+        let generation = presentationGeneration
+        func canContinue() -> Bool {
+            !Task.isCancelled && presentationGeneration == generation && self.request?.id == request.id && isCurrent()
+        }
+        isSubmitting = true
+        submissionError = nil
+        defer {
+            isSubmitting = false
+            if self.request?.id == request.id, !canContinue() {
+                self.request = nil
+                submissionError = nil
+            }
+        }
+        do {
+            let remoteChanged: Bool
+            if request.endpoint.transport == .https, case let .ssh(username, _, _) = submission.credential,
+               let port = submission.sshPort {
+                let plan = try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username,
+                                                                                port: port, remoteName: request.remoteName)
+                guard canContinue() else { return }
+                guard plan.source == request.target else {
+                    submissionError = networkText("authenticationTargetChanged")
+                    return
+                }
+                try await perform(with: submission.credential) {
                     try await request.repository.migrateRemoteToSSH(plan, credential: submission.credential)
                     try credentials.save(submission.credential, for: plan.replacement)
-                    self.request = nil; isSubmitting = false
-                    request.retry(RemoteAuthenticationRetryContext(credential: submission.credential,
-                                                                   saveCredential: false,
-                                                                   remoteChanged: true))
-                } catch {
-                    submissionError = OperationFailure.message(error, repository: request.repository.url)
-                    isSubmitting = false
                 }
+                remoteChanged = true
+            } else {
+                let current = try? await request.repository.remoteAuthenticationTarget(for: request.operation, remoteName: request.remoteName)
+                guard canContinue() else { return }
+                guard current == request.target else {
+                    submissionError = networkText("authenticationTargetChanged")
+                    return
+                }
+                if case let .https(username, _) = submission.credential {
+                    lastHTTPSAttempt = (request.repository.url, request.endpoint, username)
+                }
+                remoteChanged = false
             }
-            return
+            guard canContinue() else { return }
+            self.request = nil
+            request.retry(.init(credential: submission.credential, saveCredential: !remoteChanged, remoteChanged: remoteChanged))
+        } catch {
+            guard canContinue() else { return }
+            submissionError = OperationFailure.message(error, repository: request.repository.url)
         }
-        self.request = nil; submissionError = nil
-        request.retry(RemoteAuthenticationRetryContext(credential: submission.credential,
-                                                       saveCredential: true,
-                                                       remoteChanged: false))
     }
 
     func cancel() {

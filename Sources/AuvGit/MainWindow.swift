@@ -456,7 +456,7 @@ struct MainWindow: View {
         }
         .auvGitSheet(item: Binding(get: { handlesStoreEvents ? authentication.request : nil }, set: { if handlesStoreEvents { authentication.request = $0 } })) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
-                authentication.submit(submission)
+                Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
             }, cancel: { authentication.cancel() })
         }
         .auvGitSheet(item: $pullPrompt) { prompt in

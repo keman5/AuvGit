@@ -89,7 +89,7 @@ final class DialogOperationAuditTests: XCTestCase {
             await store.open(root)
             let request = WorkspaceCommitRequest(repository: repo, message: "Audit", hasTrackedChanges: false)
             let endpoint = try XCTUnwrap(RemoteEndpoint.parse("https://example.invalid/audit.git"))
-            let authentication = RemoteAuthenticationRequest(repository: repo, operation: .push, remoteName: "origin", endpoint: endpoint,
+            let authentication = RemoteAuthenticationRequest(repository: repo, operation: .push, remoteName: "origin", target: .init(remoteName: "origin", endpoint: endpoint),
                 preferredUsername: nil, preferredSSHUsername: nil, privateKey: nil, retry: { _ in })
             let firstPush = FirstBranchPushPrompt(repository: repo, request: FirstBranchPushRequest(branch: "main", commit: "fixture", remotes: ["origin"], remoteBranches: []))
             let cases: [(String, (Model) -> AnyView)] = [

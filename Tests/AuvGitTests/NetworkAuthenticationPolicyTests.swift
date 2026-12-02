@@ -77,7 +77,9 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         let missing = GitError("fatal: could not read Username: terminal prompts disabled")
         let presented = await coordinator.presentIfNeeded(error: missing, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(presented)
-        coordinator.submit(.init(credential: .https(username: "retry-user", password: "fixture-token"), sshPort: nil))
+        let requestID = try XCTUnwrap(coordinator.request?.id)
+        await coordinator.submit(.init(credential: .https(username: "retry-user", password: "fixture-token"), sshPort: nil),
+                                 requestID: requestID, isCurrent: { true })
         let rejected = GitError("remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/example/fixture.git/'")
         let retried = await coordinator.presentIfNeeded(error: rejected, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(retried)
@@ -85,6 +87,31 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         XCTAssertNotNil(coordinator.submissionError)
         XCTAssertFalse(coordinator.submissionError?.contains("fixture-token") ?? true)
         coordinator.cancel()
+    }
+
+    @MainActor
+    func testRemoteChangeBetweenPromptAndSubmissionDoesNotDispatchRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "add", "origin", "https://original.example.invalid/fixture.git"])
+        let repository = GitRepository(url: root)
+        let coordinator = RemoteAuthenticationCoordinator()
+        let failure = GitError("fatal: could not read Username: terminal prompts disabled")
+        let presented = await coordinator.presentIfNeeded(error: failure, repository: repository, operation: .push, isCurrent: { true }) { _ in
+            XCTFail("A changed destination must not receive the credential")
+        }
+        XCTAssertTrue(presented)
+        let request = try XCTUnwrap(coordinator.request)
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "set-url", "origin", "https://different.example.invalid/fixture.git"])
+
+        await coordinator.submit(.init(credential: .https(username: "fixture-user", password: "fixture-token"), sshPort: nil),
+                                 requestID: request.id, isCurrent: { true })
+
+        XCTAssertEqual(coordinator.request?.id, request.id)
+        XCTAssertEqual(coordinator.submissionError, networkText("authenticationTargetChanged"))
+        XCTAssertFalse(coordinator.isSubmitting)
     }
 
     @MainActor
