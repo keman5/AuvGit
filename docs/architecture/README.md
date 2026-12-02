@@ -30,6 +30,7 @@ SwiftPM 目标图由 [Package.swift](../../Package.swift) 定义。桌面端和 
 | 远端、重试、认证 | GitCore 的网络、远端认证、强推和 pull 恢复操作，桌面负责交互 | Keychain、Git credential helper、SSH agent 与临时凭据的生命周期分别验证 |
 | 当前项目、文件和历史选择 | `WorkspaceProjects` 管活跃项目；`RepositoryStore` 管各工作区和 Log 的视图状态 | 使用项目切换、大仓库响应、外部刷新测试约束。缓存和选择写入仍集中于大 Store |
 | 会话及展示缓存 | `RepositorySession` 持久化结构、`RepositoryPresentationCache` 冷启动、Store 的历史快照、`RepositoryReadCoordinator` 合并读取 | 持久化会话与可丢弃缓存有各自的恢复、失效与期限语义 |
+| 文件事件监听与自动刷新 | `RepositoryFileRefresh` 管监听与事件批次，`RepositoryStore` 决定读取范围和发布时机 | 切换或关闭仓库会停止旧监听。应用失活时取消待处理批次 |
 | 对比源、草稿、撤销和冲突 | GitCore 的 `FileComparisonSnapshot` 与路径检查，`FileCompareSession` 管编辑草稿，TextKit 管撤销/光标 | Git blob 身份、磁盘字节、用户显示编码、暂存与标记解决分别验证 |
 | 视觉、焦点、键位和本地化 | `AuvGitStyle`、原生列表/比较组件、`KeyboardShortcuts`、`ShortcutRules`、`L10n` | 原生焦点和离屏布局测试约束控件行为。打包有预检，资源按语言表维护 |
 | 插件项目、命令、终端、工具契约 | `projects.mjs`、`commands.mjs`、`terminal.mjs`、`tools.mjs` | 本机配置路径、面板上下文、项目隔离、MCP schema 和写入预检均有调用方 |

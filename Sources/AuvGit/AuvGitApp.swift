@@ -93,17 +93,11 @@ final class RepositoryStore: ObservableObject {
     private let persistsSession: Bool
     let commitHistory: CommitMessageHistory
     private var accessedURL: URL?
-    private var fileObserver: RepositoryFileObserver?
-    private var filesystemRefresh: Task<Void, Never>?
-    private var filesystemRefreshing = false
-    private var filesystemPending = false
-    private var pendingFilesystemChanges = RepositoryFileObserver.Changes()
-    private var observedMetadataDirectories: [String] = []
+    private let fileRefresh = RepositoryFileRefresh()
     private var automaticRefreshTask: Task<Void, Never>?
     private var automaticRefreshWorktreeOnly = false
     private var automaticRefreshVersion = UUID()
     private(set) var applicationActive = true
-    private var lastAutomaticRefresh = Date.distantPast
     private var activationTask: Task<Void, Never>?
     private var activationVersion = UUID()
     private var session = RepositorySession()
@@ -159,8 +153,7 @@ final class RepositoryStore: ObservableObject {
         recentSyncTask?.cancel(); recentSyncTask = nil
         activationTask?.cancel(); activationTask = nil
         openingTask?.cancel(); openingTask = nil; openingVersion = UUID()
-        fileObserver = nil
-        filesystemRefresh?.cancel(); filesystemRefresh = nil
+        fileRefresh.stop()
         searchTask?.cancel(); searchTask = nil
         historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
         diffTask?.cancel(); diffTask = nil
@@ -241,7 +234,7 @@ final class RepositoryStore: ObservableObject {
         refreshGate.invalidate()
         repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
         historyTask?.cancel(); detailTask?.cancel(); diffTask?.cancel()
-        fileObserver = nil; filesystemRefresh?.cancel(); repository = nil; repositoryURL = nil
+        fileRefresh.stop(); repository = nil; repositoryURL = nil
         files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; commitFiles = []; selectedPaths = []; selectedCommit = nil; selectedCommitPath = nil
         commitMessage = ""; amend = false; recentCommitMessages = []; accessedURL?.stopAccessingSecurityScopedResource(); accessedURL = nil
         let candidates = Array(openRepositories.reversed()); session.activeRepository = candidates.first; flushSession()
@@ -591,8 +584,8 @@ final class RepositoryStore: ObservableObject {
             refreshGate.invalidate()
             repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
             historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
-            diffTask?.cancel(); diffTask = nil; fileObserver = nil
-            filesystemRefresh?.cancel(); searchTask?.cancel()
+            diffTask?.cancel(); diffTask = nil
+            fileRefresh.stop(); searchTask?.cancel()
             openingRepositoryPath = url.path; isRestoringViewState = true; isBusy = true
             errorMessage = nil; latestOperationKey = nil; setStatus("Opening repository…")
             if let snapshot = historyMemoryCache[path] {
@@ -651,7 +644,7 @@ final class RepositoryStore: ObservableObject {
             repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
             historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
             diffTask?.cancel(); diffTask = nil
-            fileObserver = nil; filesystemRefresh?.cancel(); searchTask?.cancel()
+            fileRefresh.stop(); searchTask?.cancel()
             openingRepositoryPath = url.path
             isRestoringViewState = true
             isBusy = true; errorMessage = nil; latestOperationKey = nil; setStatus("Opening repository…")
@@ -925,18 +918,17 @@ final class RepositoryStore: ObservableObject {
         openingFallback = nil; openingRepositoryPath = nil; isBusy = false; isRestoringViewState = false
     }
     private func observeRepository(_ root: URL) {
-        let version = repoVersion
-        Task { [self] in
-            let repo = GitRepository(url: root)
-            async let gitDirectory = repo.workflowRead(["rev-parse", "--absolute-git-dir"])
-            async let commonPath = repo.workflowRead(["rev-parse", "--git-common-dir"])
-            guard let paths = try? await (gitDirectory, commonPath), version == repoVersion, repositoryURL == root else { return }
-            let gitPath = paths.0.trimmingCharacters(in: .newlines), common = paths.1.trimmingCharacters(in: .newlines)
-            let commonURL = common.hasPrefix("/") ? URL(fileURLWithPath: common) : root.appendingPathComponent(common).standardizedFileURL
-            observedMetadataDirectories = Array(Set([gitPath, commonURL.path])).sorted { $0.count > $1.count }
-            pendingFilesystemChanges = .init()
-            fileObserver = RepositoryFileObserver(paths: Array(Set([root.path, gitPath, commonURL.path]))) { [weak self] changes in
-                Task { @MainActor [weak self] in self?.scheduleFilesystemRefresh(root: root, changes: changes) }
+        fileRefresh.observe(root, isEnabled: { [weak self] in
+            AuvGitPreferences.backgroundRefresh && self?.applicationActive == true && self?.repositoryURL == root
+        }, canRefresh: { [weak self] in self?.isBusy == false }) { [weak self] scope in
+            guard let self else { return }
+            if scope.full {
+                await self.refreshIfChanged()
+            } else if !scope.worktree.isEmpty, let repository = self.repository {
+                let relevant = (try? await GitCommandLog.$suppressRoutineReads.withValue(true) {
+                    try await repository.relevantWorktreeEvents(scope.worktree)
+                }) ?? true
+                if relevant, !Task.isCancelled { await self.refreshIfChanged(worktreeOnly: true) }
             }
         }
     }
@@ -958,34 +950,6 @@ final class RepositoryStore: ObservableObject {
                 if !(await retainRepositoryWithUnreadableIndex(error, repository: repository)) { self.repository = nil; report(error) }
             }
             return false
-        }
-    }
-    private func scheduleFilesystemRefresh(root: URL, changes: RepositoryFileObserver.Changes? = nil) {
-        guard AuvGitPreferences.backgroundRefresh, applicationActive, repositoryURL == root else { return }
-        if let changes { pendingFilesystemChanges.merge(changes) }
-        if filesystemRefreshing { filesystemPending = true; return }
-        guard filesystemRefresh == nil else { return }
-        filesystemRefresh = Task {
-            let delay = max(0, 0.3 - Date().timeIntervalSince(lastAutomaticRefresh))
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard AuvGitPreferences.backgroundRefresh, applicationActive, !Task.isCancelled, repositoryURL == root else {
-                filesystemRefresh = nil; return
-            }
-            filesystemRefresh = nil
-            if isBusy { pendingFilesystemChanges = .init(); return } // Writes end with their own refresh.
-            lastAutomaticRefresh = Date()
-            filesystemRefreshing = true
-            let changes = pendingFilesystemChanges; pendingFilesystemChanges = .init()
-            let scope = RepositoryEventScope.classify(changes, root: root, metadata: observedMetadataDirectories)
-            if scope.full { await refreshIfChanged() }
-            else if !scope.worktree.isEmpty, let repository {
-                let relevant = (try? await GitCommandLog.$suppressRoutineReads.withValue(true) {
-                    try await repository.relevantWorktreeEvents(scope.worktree)
-                }) ?? true
-                if relevant, !Task.isCancelled { await refreshIfChanged(worktreeOnly: true) }
-            }
-            filesystemRefreshing = false
-            if filesystemPending { filesystemPending = false; scheduleFilesystemRefresh(root: root) }
         }
     }
     static func setApplicationActiveForAllStores(_ active: Bool) {
@@ -1016,7 +980,7 @@ final class RepositoryStore: ObservableObject {
         if !active {
             cancelAutomaticRefresh()
             recentSyncTask?.cancel(); projectPreparationTask?.cancel()
-            filesystemRefresh?.cancel(); filesystemRefresh = nil; filesystemPending = false
+            fileRefresh.pause()
             return
         }
         // Hidden project sessions catch up when selected or polled. Activating
@@ -1025,7 +989,7 @@ final class RepositoryStore: ObservableObject {
         activationTask = Task {
             defer { if activationVersion == version { activationTask = nil } }
             guard !Task.isCancelled, applicationActive, AuvGitPreferences.backgroundRefresh else { return }
-            lastPoll = Date(); lastAutomaticRefresh = Date()
+            lastPoll = Date(); fileRefresh.markRefreshed()
             await refreshIfChanged()
             guard !Task.isCancelled, applicationActive else { return }
             Self.checkRemoteUpdatesForActivePanel()
