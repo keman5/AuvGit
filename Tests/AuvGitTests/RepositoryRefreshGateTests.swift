@@ -3,6 +3,21 @@ import XCTest
 @testable import AuvGit
 
 final class RepositoryRefreshGateTests: XCTestCase {
+    func testAutomaticCancellationReleasesOnlyAnAutomaticRead() throws {
+        let repository = URL(fileURLWithPath: "/fixture")
+        var gate = RepositoryRefreshGate()
+        let explicit = try XCTUnwrap(gate.begin(for: repository))
+        gate.invalidateAutomaticRead()
+        XCTAssertTrue(gate.hasRead(for: repository))
+        XCTAssertEqual(gate.generation, explicit)
+        gate.finish(explicit)
+
+        let automatic = try XCTUnwrap(gate.begin(for: repository, origin: .automatic))
+        gate.invalidateAutomaticRead()
+        XCTAssertFalse(gate.hasRead(for: repository))
+        XCTAssertNotEqual(gate.generation, automatic)
+    }
+
     func testInvalidationAllowsReplacementAndObsoleteCompletionCannotReleaseIt() throws {
         let repository = URL(fileURLWithPath: "/fixture")
         var gate = RepositoryRefreshGate()

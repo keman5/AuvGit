@@ -1014,7 +1014,7 @@ final class RepositoryStore: ObservableObject {
         automaticRefreshVersion = UUID()
         automaticRefreshTask = nil
         task.cancel()
-        refreshGate.invalidate()
+        refreshGate.invalidateAutomaticRead()
     }
     func refreshIfChanged(worktreeOnly: Bool = false) async {
         guard applicationActive, !isBusy, !Task.isCancelled else { return }
@@ -1054,7 +1054,7 @@ final class RepositoryStore: ObservableObject {
             }
             guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation, !isBusy, repositoryURL == repository.url, state != lastObservedState else { return }
             await refresh(knownFiles: newFiles, knownState: state, reuseMetadata: state.history == lastObservedState?.history,
-                          reuseStashes: worktreeOnly && lastObservedState != nil)
+                          reuseStashes: worktreeOnly && lastObservedState != nil, origin: .automatic)
         } catch { /* A canceled background read never becomes an operation error. */ }
     }
     func refreshAfterRepositoryChange(at url: URL) async {
@@ -1065,8 +1065,9 @@ final class RepositoryStore: ObservableObject {
         await refresh()
     }
     func refresh(knownFiles: [GitFile]? = nil, knownState: RepositoryChangeState? = nil, opening: Bool = false, reuseMetadata: Bool = false, reuseStashes: Bool = false,
-                 loadsWorkspaceComparison: Bool = true, onFileStatus: ((RepositoryStore) -> Void)? = nil) async {
-        guard let repository, (!isBusy || opening), let refreshVersion = refreshGate.begin(for: repository.url) else { return }
+                 loadsWorkspaceComparison: Bool = true, origin: RepositoryRefreshGate.Origin = .explicit,
+                 onFileStatus: ((RepositoryStore) -> Void)? = nil) async {
+        guard let repository, (!isBusy || opening), let refreshVersion = refreshGate.begin(for: repository.url, origin: origin) else { return }
         let version = repoVersion
         defer { refreshGate.finish(refreshVersion) }
         func isCurrent() -> Bool {

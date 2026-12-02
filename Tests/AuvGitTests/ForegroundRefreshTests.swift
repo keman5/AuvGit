@@ -132,6 +132,37 @@ final class ForegroundRefreshTests: XCTestCase {
         read.cancel(); await read.value
     }
 
+    func testCancellingAutomaticStatusDoesNotInvalidateManualRefresh() async throws {
+        let root = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        store.repository = GitRepository(url: root); store.repositoryURL = root
+        await store.refresh()
+        XCTAssertEqual(store.branches.map(\.name), ["main"])
+        let started = root.appendingPathComponent(".git/status-started")
+        let executable = try installBlockedStatus(root, started: started)
+        defer { restoreGit(executable) }
+        let read = Task { await store.refreshIfChanged() }
+        defer { read.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+
+        _ = try await GitProcess.run(at: root, arguments: ["branch", "new"])
+        var published = false
+        await store.refresh(onFileStatus: { store in
+            published = true
+            store.setApplicationActive(false)
+        })
+        await read.value
+
+        XCTAssertTrue(published)
+        XCTAssertEqual(Set(store.branches.map(\.name)), ["main", "new"])
+    }
+
     func testSlowProjectDoesNotBlockOtherProjectsPolling() async throws {
         let roots = try await [fixture(), fixture(), fixture()]
         defer { for root in roots { try? FileManager.default.removeItem(at: root) } }
