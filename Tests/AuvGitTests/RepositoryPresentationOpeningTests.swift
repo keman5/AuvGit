@@ -16,6 +16,71 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         try await checkFilesPublishBeforeMetadata(cached: false, cancelAfterPublication: true)
     }
 
+    func testBackgroundPreparationDoesNotReplaceCurrentTreeWithSavedTree() async throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await repository(root, "first"), second = try await repository(root, "second")
+        let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
+        let target = GitRepository(url: second)
+        let oldTree = try await target.workspaceTree()
+        try await cache.save(RepositoryPresentationSnapshot(tree: oldTree), for: second)
+        try Data().write(to: second.appendingPathComponent("fresh.txt"))
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
+        defer { store.closeTransientSession() }
+        await store.open(first)
+        store.sidebarState.recentPaths = [first.path, second.path]
+        WorkspaceTreeCache.shared.store(try await target.workspaceTree(), for: second.path)
+
+        let preparation = try XCTUnwrap(store.prepareRecentProjects())
+        await preparation.value
+        XCTAssertEqual(WorkspaceTreeCache.shared.nodes(for: second.path)?.map(\.path), ["file.txt", "fresh.txt"])
+    }
+
+    func testBackgroundPreparationDoesNotPublishTreeAfterProjectRemoval() async throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await repository(root, "first"), second = try await repository(root, "second")
+        let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
+        try await cache.save(RepositoryPresentationSnapshot(diffText: "cached diff", diffIdentity: "cached"), for: second)
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
+        defer { store.closeTransientSession() }
+        await store.open(first)
+        store.sidebarState.recentPaths = [first.path, second.path]
+        await store.cancelBackgroundRepositorySync()
+        let wrapper = root.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" ls-files --cached --others --exclude-standard -z "*)
+                touch .git/tree-started
+                while [ ! -f .git/release-tree ]; do sleep 0.01; done ;;
+        esac
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: "auvgit.git.executablePath")
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let release = second.appendingPathComponent(".git/release-tree")
+        defer {
+            try? Data().write(to: release)
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+
+        let preparation = try XCTUnwrap(store.prepareRecentProjects())
+        let started = second.appendingPathComponent(".git/tree-started").path
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: started), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        store.removeRecentRepository(second.path)
+        try Data().write(to: release)
+        await preparation.value
+        XCTAssertFalse(store.sidebarState.recentPaths.contains(second.path))
+        XCTAssertNil(WorkspaceTreeCache.shared.nodes(for: second.path))
+    }
+
     private func checkFilesPublishBeforeMetadata(cached: Bool, cancelAfterPublication: Bool = false) async throws {
         let directory = root()
         defer { try? FileManager.default.removeItem(at: directory) }

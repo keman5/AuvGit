@@ -557,7 +557,9 @@ final class RepositoryStore: ObservableObject {
                 // Decode before changing observed state so a disk hit paints the target only once.
                 if !same, let saved = await loadSavedPresentation(url) {
                     guard !Task.isCancelled, openingVersion == version, canOpenRepository else { return }
-                    storeHistorySnapshot(saved, for: path, persist: false)
+                    if historyMemoryCache[path] == nil {
+                        storeHistorySnapshot(saved.snapshot, for: path, treeIfMissing: saved.tree, persist: false)
+                    }
                 }
                 guard !Task.isCancelled, openingVersion == version, canOpenRepository else { return }
                 beginOpeningPresentation(url, version: version, isCurrentLocation: same)
@@ -670,7 +672,9 @@ final class RepositoryStore: ObservableObject {
             guard !Task.isCancelled else { return }
             if historyMemoryCache[selectedURL.path] == nil, let saved = await loadSavedPresentation(selectedURL) {
                 guard !Task.isCancelled, openingVersion == version else { return }
-                storeHistorySnapshot(saved, for: selectedURL.path, persist: false)
+                if historyMemoryCache[selectedURL.path] == nil {
+                    storeHistorySnapshot(saved.snapshot, for: selectedURL.path, treeIfMissing: saved.tree, persist: false)
+                }
             }
             var cachedPath: String? = historyMemoryCache[selectedURL.standardizedFileURL.path] != nil ? selectedURL.standardizedFileURL.path : nil
             if cachedPath == nil {
@@ -770,8 +774,9 @@ final class RepositoryStore: ObservableObject {
         if isCurrent() { registerRepositoryPaths(linkedPaths) }
     }
 
-    private func loadSavedPresentation(_ url: URL) async -> HistoryMemorySnapshot? {
-        guard followsCurrentBranch, let presentationCache, let saved = await presentationCache.load(repository: url) else { return nil }
+    private func loadSavedPresentation(_ url: URL) async -> (snapshot: HistoryMemorySnapshot, tree: [WorkspaceFileNode]?)? {
+        guard followsCurrentBranch, let presentationCache, let saved = await presentationCache.load(repository: url),
+              !Task.isCancelled else { return nil }
         var viewState = session.repositories[url.path] ?? defaultViewState()
         let request = WorkspaceFilePreparation(repository: url.path, files: saved.files, ignoredPaths: [], filter: viewState.fileFilter,
             filterCase: UserDefaults.standard.string(forKey: "preferences.filterCase") ?? "insensitive", category: .all,
@@ -782,8 +787,10 @@ final class RepositoryStore: ObservableObject {
             // An unfiltered tree already has its rows; the files pane prepares counts and table rows independently.
             prepared = WorkspaceFilePreparationCache.shared.cached(request)
         } else {
-            prepared = try? await Task.detached(priority: .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }.value
+            let rows = Task.detached(priority: .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }
+            prepared = await withTaskCancellationHandler { try? await rows.value } onCancel: { rows.cancel() }
         }
+        guard !Task.isCancelled else { return nil }
         if session.repositories[url.path] == nil {
             viewState.selectedCommit = saved.commits.first?.hash
             if let file = prepared?.rows.first?.file ?? saved.files.first(where: { $0.path == saved.diffFilename }) {
@@ -791,8 +798,7 @@ final class RepositoryStore: ObservableObject {
                 viewState.stagedDiff = file.isStaged && !file.isUnstaged
             }
         }
-        if let tree = saved.tree { WorkspaceTreeCache.shared.store(tree, for: url.path) }
-        return HistoryMemorySnapshot(files: saved.files, filesGeneration: UUID(), branches: saved.branches, remoteNames: saved.remoteNames ?? [], branch: saved.branch,
+        let snapshot = HistoryMemorySnapshot(files: saved.files, filesGeneration: UUID(), branches: saved.branches, remoteNames: saved.remoteNames ?? [], branch: saved.branch,
             stashes: saved.stashes, observedState: saved.observedState, historyState: saved.historyState, mainHistoryHead: saved.mainHistoryHead,
             historyScope: saved.historyScope, commits: saved.commits, loadedCount: saved.loadedCount, hasMore: saved.hasMore,
             localUnpushedCommitHashes: saved.localUnpushedCommitHashes, viewState: viewState, commitFiles: saved.commitFiles,
@@ -800,6 +806,7 @@ final class RepositoryStore: ObservableObject {
             diffIdentity: saved.diffText.isEmpty ? nil : saved.diffIdentity, diffFilename: saved.diffFilename, diffLeft: saved.diffLeft,
             diffRight: saved.diffRight, diffTitle: saved.diffTitle, diffArguments: saved.diffArguments, retainedBytes: saved.diffText.utf8.count,
             workspaceStatusFailure: saved.workspaceStatusFailure)
+        return (snapshot, saved.tree)
     }
     private func prepareRepositoryView(_ repo: GitRepository, viewState: RepositoryViewState, loadsWorkspaceComparison: Bool, includesTree: Bool,
                                        onFileStatus: ((RepositoryStore) -> Void)? = nil) async throws -> RepositoryStore {
@@ -851,39 +858,43 @@ final class RepositoryStore: ObservableObject {
             defer { if projectPreparationVersion == preparationVersion { projectPreparationTask = nil } }
             // Let foreground presentation settle; optional work has a small idle budget.
             do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
-            let deadline = Date().addingTimeInterval(3)
+            let deadline = ContinuousClock.now + .seconds(3)
             let budgetTask = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                do { try await Task.sleep(until: deadline) } catch { return }
                 guard let self, projectPreparationVersion == preparationVersion else { return }
                 projectPreparationTask?.cancel()
             }
             defer { budgetTask.cancel() }
             @MainActor func mayPrepare() -> Bool {
                 let foreground = workspaceProjects?.active ?? self
-                return !Task.isCancelled && applicationActive && !foreground.isBusy && foreground.pendingRepositoryPath == nil && Date() < deadline
+                return !Task.isCancelled && projectPreparationVersion == preparationVersion && applicationActive
+                    && !foreground.isBusy && foreground.pendingRepositoryPath == nil && ContinuousClock.now < deadline
+            }
+            @MainActor func mayPrepare(_ path: String) -> Bool {
+                mayPrepare() && path != repositoryURL?.path && (recentPaths.contains(path) || openRepositories.contains(path))
             }
             // Load every saved presentation before a slow Git read or comparison can delay another project.
             for path in paths where path != repositoryURL?.path && historyMemoryCache[path] == nil {
                 guard mayPrepare() else { return }
+                guard mayPrepare(path) else { continue }
                 if let saved = await loadSavedPresentation(URL(fileURLWithPath: path)),
-                   path != repositoryURL?.path, recentPaths.contains(path) || openRepositories.contains(path) {
-                    storeHistorySnapshot(saved, for: path, persist: false)
+                   mayPrepare(path), historyMemoryCache[path] == nil {
+                    storeHistorySnapshot(saved.snapshot, for: path, treeIfMissing: saved.tree, persist: false)
                 }
             }
             for path in paths {
                 guard mayPrepare() else { return }
-                if path == repositoryURL?.path || historyMemoryCache[path] != nil { continue }
+                guard mayPrepare(path), historyMemoryCache[path] == nil else { continue }
                 let url = URL(fileURLWithPath: path)
                 let missing = await Task.detached(priority: .utility) { Self.repositoryRootIsMissing(url) }.value
-                guard !missing else { continue }
+                guard !missing, mayPrepare(path) else { continue }
                 do {
                     try await GitCommandLog.$suppressRoutineReads.withValue(true) {
                         let repo = try await GitRepository.open(url)
-                        guard RepositoryLocation.matches(repo.url, url) else { return }
+                        guard mayPrepare(path), RepositoryLocation.matches(repo.url, url) else { return }
                         let prepared = try await prepareRepositoryView(repo, viewState: session.repositories[path] ?? defaultViewState(), loadsWorkspaceComparison: false, includesTree: false)
                         defer { prepared.closeTransientSession() }
-                        guard !Task.isCancelled, path != repositoryURL?.path, historyMemoryCache[path] == nil,
-                              recentPaths.contains(path) || openRepositories.contains(path) else { return }
+                        guard mayPrepare(path), historyMemoryCache[path] == nil else { return }
                         storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path)
                     }
                 } catch { /* Inactive project reads never interrupt the current project. */ }
@@ -891,8 +902,7 @@ final class RepositoryStore: ObservableObject {
             }
             // Fill optional previews only after all primary lists can already switch.
             for path in paths.prefix(1) {
-                guard mayPrepare() else { return }
-                guard path != repositoryURL?.path, let snapshot = historyMemoryCache[path],
+                guard mayPrepare(path), let snapshot = historyMemoryCache[path],
                       snapshot.workspaceStatusFailure == nil else { continue }
                 do {
                     try await GitCommandLog.$suppressRoutineReads.withValue(true) {
@@ -902,13 +912,15 @@ final class RepositoryStore: ObservableObject {
                         prepared.repository = repo; prepared.repositoryURL = repo.url
                         prepared.restoreHistorySnapshot(snapshot)
                         if snapshot.diffIdentity == nil { await prepared.loadDiff() }
+                        guard mayPrepare(path) else { return }
+                        let tree: [WorkspaceFileNode]?
                         if WorkspaceTreeCache.shared.nodes(for: path) == nil {
-                            let nodes = try await repo.workspaceTree()
-                            WorkspaceTreeCache.shared.store(nodes, for: path)
+                            tree = try await repo.workspaceTree()
+                        } else {
+                            tree = nil
                         }
-                        guard !Task.isCancelled, path != repositoryURL?.path,
-                              recentPaths.contains(path) || openRepositories.contains(path) else { return }
-                        storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path)
+                        guard mayPrepare(path) else { return }
+                        storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path, treeIfMissing: tree)
                     }
                 } catch { /* Optional previews do not prevent list presentation. */ }
             }
@@ -1369,7 +1381,11 @@ final class RepositoryStore: ObservableObject {
         guard lastObservedState != nil || workspaceStatusFailure != nil, !isBusy else { return }
         storeHistorySnapshot(currentHistorySnapshot(), for: path)
     }
-    private func storeHistorySnapshot(_ snapshot: HistoryMemorySnapshot, for path: String, persist: Bool = true) {
+    private func storeHistorySnapshot(_ snapshot: HistoryMemorySnapshot, for path: String,
+                                      treeIfMissing: [WorkspaceFileNode]? = nil, persist: Bool = true) {
+        if let treeIfMissing, WorkspaceTreeCache.shared.nodes(for: path) == nil {
+            WorkspaceTreeCache.shared.store(treeIfMissing, for: path)
+        }
         historyMemoryCache.insert(snapshot, for: path, openPaths: openRepositories, activePath: repositoryURL?.path)
         if persist, followsCurrentBranch, let presentationCache {
             let saved = snapshot.presentation(tree: WorkspaceTreeCache.shared.nodes(for: path))
