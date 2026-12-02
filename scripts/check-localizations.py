@@ -14,26 +14,23 @@ def table(locale, name):
     path = resources / (locale + '.lproj') / (name + '.strings')
     return json.loads(subprocess.check_output(['plutil', '-convert', 'json', '-o', '-', str(path)]))
 all_tables = {p.stem: table('en', p.stem) for p in (resources / 'en.lproj').glob('*.strings')}
-helpers = {
-    'mainText': 'Main', 'diffText': 'Detail', 'historyText': 'Detail',
-    'historyActionText': 'HistoryActions', 'interactionText': 'Interactions',
-    'compareText': 'Compare', 'diffControlText': 'DiffControls', 'terminalText': 'Terminal',
-    'sessionText': 'SessionWorkflows', 'workflowText': 'Workflow', 'panelText': 'VisualPanels',
-    'compareExtra': 'CompareExtras', 'prefsText': 'Preferences', 'gitPrefsText': 'GitPreferences',
-    'editorPrefsText': 'EditorPreferences', 'designText': 'DesignWorkflows',
-    'designCompareText': 'DesignCompare', 'designWorkspaceText': 'DesignWorkspace',
-    'networkText': 'Network', 'logText': 'LogWindow', 'shortcutText': 'KeyboardShortcuts',
-    'repositoryContextText': 'RepositoryContext', 'sidebarRefinementText': 'SidebarRefinement',
-    'forcePushText': 'ForcePush', 'historyRefinementText': 'HistoryRefinement',
-    'aiCommitText': 'AICommit', 'comparisonSearchText': 'ComparisonSearch',
-    'fileContextText': 'FileContext', 'previewText': 'TextPreview', 'noticeText': 'FloatingNotice',
-    'resolverText': 'Resolver', 'advancedText': 'AdvancedDiff', 'pagedText': 'AdvancedDiff',
-    'largeText': 'LargeComparison', 'compactText': 'CompactWorkspace',
-    'shellToolbarText': 'ShellToolbar',
-    'graphFeatureText': 'HistoryGraphFeatures',
-    'historyComparisonText': 'HistoryComparison',
-    'comparisonParityText': 'ComparisonParity',
+sources = {
+    path: path.read_text() for path in (root / 'Sources/AuvGit').rglob('*.swift')
 }
+helper_definition = re.compile(
+    r'^\s*(?:(private|fileprivate)\s+)?func\s+(\w+)\(_ key: String[^)]*\)'
+    r'\s*->\s*String\s*\{([^{}]*)\}', re.MULTILINE
+)
+global_helpers = {}
+local_helpers = {}
+for path, source in sources.items():
+    for access, name, body in helper_definition.findall(source):
+        tables = set(re.findall(r'L10n\.text\(key,\s*table:\s*"([^"]+)"', body))
+        if not tables:
+            continue
+        scope = local_helpers.setdefault(path, {}) if access else global_helpers
+        assert name not in scope or scope[name] == tables, f'{path.name}: ambiguous localization helper {name}'
+        scope[name] = tables
 for name, original in all_tables.items():
     for locale in locales:
         translated = table(locale, name)
@@ -50,13 +47,12 @@ for locale in locales:
     assert tables == all_tables.keys(), f'{locale}: table mismatch'
 # Helpers shared across UI files must be checked at every static call site.
 # A literal key must end the argument; concatenated prefixes are dynamic keys.
-for path in (root / 'Sources/AuvGit').glob('*.swift'):
-    source = path.read_text()
-    for helper, name in helpers.items():
+for path, source in sources.items():
+    for helper, tables in (global_helpers | local_helpers.get(path, {})).items():
         for key in re.findall(r'\b' + helper + r'\("([^"\n]+)"(?=\s*[,)])', source):
-            assert key in all_tables[name], f'{path.name}: missing {name}/{key}'
+            assert any(key in all_tables[table] for table in tables), f'{path.name}: missing {sorted(tables)}/{key}'
     if path.name == 'WorkspaceFilesPane.swift':
-        for key in re.findall(r'\b(?:text|actionButton)\("([^"\n]+)"(?=\s*[,)])', source):
+        for key in re.findall(r'\bactionButton\("([^"\n]+)"(?=\s*[,)])', source):
             assert key in all_tables['Files'], f'{path.name}: missing Files/{key}'
     for key, name in re.findall(r'L10n\.text\("([^"\n]+)",\s*table:\s*"([^"\n]+)"', source):
         assert key in all_tables[name], f'{path.name}: missing {name}/{key}'
