@@ -6,14 +6,18 @@ import XCTest
 
 @MainActor
 final class WorkspaceConflictEditingTests: XCTestCase {
-    private func fixture(at root: URL) async throws -> GitRepository {
+    private func fixture(at root: URL, format: ComparisonTextFormat? = nil, executable: Bool = false) async throws -> GitRepository {
         let repository = GitRepository(url: root)
         let file = root.appendingPathComponent("conflict.txt")
         for arguments in [["init", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.com"]] {
             _ = try await GitProcess.run(at: root, arguments: arguments)
         }
         func commit(_ text: String) async throws {
-            try Data(text.utf8).write(to: file)
+            let data = try format.map { try ComparisonTextDecoder.encode(text, format: $0) } ?? Data(text.utf8)
+            try data.write(to: file)
+            if executable {
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            }
             try await repository.stage(paths: ["conflict.txt"])
             try await repository.commit(message: text)
         }
@@ -234,6 +238,43 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let saved = await edits.save(file, didSave: { _ in })
         XCTAssertTrue(saved)
         XCTAssertEqual(try Data(contentsOf: file), try ComparisonTextDecoder.encode(replacement, format: format))
+    }
+
+    func testBothMergeEditorsRecreateMissingResultWithOriginalFormatAndMode() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let format = ComparisonTextFormat(encoding: .utf16LE, lineEnding: .crlf)
+        let repository = try await fixture(at: root, format: format, executable: true)
+        let path = "conflict.txt"
+        let file = root.appendingPathComponent(path)
+        try FileManager.default.removeItem(at: file)
+        let original = try await repository.fileComparison(path: path)
+        XCTAssertTrue(original.isConflict)
+        XCTAssertFalse(original.worktree.exists)
+
+        let text = "manual resolution\nsecond line\n"
+        let expectedData = try ComparisonTextDecoder.encode(text, format: format)
+        let inline = WorkspaceConflictEdits()
+        inline.edit(text, snapshot: original, repository: repository)
+        let savedInline = await inline.save(file, didSave: { _ in })
+        XCTAssertTrue(savedInline)
+        let inlineResult = try await repository.fileComparison(path: path)
+        XCTAssertEqual(inlineResult.worktree.data, expectedData)
+        XCTAssertEqual(inlineResult.worktree.gitMode, "100755")
+        XCTAssertTrue(inlineResult.hasSameConflictStages(as: original))
+
+        try FileManager.default.removeItem(at: file)
+        let window = FileCompareSession(repository: repository, path: path)
+        await window.reload()
+        XCTAssertTrue(window.canEdit("worktree"))
+        window.edit("worktree", text: text)
+        let savedWindow = await window.save()
+        XCTAssertTrue(savedWindow, window.error ?? "")
+        let windowResult = try await repository.fileComparison(path: path)
+        XCTAssertEqual(windowResult.worktree.data, expectedData)
+        XCTAssertEqual(windowResult.worktree.gitMode, "100755")
+        XCTAssertTrue(windowResult.hasSameConflictStages(as: original))
     }
 
 }

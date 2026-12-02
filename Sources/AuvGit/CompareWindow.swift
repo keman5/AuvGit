@@ -161,7 +161,17 @@ final class FileCompareSession: ObservableObject {
     @Published var pendingExternalResult: String?
     var displayIndex: FileRevisionContent? { snapshot.map { value in preferredEncoding.map { value.index.reinterpreting(as: $0) } ?? value.index } }
     var isDirty: Bool { !dirtyPaneIDs.isEmpty }
-    var canEdit: Bool { savedWorktree?.isEditable == true || (savedWorktree?.exists == false && revisions.values.contains(where: { $0.isEditable })) }
+    var canEdit: Bool {
+        guard let savedWorktree else { return false }
+        if savedWorktree.exists { return savedWorktree.isEditable }
+        if usesMergeResultSource { return mergeResultTextSource != nil }
+        return revisions.values.contains(where: { $0.isEditable })
+    }
+    private var usesMergeResultSource: Bool { !isHistorical && snapshot?.isConflict == true }
+    var mergeResultTextSource: FileRevisionContent? {
+        guard usesMergeResultSource, let savedWorktree else { return nil }
+        return snapshot?.mergeResultTextSource(workingCopy: savedWorktree, encoding: preferredEncoding)
+    }
     var isHistorical: Bool { switch target { case .commit, .between: return true; default: return false } }
     private var revisions: [String: FileRevisionContent] {
         guard let snapshot else { return [:] }
@@ -367,10 +377,10 @@ final class FileCompareSession: ObservableObject {
             guard before.worktree.matchesStoredRevision(expected), latestSnapshot.map({ before.hasSameSourceRevisions(as: $0) }) ?? true else {
                 throw GitError("The index or working tree changed. Reload before partial staging.")
             }
-            let formatData = expected.data ?? revisions[paneID]?.data ?? Data()
-            let format = ComparisonTextDecoder.format(of: formatData, encoding: preferredEncoding)
+            let source = paneID == "worktree" && usesMergeResultSource ? mergeResultTextSource : revisions[paneID]
+            let format = ComparisonTextDecoder.format(of: expected.data ?? source?.data ?? Data(), encoding: preferredEncoding)
             let saved = try await repository.saveWorktree(path: path, text: value, expected: expected,
-                format: format, newFileMode: revisions[paneID]?.gitMode)
+                format: format, newFileMode: source?.gitMode)
             // Saving changes the clean baseline; it is not a new editor document.
             savedWorktree = saved
             let current = try await repository.fileComparison(path: path)
@@ -798,7 +808,8 @@ private struct FileCompareContent: View {
         let keepsTextSurface = editable && session.canEdit(id)
         let message = revision?.text != nil || keepsTextSurface ? nil : (revision?.unavailableReason.map { compareText($0) } ?? (revision?.exists == true ? nil : compareText("File does not exist in this version")))
         let canEdit = editable && session.canEdit(id)
-        return ComparisonEditorColumn(id: id, title: URL(fileURLWithPath: session.path).lastPathComponent + " — " + compareText(name), text: editable ? session.text(in: id) : (revision?.text ?? ""), isEditable: canEdit && !session.isBusy, message: message, detail: session.isDirty(id) ? compareText("Unsaved changes") : canEdit ? compareText("Editable Copy") : revision?.objectID.map { String($0.prefix(8)) } ?? designCompareText("Read-only"), preservesUndo: canEdit, lineEnding: revision?.data.map { ComparisonTextDecoder.format(of: $0, encoding: session.preferredEncoding).lineEnding } ?? .lf)
+        let formatSource = id == "worktree" ? session.mergeResultTextSource ?? revision : revision
+        return ComparisonEditorColumn(id: id, title: URL(fileURLWithPath: session.path).lastPathComponent + " — " + compareText(name), text: editable ? session.text(in: id) : (revision?.text ?? ""), isEditable: canEdit && !session.isBusy, message: message, detail: session.isDirty(id) ? compareText("Unsaved changes") : canEdit ? compareText("Editable Copy") : revision?.objectID.map { String($0.prefix(8)) } ?? designCompareText("Read-only"), preservesUndo: canEdit, lineEnding: formatSource?.data.map { ComparisonTextDecoder.format(of: $0, encoding: session.preferredEncoding).lineEnding } ?? .lf)
     }
     private var columns: [ComparisonEditorColumn] {
         guard let snapshot = session.snapshot else { return [] }

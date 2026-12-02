@@ -41,6 +41,19 @@ public struct FileComparisonSnapshot: Sendable {
         return matches(base, expected.base) && matches(ours, expected.ours) && matches(theirs, expected.theirs)
     }
 
+    /// When the result is missing, use the first editable conflict stage for its format and mode.
+    public func mergeResultTextSource(
+        workingCopy: FileRevisionContent? = nil, encoding: ComparisonEncoding? = nil
+    ) -> FileRevisionContent? {
+        let workingCopy = workingCopy ?? worktree
+        if workingCopy.exists { return workingCopy.isEditable ? workingCopy : nil }
+        for stage in [ours, theirs, base].compactMap({ $0 }) {
+            let source = encoding.map { stage.reinterpreting(as: $0) } ?? stage
+            if source.isEditable { return source }
+        }
+        return nil
+    }
+
     public var requiresStaticPreview: Bool { ["svg", "pdf"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) || [head, index, worktree, base, ours, theirs].compactMap { $0 }.contains { $0.isBinary || $0.exceedsPreviewLimit || ($0.data != nil && $0.text == nil) } }
 }
 
@@ -348,8 +361,10 @@ extension GitRepository {
             guard current.worktree.matchesStoredRevision(snapshot.worktree), current.hasSameConflictStages(as: snapshot) else {
                 throw GitError("The file or conflict changed. Reload before continuing.")
             }
+            let source = snapshot.mergeResultTextSource()
+            let format = ComparisonTextDecoder.format(of: source?.data ?? snapshot.worktree.data ?? ours.data ?? Data())
             let saved = try await saveWorktree(path: path, text: text, expected: snapshot.worktree,
-                format: ComparisonTextDecoder.format(of: snapshot.worktree.data ?? ours.data ?? Data()))
+                format: format, newFileMode: source?.gitMode)
             try await markResolved(path: path, expected: saved)
         case .base:
             guard let source = snapshot.base else { throw GitError("No file loaded") }

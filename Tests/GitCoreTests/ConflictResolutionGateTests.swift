@@ -43,6 +43,7 @@ struct ConflictResolutionGateTests {
         let file = root.appendingPathComponent("conflict.txt"), normal = root.appendingPathComponent("normal.txt")
         try Data("prefix\nbase\ntail\n".utf8).write(to: file)
         try Data("normal base\n".utf8).write(to: normal)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         try await repo.stage(paths: ["conflict.txt", "normal.txt"]); try await repo.commit(message: "Base")
         _ = try await GitProcess.run(at: root, arguments: ["checkout", "-b", "other"])
         try Data("prefix\ntheirs\ntail\n".utf8).write(to: file)
@@ -86,10 +87,14 @@ struct ConflictResolutionGateTests {
         #expect(recreated.ours?.data == snapshot.ours?.data)
         #expect(recreated.theirs?.data == snapshot.theirs?.data)
         await #expect(throws: GitError.self) { try await repo.stage(paths: ["conflict.txt"]) }
+        if side == .oursThenTheirs || side == .theirsThenOurs {
+            try FileManager.default.removeItem(at: file)
+        }
         try await repo.resolveConflict(path: "conflict.txt", side: side)
         let directlyResolved = try await repo.fileComparison(path: "conflict.txt")
         #expect(!directlyResolved.isConflict)
         #expect(directlyResolved.index.text == expected)
+        #expect(directlyResolved.index.gitMode == "100755")
         try await repo.commit(message: "Resolved merge")
         let committed = try await GitProcess.run(at: root, arguments: ["show", "HEAD:conflict.txt"])
         let preserved = try await GitProcess.run(at: root, arguments: ["show", "HEAD:normal.txt"])

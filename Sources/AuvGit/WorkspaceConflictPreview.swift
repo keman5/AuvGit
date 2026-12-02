@@ -15,11 +15,6 @@ final class WorkspaceConflictEdits: ObservableObject {
     @Published private var saving: Set<URL> = []
     @Published private var errors: [URL: String] = [:]
 
-    static func editableSource(in snapshot: FileComparisonSnapshot) -> FileRevisionContent? {
-        if snapshot.worktree.exists { return snapshot.worktree.isEditable ? snapshot.worktree : nil }
-        return [snapshot.ours, snapshot.theirs, snapshot.base].compactMap { $0 }.first { $0.isEditable }
-    }
-
     func text(for file: URL, snapshot: FileComparisonSnapshot) -> String {
         drafts[file]?.text ?? snapshot.worktree.text ?? ""
     }
@@ -34,7 +29,7 @@ final class WorkspaceConflictEdits: ObservableObject {
 
     func edit(_ text: String, snapshot: FileComparisonSnapshot, repository: GitRepository) {
         let file = repository.url.appendingPathComponent(snapshot.path)
-        guard Self.editableSource(in: snapshot) != nil, !isSaving(file) else { return }
+        guard snapshot.mergeResultTextSource() != nil, !isSaving(file) else { return }
         var draft = drafts[file] ?? Draft(repository: repository, snapshot: snapshot, text: text)
         draft.text = text
         draft.revision = UUID()
@@ -62,7 +57,7 @@ final class WorkspaceConflictEdits: ObservableObject {
                   current.worktree.matchesStoredRevision(original.worktree) else {
                 throw GitError("The file or conflict changed. Reload before continuing.")
             }
-            let source = Self.editableSource(in: original)
+            let source = original.mergeResultTextSource()
             let format = source?.data.map { ComparisonTextDecoder.format(of: $0) }
             _ = try await repository.saveWorktree(path: original.path, text: draft.text, expected: original.worktree,
                 format: format, newFileMode: source?.gitMode)
@@ -100,7 +95,7 @@ struct WorkspaceConflictPreview: View {
 
     private var file: URL { repository.url.appendingPathComponent(snapshot.path) }
     private var resultText: String { edits.text(for: file, snapshot: snapshot) }
-    private var editableSource: FileRevisionContent? { WorkspaceConflictEdits.editableSource(in: snapshot) }
+    private var editableSource: FileRevisionContent? { snapshot.mergeResultTextSource() }
     private var canEdit: Bool { permitsEditing && editableSource != nil && !edits.isSaving(file) }
     private var canSave: Bool { canEdit && edits.isDirty(file) }
     private var blocks: [ConflictDraft.Block] { blockCache.blocks(in: resultText) }
