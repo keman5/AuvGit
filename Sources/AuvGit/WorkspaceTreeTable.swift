@@ -249,7 +249,7 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             guard enabled, let table else { return nil }
             let row = table.row(at: point)
             guard rows.indices.contains(row) else { return nil }
-            let paths = table.selectedRowIndexes.contains(row) ? self.paths(table.selectedRowIndexes) : [rows[row].path]
+            let paths = self.paths(table.selectedRowIndexes.rowsForAction(at: row))
             let directories = Set(paths.filter { indices[$0].map { rows[$0].isDirectory } ?? false })
             let existing = Set(paths.filter { FileManager.default.fileExists(atPath: parent.repository.url.appendingPathComponent($0).path) })
             let eligibility = WorkspaceContextEligibility(paths: paths, files: parent.files, existing: existing, recreatableConflicts: parent.recreatableConflicts)

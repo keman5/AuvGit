@@ -1,5 +1,12 @@
 import AppKit
 
+extension IndexSet {
+    /// A row action uses the selected group only when invoked on that group.
+    func rowsForAction(at row: Int) -> IndexSet {
+        contains(row) ? self : IndexSet(integer: row)
+    }
+}
+
 protocol NativeSelectionCellStyling: AnyObject {
     var nativeSelection: Bool? { get set }
 }

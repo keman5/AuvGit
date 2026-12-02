@@ -347,9 +347,8 @@ struct NativeBranchTable: NSViewRepresentable {
             guard rows.indices.contains(row), !rows[row].isGroup || rows[row].remoteRoot != nil else { return nil }
             let value = rows[row]; let target = value.target
             let menu = NSMenu(); menu.autoenablesItems = false
-            let selectedRows = table.map { table in
-                table.selectedRowIndexes.contains(row) ? table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0] : nil } : [value]
-            } ?? [value]
+            let actionRows = (table?.selectedRowIndexes ?? []).rowsForAction(at: row)
+            let selectedRows = actionRows.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
             let selectedStashes = selectedRows.filter { $0.id.hasPrefix("stash:") }.compactMap { row in
                 parent.stashes.first { $0.ref == row.target }
             }

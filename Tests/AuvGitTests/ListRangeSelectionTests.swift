@@ -6,6 +6,13 @@ import GitCore
 
 @MainActor
 final class ListRangeSelectionTests: XCTestCase {
+    func testRowActionUsesTheSelectionOnlyWhenItContainsTheTarget() {
+        let selected = IndexSet([1, 3, 6])
+        XCTAssertEqual(selected.rowsForAction(at: 3), selected)
+        XCTAssertEqual(selected.rowsForAction(at: 2), [2])
+        XCTAssertEqual(IndexSet().rowsForAction(at: 0), [0])
+    }
+
     private func click(_ row: Int, in table: NSTableView, flags: NSEvent.ModifierFlags = []) throws {
         let window = try XCTUnwrap(table.window)
         let point = table.convert(NSPoint(x: 100, y: table.rect(ofRow: row).midY), to: nil)

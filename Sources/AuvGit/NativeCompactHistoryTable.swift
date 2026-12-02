@@ -303,7 +303,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
                 let raw = HistoryGraphStylePlan.canonicalReference(ref).replacingOccurrences(of: "HEAD -> ", with: "")
                 source = raw == "HEAD" || parent.styles.isCurrentReference(ref) ? .head : .localBranch(raw.hasPrefix("refs/heads/") ? raw : "refs/heads/" + raw)
             } else {
-                let ids = tableView.selectedRowIndexes.contains(row) ? tableView.selectedRowIndexes.compactMap { parent.commit(at: $0)?.hash } : [commit.hash]
+                let ids = tableView.selectedRowIndexes.rowsForAction(at: row).compactMap { parent.commit(at: $0)?.hash }
                 source = .commits(ids)
             }
             let item = NSPasteboardItem()

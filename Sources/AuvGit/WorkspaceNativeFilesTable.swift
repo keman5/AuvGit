@@ -437,7 +437,7 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
             guard parent.isReady, let table else { return nil }
             let row = table.row(at: point)
             guard rows.indices.contains(row) else { return nil }
-            let paths = table.selectedRowIndexes.contains(row) ? self.paths(table.selectedRowIndexes) : [rows[row].path]
+            let paths = self.paths(table.selectedRowIndexes.rowsForAction(at: row))
             let existing = Set(paths.filter { path in parent.repository.map { FileManager.default.fileExists(atPath: $0.url.appendingPathComponent(path).path) } ?? false })
             let eligibility = WorkspaceContextEligibility(paths: paths, files: parent.files, existing: existing, recreatableConflicts: parent.recreatableConflicts)
             let ignored = Set(rows.lazy.filter(\.isIgnored).map(\.path))
