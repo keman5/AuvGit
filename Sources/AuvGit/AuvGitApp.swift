@@ -93,38 +93,6 @@ final class RepositoryStore: ObservableObject {
     }
     lazy var creationOperation = RepositoryCreationOperation(store: self)
 
-    private struct HistoryMemorySnapshot {
-        let files: [GitFile]
-        let filesGeneration: UUID
-        let branches: [GitBranch]
-        var remoteNames: [String] = []
-        let branch: String
-        let stashes: [GitStash]
-        let observedState: RepositoryChangeState?
-        let historyState: String?
-        let mainHistoryHead: String?
-        let historyScope: [String]?
-        let commits: [GitCommit]
-        var incomingCommits: [GitCommit] = []
-        var hasMoreIncoming = true
-        let loadedCount: Int
-        let hasMore: Bool
-        let localUnpushedCommitHashes: Set<String>?
-        let viewState: RepositoryViewState
-        let commitFiles: [GitCommitFile]
-        let diffText: String
-        let staticPreview: FileComparisonSnapshot?
-        let conflictPreview: FileComparisonSnapshot?
-        let diffIdentity: String?
-        let diffFilename: String?
-        let diffLeft: String?
-        let diffRight: String?
-        let diffTitle: String
-        let diffArguments: [String]
-        let retainedBytes: Int
-        var workspaceStatusFailure: String? = nil
-    }
-
     @Published var repository: GitRepository? {
         didSet { if oldValue !== repository { repositoryOperation = nil; recreatableConflicts = []; historySelectionTask?.cancel(); historySelectionVersion = UUID(); selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil; detailTask?.cancel(); diffTask?.cancel(); detailVersion = UUID(); diffVersion = UUID() } }
     }
@@ -537,7 +505,7 @@ final class RepositoryStore: ObservableObject {
     private var incomingHistoryHasMore = true
     private var historyVersion = UUID()
     private var selectFirstHistoryCommit = false
-    private var historyMemoryCache: [String: HistoryMemorySnapshot] = [:]
+    private var historyMemoryCache = HistoryMemoryCache()
     private var loadedHistoryScope: [String]?
     var currentHistoryScope: [String] {
         [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
@@ -764,7 +732,7 @@ final class RepositoryStore: ObservableObject {
             }
             var cachedPath: String? = historyMemoryCache[selectedURL.standardizedFileURL.path] != nil ? selectedURL.standardizedFileURL.path : nil
             if cachedPath == nil {
-                let paths = Array(historyMemoryCache.keys), root = selectedURL
+                let paths = historyMemoryCache.paths, root = selectedURL
                 cachedPath = await Task.detached(priority: .userInitiated) {
                     paths.first { RepositoryLocation.matches(URL(fileURLWithPath: $0), root) }
                 }.value
@@ -1463,27 +1431,10 @@ final class RepositoryStore: ObservableObject {
         storeHistorySnapshot(currentHistorySnapshot(), for: path)
     }
     private func storeHistorySnapshot(_ snapshot: HistoryMemorySnapshot, for path: String, persist: Bool = true) {
-        if historyMemoryCache[path] == nil, historyMemoryCache.count >= 32,
-           let oldest = openRepositories.first(where: { $0 != path && historyMemoryCache[$0] != nil }) ?? historyMemoryCache.keys.first {
-            historyMemoryCache.removeValue(forKey: oldest)
-        }
-        historyMemoryCache[path] = snapshot
+        historyMemoryCache.insert(snapshot, for: path, openPaths: openRepositories, activePath: repositoryURL?.path)
         if persist, followsCurrentBranch, let presentationCache {
-            let saved = RepositoryPresentationSnapshot(files: snapshot.files, branches: snapshot.branches, remoteNames: snapshot.remoteNames, branch: snapshot.branch,
-                stashes: snapshot.stashes, commits: snapshot.commits, commitFiles: snapshot.commitFiles,
-                tree: WorkspaceTreeCache.shared.nodes(for: path), loadedCount: snapshot.loadedCount, hasMore: snapshot.hasMore,
-                // Disk snapshots only present content; fresh validation supplies filesystem state.
-                observedState: nil, historyState: snapshot.historyState, mainHistoryHead: snapshot.mainHistoryHead,
-                historyScope: snapshot.historyScope, localUnpushedCommitHashes: snapshot.localUnpushedCommitHashes,
-                diffText: snapshot.diffText, diffIdentity: snapshot.diffIdentity, diffFilename: snapshot.diffFilename,
-                diffLeft: snapshot.diffLeft, diffRight: snapshot.diffRight, diffTitle: snapshot.diffTitle, diffArguments: snapshot.diffArguments,
-                workspaceStatusFailure: snapshot.workspaceStatusFailure)
+            let saved = snapshot.presentation(tree: WorkspaceTreeCache.shared.nodes(for: path))
             Task { try? await presentationCache.save(saved, for: URL(fileURLWithPath: path)) }
-        }
-        while historyMemoryCache.count > 1 && (historyMemoryCache.values.reduce(0, { $0 + $1.files.count + $1.commits.count }) > 100_000
-            || historyMemoryCache.values.reduce(0, { $0 + $1.retainedBytes }) > 128 * 1024 * 1024) {
-            guard let oldest = historyMemoryCache.keys.first(where: { $0 != path && $0 != repositoryURL?.path }) else { break }
-            historyMemoryCache.removeValue(forKey: oldest)
         }
     }
     private func currentHistorySnapshot() -> HistoryMemorySnapshot {
