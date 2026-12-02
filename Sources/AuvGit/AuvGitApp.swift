@@ -1808,7 +1808,13 @@ final class RepositoryStore: ObservableObject {
     @discardableResult
     func saveWorkspaceConflictDraft(_ file: URL) async -> Bool {
         guard !isBusy else { return false }
-        return await conflictEdits.save(file) { repository in
+        return await conflictEdits.save(file) { repository, saved in
+            if self.repository === repository, pendingRepositoryPath == nil, !isHistoryDiff,
+               displayedDiffIdentity == requestedDiffIdentity, conflictPreview?.path == saved.path {
+                diffTask?.cancel()
+                loadingDiff = false
+                conflictPreview = saved
+            }
             await refreshAfterRepositoryChange(at: repository.url)
             notifyRepositoryChange(repository)
         }

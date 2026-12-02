@@ -44,7 +44,7 @@ final class WorkspaceConflictEdits: ObservableObject {
     }
 
     @discardableResult
-    func save(_ file: URL, didSave: (GitRepository) async -> Void) async -> Bool {
+    func save(_ file: URL, didSave: (GitRepository, FileComparisonSnapshot) async -> Void) async -> Bool {
         guard let draft = drafts[file], !isSaving(file) else { return false }
         let repository = draft.repository
         let original = draft.snapshot
@@ -59,9 +59,9 @@ final class WorkspaceConflictEdits: ObservableObject {
             }
             let source = original.mergeResultTextSource()
             let format = source?.data.map { ComparisonTextDecoder.format(of: $0) }
-            _ = try await repository.saveWorktree(path: original.path, text: draft.text, expected: original.worktree,
+            let written = try await repository.saveWorktree(path: original.path, text: draft.text, expected: original.worktree,
                 format: format, newFileMode: source?.gitMode)
-            await didSave(repository)
+            await didSave(repository, current.replacing(worktree: written))
             drafts[file] = nil
             return true
         } catch {

@@ -112,7 +112,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         edits.edit("local draft\n", snapshot: snapshot, repository: repository)
         try Data("external edit\n".utf8).write(to: file)
 
-        await edits.save(file, didSave: { _ in XCTFail("File must not have been saved") })
+        await edits.save(file, didSave: { _, _ in XCTFail("File must not have been saved") })
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external edit\n")
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
@@ -137,7 +137,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(changed.theirs?.objectID, ours)
         XCTAssertEqual(changed.status, snapshot.status)
 
-        await edits.save(file, didSave: { _ in XCTFail("File must not have been saved") })
+        await edits.save(file, didSave: { _, _ in XCTFail("File must not have been saved") })
         XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
@@ -235,7 +235,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let edits = WorkspaceConflictEdits()
         edits.edit(replacement, snapshot: snapshot, repository: repository)
         XCTAssertTrue(edits.isDirty(file))
-        let saved = await edits.save(file, didSave: { _ in })
+        let saved = await edits.save(file, didSave: { _, _ in })
         XCTAssertTrue(saved)
         XCTAssertEqual(try Data(contentsOf: file), try ComparisonTextDecoder.encode(replacement, format: format))
     }
@@ -257,7 +257,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let expectedData = try ComparisonTextDecoder.encode(text, format: format)
         let inline = WorkspaceConflictEdits()
         inline.edit(text, snapshot: original, repository: repository)
-        let savedInline = await inline.save(file, didSave: { _ in })
+        let savedInline = await inline.save(file, didSave: { _, _ in })
         XCTAssertTrue(savedInline)
         let inlineResult = try await repository.fileComparison(path: path)
         XCTAssertEqual(inlineResult.worktree.data, expectedData)

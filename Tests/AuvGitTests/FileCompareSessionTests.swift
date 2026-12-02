@@ -273,6 +273,38 @@ final class FileCompareSessionTests: XCTestCase {
         XCTAssertEqual(after.worktree.text, draft)
     }
 
+    func testInlineMergeSaveKeepsWrittenResultWhenWorkspaceRefreshFails() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        store.mode = "workspace"
+        store.selectedPaths = [path]
+        await store.loadDiff()
+        let activeRepository = try XCTUnwrap(store.repository)
+        let original = try XCTUnwrap(store.conflictPreview)
+        let file = activeRepository.url.appendingPathComponent(path)
+        let restoreGit = try useRefreshFailingGit(at: root, afterWrite: "/usr/bin/grep -qx 'saved resolution' conflict.txt")
+        defer { restoreGit() }
+
+        store.conflictEdits.edit("saved resolution\n", snapshot: original, repository: activeRepository)
+        let saved = await store.saveWorkspaceConflictDraft(file)
+        XCTAssertTrue(saved)
+        XCTAssertFalse(store.conflictEdits.isDirty(file))
+        XCTAssertEqual(store.conflictPreview?.worktree.text, "saved resolution\n")
+        XCTAssertNotNil(store.error)
+
+        try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+        let displayed = try XCTUnwrap(store.conflictPreview)
+        store.conflictEdits.edit("edited again\n", snapshot: displayed, repository: activeRepository)
+        let savedAgain = await store.saveWorkspaceConflictDraft(file)
+        XCTAssertTrue(savedAgain)
+        let actual = try await repository.fileComparison(path: path)
+        XCTAssertEqual(actual.worktree.text, "edited again\n")
+        XCTAssertTrue(actual.hasSameConflictStages(as: original))
+    }
+
     func testIndexSaveSurvivesRefreshFailureAndRejectsLaterExternalStaging() async throws {
         let (root, repository) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
