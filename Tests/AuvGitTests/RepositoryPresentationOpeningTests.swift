@@ -272,4 +272,64 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
+    func testSupersededIndexDiagnosisCannotClearRecoveredWorkspace() async throws {
+        let directory = root()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = try await repository(directory, "repository")
+        let store = RepositoryStore(persistsSession: false)
+        store.setApplicationActive(false)
+        defer { store.closeTransientSession() }
+        await store.open(target)
+        await store.cancelBackgroundRepositorySync()
+        let location = try XCTUnwrap(store.repositoryURL)
+        let index = target.appendingPathComponent(".git/index")
+        let goodIndex = try Data(contentsOf: index)
+        var corrupted = goodIndex
+        corrupted.replaceSubrange(36..<40, with: [0xbd, 0xef, 0x00, 0x00])
+        try corrupted.write(to: index)
+
+        let wrapper = directory.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+            if [ "$arg" = for-each-ref ] && mkdir .git/diagnosis-started 2>/dev/null; then
+                attempts=0
+                while [ ! -f .git/diagnosis-release ] && [ "$attempts" -lt 500 ]; do
+                    sleep 0.01
+                    attempts=$((attempts + 1))
+                done
+            fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let started = target.appendingPathComponent(".git/diagnosis-started")
+        let release = target.appendingPathComponent(".git/diagnosis-release")
+        let diagnosis = Task { await store.refreshFileStatus() }
+        defer {
+            try? Data().write(to: release)
+            diagnosis.cancel()
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let timeout = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        try goodIndex.write(to: index)
+        try Data("new\n".utf8).write(to: target.appendingPathComponent("new.txt"))
+        await store.refreshAfterRepositoryChange(at: location)
+        XCTAssertEqual(store.files.map(\.path), ["new.txt"])
+
+        try Data().write(to: release)
+        await diagnosis.value
+
+        XCTAssertEqual(store.files.map(\.path), ["new.txt"])
+        XCTAssertNil(store.workspaceStatusFailure)
+        XCTAssertNil(store.error)
+    }
+
 }
