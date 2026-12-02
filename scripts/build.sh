@@ -57,7 +57,7 @@ test_preset --test-refresh "${AUVGIT_REFRESH_TEST_FILTER:-ForegroundRefreshTests
 test_preset --test-file-sorting 'LogFileSortingTests|WorkspaceFilePreparationTests|WorkspaceNativeFilesTableTests|NativeCompactHistoryTableTests|LogWindowSelectionFocusTests' release
 
 usage() {
-  print "Usage: $0 [--no-install|--help|--test-…]"
+  print "Usage: $0 [--no-install|--help|--check-architecture|--test-…]"
   print -rl -- "${test_flags[@]}"
 }
 INSTALL_APP=true
@@ -65,6 +65,10 @@ case "$requested" in
   "") ;;
   --no-install) INSTALL_APP=false ;;
   --help|-h) usage; exit 0 ;;
+  --check-architecture)
+    python3 scripts/check-architecture.py
+    python3 scripts/test-build-presets.py
+    exit ;;
   *) usage >&2; exit 1 ;;
 esac
 python3 scripts/check-localizations.py
