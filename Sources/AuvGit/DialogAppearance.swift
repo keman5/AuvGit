@@ -236,13 +236,19 @@ enum DialogAppearance {
         candidates.compactMap { $0 as? KeyViewProxy.Button }.forEach { $0.updateDefaultActionIndicator() }
     }
 
-    static func confirmClose(title: String, message: String, save: String, discard: String, cancel: String) -> NSApplication.ModalResponse {
+    static func confirmClose(message: String) -> NSApplication.ModalResponse {
+        let title = compareText("Save changes before closing?")
+        let save = compareText("Save")
+        let discard = compareText("Discard Draft")
+        let cancel = compareText("Cancel")
         let window = DialogPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        let dismiss = { NSApp.stopModal(withCode: .alertThirdButtonReturn) }
+        window.dismissAction = dismiss
         let buttons = [AuvGitAlertButton(save) { NSApp.stopModal(withCode: .alertFirstButtonReturn) },
                        AuvGitAlertButton(discard, role: .destructive) { NSApp.stopModal(withCode: .alertSecondButtonReturn) },
-                       AuvGitAlertButton(cancel, role: .cancel) { NSApp.stopModal(withCode: .alertThirdButtonReturn) }]
-        let host = NSHostingView(rootView: AuvGitAlertView(title: title, message: Text(message), buttons: buttons, close: {})
+                       AuvGitAlertButton(cancel, role: .cancel, action: dismiss)]
+        let host = NSHostingView(rootView: AuvGitAlertView(title: title, message: Text(message), buttons: buttons, close: dismiss)
             .background(Color(nsColor: .windowBackgroundColor)).nativeFocusRoot())
         window.contentView = host
         window.setContentSize(host.fittingSize)

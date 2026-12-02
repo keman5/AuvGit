@@ -49,8 +49,8 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         _ = NSApplication.shared
         func makeHost() -> NSHostingView<WorkspaceConflictPreview> {
             NSHostingView(rootView: WorkspaceConflictPreview(snapshot: snapshot, repository: repository,
-                edits: store.conflictEdits, permitsEditing: store.canMutateDisplayedDiff, didSave: {
-                    await store.refreshAfterRepositoryChange(at: repository.url)
+                edits: store.conflictEdits, permitsEditing: store.canMutateDisplayedDiff, saveDraft: {
+                    await store.saveWorkspaceConflictDraft($0)
                 }))
         }
         let frame = NSRect(x: 0, y: 0, width: 900, height: 350)
@@ -105,10 +105,10 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let snapshot = try await repository.fileComparison(path: "conflict.txt")
         let file = root.appendingPathComponent(snapshot.path)
         let edits = WorkspaceConflictEdits()
-        edits.edit("local draft\n", file: file, snapshot: snapshot)
+        edits.edit("local draft\n", snapshot: snapshot, repository: repository)
         try Data("external edit\n".utf8).write(to: file)
 
-        await edits.save(snapshot, repository: repository, didSave: { XCTFail("File must not have been saved") })
+        await edits.save(file, didSave: { _ in XCTFail("File must not have been saved") })
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external edit\n")
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
@@ -122,7 +122,7 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let snapshot = try await repository.fileComparison(path: "conflict.txt")
         let file = root.appendingPathComponent(snapshot.path)
         let edits = WorkspaceConflictEdits()
-        edits.edit("local draft\n", file: file, snapshot: snapshot)
+        edits.edit("local draft\n", snapshot: snapshot, repository: repository)
 
         let ours = try XCTUnwrap(snapshot.ours?.objectID)
         let input = root.appendingPathComponent(".git/test-index-info")
@@ -133,9 +133,88 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(changed.theirs?.objectID, ours)
         XCTAssertEqual(changed.status, snapshot.status)
 
-        await edits.save(snapshot, repository: repository, didSave: { XCTFail("File must not have been saved") })
+        await edits.save(file, didSave: { _ in XCTFail("File must not have been saved") })
         XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "local draft\n")
         XCTAssertNotNil(edits.error(for: file))
     }
+    func testQuitChecksDraftsInInactiveProjectsAndSavesOnlyOnRequest() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstRoot = root.appendingPathComponent("first")
+        let secondRoot = root.appendingPathComponent("second")
+        for directory in [firstRoot, secondRoot] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            _ = try await fixture(at: directory)
+        }
+        let first = RepositoryStore(persistsSession: false)
+        let projects = WorkspaceProjects(initial: first)
+        defer { projects.sessions.forEach { $0.closeTransientSession() } }
+        await first.open(firstRoot)
+        let repository = try XCTUnwrap(first.repository)
+        let snapshot = try await repository.fileComparison(path: "conflict.txt")
+        let file = repository.url.appendingPathComponent(snapshot.path)
+        first.conflictEdits.edit("pending resolution\n", snapshot: snapshot, repository: repository)
+
+        await first.open(secondRoot)
+        XCTAssertFalse(projects.active === first)
+        let delegate = AuvGitApplicationDelegate()
+        delegate.store = projects.active
+        XCTAssertTrue(delegate.hasPendingWorkspaceEdits)
+
+        let cancelled = await delegate.prepareWorkspaceEditsToTerminate(confirm: { pending in
+            XCTAssertEqual(pending, file)
+            return .alertThirdButtonReturn
+        }, showError: { XCTFail($0) })
+        XCTAssertFalse(cancelled)
+        XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
+        XCTAssertTrue(first.conflictEdits.isDirty(file))
+
+        let discardApproved = await delegate.prepareWorkspaceEditsToTerminate(confirm: { _ in
+            .alertSecondButtonReturn
+        }, showError: { XCTFail($0) })
+        XCTAssertTrue(discardApproved)
+        XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
+        XCTAssertTrue(first.conflictEdits.isDirty(file))
+
+        let staleApproval = await delegate.prepareWorkspaceEditsToTerminate(confirm: { _ in
+            first.conflictEdits.edit("newer draft\n", snapshot: snapshot, repository: repository)
+            return .alertSecondButtonReturn
+        }, showError: { XCTFail($0) })
+        XCTAssertFalse(staleApproval)
+        XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
+
+        let saveApproved = await delegate.prepareWorkspaceEditsToTerminate(confirm: { _ in
+            .alertFirstButtonReturn
+        }, showError: { XCTFail($0) })
+        XCTAssertTrue(saveApproved)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "newer draft\n")
+        XCTAssertFalse(first.conflictEdits.isDirty(file))
+        XCTAssertFalse(delegate.hasPendingWorkspaceEdits)
+    }
+
+    func testQuitSaveFailurePreservesDraftAndCancelsTermination() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await fixture(at: root)
+        let snapshot = try await repository.fileComparison(path: "conflict.txt")
+        let file = root.appendingPathComponent(snapshot.path)
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        let delegate = AuvGitApplicationDelegate()
+        delegate.store = store
+        store.conflictEdits.edit("pending resolution\n", snapshot: snapshot, repository: repository)
+        try Data("external edit\n".utf8).write(to: file)
+
+        var shownError: String?
+        let approved = await delegate.prepareWorkspaceEditsToTerminate(
+            confirm: { _ in .alertFirstButtonReturn }, showError: { shownError = $0 })
+        XCTAssertFalse(approved)
+        XCTAssertNotNil(shownError)
+        XCTAssertEqual(store.conflictEdits.text(for: file, snapshot: snapshot), "pending resolution\n")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external edit\n")
+    }
+
 }

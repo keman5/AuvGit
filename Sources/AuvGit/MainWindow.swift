@@ -818,12 +818,7 @@ struct MainWindow: View {
             if let snapshot = store.conflictPreview, let repository = store.repository {
                 WorkspaceConflictPreview(snapshot: snapshot, repository: repository, edits: store.conflictEdits,
                     permitsEditing: !store.isBusy && store.canMutateDisplayedDiff && store.selectedFile?.path == snapshot.path,
-                    didSave: {
-                        if store.repository === repository {
-                            await store.refreshAfterRepositoryChange(at: repository.url)
-                        }
-                        store.notifyRepositoryChange(repository)
-                    }, onOpenEditorSearch: { options, replacement in
+                    saveDraft: { await store.saveWorkspaceConflictDraft($0) }, onOpenEditorSearch: { options, replacement in
                     guard !store.isBusy, store.canMutateDisplayedDiff, store.selectedFile?.path == snapshot.path, let repository = store.repository else { return }
                     ComparePresenter.show(title: (snapshot.path as NSString).lastPathComponent, repository: repository,
                         target: .worktree(path: snapshot.path, untracked: false), searchOptions: options, replacement: replacement)

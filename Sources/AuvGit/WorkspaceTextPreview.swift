@@ -284,8 +284,7 @@ final class WorkspaceTextPreviewController: NSWindowController, NSWindowDelegate
     func approveClose() -> Bool {
         guard previewDocument.isDirty else { return true }
         window?.makeKeyAndOrderFront(nil)
-        switch DialogAppearance.confirmClose(title: compareText("Save changes before closing?"), message: previewDocument.url.path,
-            save: compareText("Save"), discard: compareText("Discard Draft"), cancel: compareText("Cancel")) {
+        switch DialogAppearance.confirmClose(message: previewDocument.url.path) {
         case .alertFirstButtonReturn: return save()
         case .alertSecondButtonReturn: return true
         default: return false

@@ -1805,6 +1805,15 @@ final class RepositoryStore: ObservableObject {
         activityRecords.insert((Date(), name, nil), at: 0)
         setStatus("%@ completed", arguments: [name])
     }
+    @discardableResult
+    func saveWorkspaceConflictDraft(_ file: URL) async -> Bool {
+        guard !isBusy else { return false }
+        return await conflictEdits.save(file) { repository in
+            await refreshAfterRepositoryChange(at: repository.url)
+            notifyRepositoryChange(repository)
+        }
+    }
+
     func notifyRepositoryChange(_ repository: GitRepository) {
         NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url, userInfo: ["sourceStore": self])
     }
@@ -1860,13 +1869,64 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
         refreshTimer?.invalidate(); pollingTask?.cancel()
         store?.stopBackgroundRepositorySync(); store?.flushSession()
     }
+    private var workspaceSessions: [RepositoryStore] {
+        guard let store else { return [] }
+        return store.workspaceProjects?.sessions ?? [store]
+    }
+
+    var hasPendingWorkspaceEdits: Bool {
+        workspaceSessions.contains { $0.conflictEdits.hasPendingChanges }
+    }
+
+    func prepareWorkspaceEditsToTerminate(
+        confirm: (URL) -> NSApplication.ModalResponse,
+        showError: (String) -> Void
+    ) async -> Bool {
+        let sessions = workspaceSessions.filter { $0.conflictEdits.hasPendingChanges }
+        guard sessions.allSatisfy({ !$0.isBusy && !$0.conflictEdits.hasSaveInProgress }) else { return false }
+        var approvedDiscards = Set<UUID>()
+        for session in sessions {
+            let drafts = session.conflictEdits.pendingDrafts
+            for (file, revision) in drafts.sorted(by: { $0.key.path < $1.key.path }) {
+                let response = confirm(file)
+                guard session.conflictEdits.pendingDrafts[file] == revision else { return false }
+                switch response {
+                case .alertFirstButtonReturn:
+                    guard await session.saveWorkspaceConflictDraft(file) else {
+                        if let message = session.conflictEdits.error(for: file) { showError(message) }
+                        return false
+                    }
+                case .alertSecondButtonReturn:
+                    // Keep the draft if another document cancels quitting.
+                    approvedDiscards.insert(revision)
+                default: return false
+                }
+            }
+        }
+        return workspaceSessions.allSatisfy { session in
+            !session.conflictEdits.hasSaveInProgress &&
+                session.conflictEdits.pendingDrafts.values.allSatisfy(approvedDiscards.contains)
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard ComparePresenter.hasUnsavedChanges || WorkspaceTextPreviewPresenter.hasUnsavedChanges else { store?.flushSession(); return .terminateNow }
+        guard hasPendingWorkspaceEdits || ComparePresenter.hasUnsavedChanges || WorkspaceTextPreviewPresenter.hasUnsavedChanges else {
+            store?.flushSession()
+            return .terminateNow
+        }
         Task {
-            let previewApproved = WorkspaceTextPreviewPresenter.prepareToTerminate()
-            let approved = previewApproved ? await ComparePresenter.prepareToTerminate() : false
-            if approved { self.store?.flushSession() }
-            sender.reply(toApplicationShouldTerminate: approved)
+            let approved = WorkspaceTextPreviewPresenter.prepareToTerminate()
+            let comparisonsApproved = approved ? await ComparePresenter.prepareToTerminate() : false
+            let workspaceApproved = comparisonsApproved ? await prepareWorkspaceEditsToTerminate(
+                confirm: { DialogAppearance.confirmClose(message: $0.path) },
+                showError: { message in
+                    let alert = NSAlert()
+                    alert.messageText = message
+                    alert.runModal()
+                }
+            ) : false
+            if workspaceApproved { self.store?.flushSession() }
+            sender.reply(toApplicationShouldTerminate: workspaceApproved)
         }
         return .terminateLater
     }

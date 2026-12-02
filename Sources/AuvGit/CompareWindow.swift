@@ -105,8 +105,7 @@ private final class CompareController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     func askToClose() -> NSApplication.ModalResponse {
         let message = session.map { $0.closeMessage } ?? ""
-        return DialogAppearance.confirmClose(title: compareText("Save changes before closing?"), message: message,
-                                      save: compareText("Save"), discard: compareText("Discard Draft"), cancel: compareText("Cancel"))
+        return DialogAppearance.confirmClose(message: message)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let session else { return true }
