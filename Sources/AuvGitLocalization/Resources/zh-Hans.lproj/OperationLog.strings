@@ -299,3 +299,4 @@
 "The remote changed after fetching. Fetch again to check the upstream branch." = "获取后远端已变更。请重新获取以检查上游分支。";
 "The remote changed during background refresh. Fetch again to check the updated remote." = "后台刷新期间远端已变更。请重新获取以检查更新后的远端。";
 "The remote changed before the authenticated fetch. Fetch again." = "使用凭据获取前远端已变更。请重新获取。";
+"Invalid Git configuration count." = "Git 的临时配置项数量无效。";

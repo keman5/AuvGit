@@ -299,3 +299,4 @@
 "The remote changed after fetching. Fetch again to check the upstream branch." = "フェッチ後にリモートが変更されました。上流ブランチを確認するには再度フェッチしてください。";
 "The remote changed during background refresh. Fetch again to check the updated remote." = "バックグラウンド更新中にリモートが変更されました。変更後のリモートを確認するには再度フェッチしてください。";
 "The remote changed before the authenticated fetch. Fetch again." = "認証付きのフェッチを開始する前にリモートが変更されました。再度フェッチしてください。";
+"Invalid Git configuration count." = "Git の一時的な設定項目数が無効です。";

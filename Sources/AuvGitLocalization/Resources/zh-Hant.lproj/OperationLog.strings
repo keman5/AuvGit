@@ -299,3 +299,4 @@
 "The remote changed after fetching. Fetch again to check the upstream branch." = "擷取後遠端已變更。請重新擷取以檢查上游分支。";
 "The remote changed during background refresh. Fetch again to check the updated remote." = "背景重新整理期間遠端已變更。請重新擷取以檢查更新後的遠端。";
 "The remote changed before the authenticated fetch. Fetch again." = "使用憑據擷取前遠端已變更。請重新擷取。";
+"Invalid Git configuration count." = "Git 的暫時設定項目數量無效。";
