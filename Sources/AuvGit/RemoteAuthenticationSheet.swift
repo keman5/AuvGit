@@ -117,6 +117,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
     @Published private(set) var submissionError: String?
     @Published private(set) var isSubmitting = false
     private let credentials: RemoteCredentialStore
+    private var presentationGeneration = UUID()
     // Retain only the account name between retries, never the rejected secret.
     private var lastHTTPSAttempt: (repository: URL, endpoint: RemoteEndpoint, username: String)?
 
@@ -133,8 +134,13 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
 
     @discardableResult
     func presentIfNeeded(error: Error, repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil,
+                         isCurrent: () -> Bool,
                          retry: @escaping @MainActor (RemoteAuthenticationRetryContext) -> Void) async -> Bool {
+        guard !Task.isCancelled, !isSubmitting, isCurrent() else { return false }
+        let generation = UUID()
+        presentationGeneration = generation
         guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName),
+              !Task.isCancelled, !isSubmitting, presentationGeneration == generation, isCurrent(),
               NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) != nil else { return false }
         let attempted = lastHTTPSAttempt.flatMap {
             $0.repository == repository.url && $0.endpoint == target.endpoint ? $0.username : nil
@@ -196,6 +202,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
     }
 
     func cancel() {
+        presentationGeneration = UUID()
         guard !isSubmitting else { return }
         lastHTTPSAttempt = nil
         if request != nil { request = nil }
@@ -212,6 +219,12 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         let accessed = key.startAccessingSecurityScopedResource()
         defer { if accessed { key.stopAccessingSecurityScopedResource() } }
         return try await operation()
+    }
+}
+
+extension RepositoryStore {
+    func canPresentAuthentication(for repository: GitRepository) -> Bool {
+        self.repository === repository && pendingRepositoryPath == nil
     }
 }
 

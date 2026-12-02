@@ -350,7 +350,8 @@ struct NetworkOperationsView: View {
                     forcePushPrompt = ForcePushPrompt(repository: repository, preview: preview,
                                                       credential: credential, saveCredential: saveCredential)
                 } else {
-                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation) { retry in
+                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                         guard store.repository === repository else { return }
                         runVerified(operation, credential: retry.credential, saveCredential: retry.saveCredential,
                                     acceptsMigratedPushIdentity: retry.acceptsMigratedPushIdentity)
@@ -394,7 +395,8 @@ struct NetworkOperationsView: View {
             }
             catch {
                 output += "\n" + OperationFailure.message(error, repository: prompt.repository.url)
-                _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push) { retry in
+                _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push,
+                    isCurrent: { store.canPresentAuthentication(for: prompt.repository) }) { retry in
                     guard store.repository === prompt.repository else { return }
                     if retry.requiresFreshForcePushPreparation {
                         runVerified(.push, credential: retry.credential, saveCredential: retry.saveCredential,

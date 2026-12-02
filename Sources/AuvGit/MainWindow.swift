@@ -601,7 +601,8 @@ struct MainWindow: View {
             let name = operation == .pull ? "Pull" : "Fetch"
             store.operation(name, onFailure: { error in
                 Task { @MainActor in
-                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation, remoteName: remoteName) { retry in
+                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation, remoteName: remoteName,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                         runToolbarNetwork(operation, remoteName: remoteName, credential: retry.credential, saveCredential: retry.saveCredential)
                     }
                     if operation == .pull, !prompted, store.repository === repository {
@@ -656,7 +657,8 @@ struct MainWindow: View {
                     prepareRejectedPush(repository, credential: credential, saveCredential: saveCredential)
                 } else {
                     Task { @MainActor in
-                        _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push) { retry in
+                        _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push,
+                            isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                             executeToolbarPush(repository, credential: retry.credential, saveCredential: retry.saveCredential)
                         }
                     }
@@ -687,7 +689,8 @@ struct MainWindow: View {
             guard store.repository === repository, !store.isBusy else { return }
             store.operation("Push preview", onFailure: { error in
                 Task { @MainActor in
-                    _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push) { retry in
+                    _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                         prepareRejectedPush(repository, credential: retry.credential, saveCredential: retry.saveCredential)
                     }
                 }
@@ -711,7 +714,8 @@ struct MainWindow: View {
             guard store.repository === prompt.repository, !store.isBusy else { return }
             store.operation(forcePushText("action"), onFailure: { error in
                 Task { @MainActor in
-                    _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push) { retry in
+                    _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push,
+                        isCurrent: { store.canPresentAuthentication(for: prompt.repository) }) { retry in
                         if retry.requiresFreshForcePushPreparation {
                             executeToolbarPush(prompt.repository, credential: retry.credential, saveCredential: retry.saveCredential)
                         } else {
@@ -1275,7 +1279,8 @@ extension MainWindow {
                 store.operation(sidebarRefinementText("Delete Remote Branch…"), onFailure: { error in
                     Task { @MainActor in
                         guard store.repository === repository else { return }
-                        _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push, remoteName: target.remote) { retry in
+                        _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push, remoteName: target.remote,
+                            isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                             executeRemoteBranchDeletion(repository, reference: reference, credential: retry.credential, saveCredential: retry.saveCredential)
                         }
                     }

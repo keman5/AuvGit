@@ -75,16 +75,85 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         let coordinator = RemoteAuthenticationCoordinator()
         let repository = GitRepository(url: root)
         let missing = GitError("fatal: could not read Username: terminal prompts disabled")
-        let presented = await coordinator.presentIfNeeded(error: missing, repository: repository, operation: .pull) { _ in }
+        let presented = await coordinator.presentIfNeeded(error: missing, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(presented)
         coordinator.submit(.init(credential: .https(username: "retry-user", password: "fixture-token"), sshPort: nil))
         let rejected = GitError("remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/example/fixture.git/'")
-        let retried = await coordinator.presentIfNeeded(error: rejected, repository: repository, operation: .pull) { _ in }
+        let retried = await coordinator.presentIfNeeded(error: rejected, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(retried)
         XCTAssertEqual(coordinator.request?.preferredUsername, "retry-user")
         XCTAssertNotNil(coordinator.submissionError)
         XCTAssertFalse(coordinator.submissionError?.contains("fixture-token") ?? true)
         coordinator.cancel()
+    }
+
+    @MainActor
+    func testCancellingAuthenticationWhileRemoteIsResolvingPreventsPrompt() async throws {
+        try await checkObsoleteAuthenticationLookup(cancel: true)
+    }
+
+    @MainActor
+    func testReplacingRepositoryWhileRemoteIsResolvingPreventsPrompt() async throws {
+        try await checkObsoleteAuthenticationLookup(cancel: false)
+    }
+
+    @MainActor
+    private func checkObsoleteAuthenticationLookup(cancel: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "add", "origin", "https://example.invalid/repository.git"])
+        let wrapper = root.appendingPathComponent(".git/resolve-remote")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+            if [ "$arg" = get-url ]; then
+                touch .git/remote-lookup-started
+                attempts=0
+                while [ ! -f .git/release-remote-lookup ] && [ "$attempts" -lt 300 ]; do
+                    sleep 0.01
+                    attempts=$((attempts + 1))
+                done
+            fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let coordinator = RemoteAuthenticationCoordinator()
+        let repository = GitRepository(url: root)
+        let store = RepositoryStore(persistsSession: false)
+        store.repository = repository
+        defer { store.closeTransientSession() }
+        let failure = GitError("fatal: could not read Username: terminal prompts disabled")
+        let lookup = Task {
+            await coordinator.presentIfNeeded(error: failure, repository: repository, operation: .pull,
+                isCurrent: { store.canPresentAuthentication(for: repository) }) { _ in
+                XCTFail("No credential was submitted")
+            }
+        }
+        let started = root.appendingPathComponent(".git/remote-lookup-started")
+        let release = root.appendingPathComponent(".git/release-remote-lookup")
+        defer {
+            lookup.cancel()
+            try? Data().write(to: release)
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        if cancel { coordinator.cancel() }
+        else { store.repository = nil }
+        try Data().write(to: release)
+
+        let presented = await lookup.value
+        XCTAssertFalse(presented)
+        XCTAssertNil(coordinator.request)
     }
 
     func testSSHDraftRequiresExistingPrivateKey() throws {

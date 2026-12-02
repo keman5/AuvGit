@@ -88,7 +88,8 @@ extension RepositoryStore {
                 onError?(failure)
                 Task {
                     guard self.repository === repository else { return }
-                    await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: remote) { [weak self, weak authentication] retry in
+                    await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: remote,
+                        isCurrent: { self.canPresentAuthentication(for: repository) }) { [weak self, weak authentication] retry in
                         guard let self, let authentication else { return }
                         self.submitFirstBranchPush(prompt, remote: remote, branch: branch, authentication: authentication,
                                                    credential: retry.credential, save: retry.saveCredential,
