@@ -296,3 +296,4 @@
 "and the repository exists." = "and the repository exists.";
 "Already up to date." = "Already up to date.";
 "Everything up-to-date" = "Everything up-to-date";
+"The remote changed after fetching. Fetch again to check the upstream branch." = "The remote changed after fetching. Fetch again to check the upstream branch.";

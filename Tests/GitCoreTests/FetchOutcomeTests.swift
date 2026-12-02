@@ -77,7 +77,7 @@ final class FetchOutcomeTests: XCTestCase {
         let f = try await fixture(); defer { try? FileManager.default.removeItem(at: f.root) }
         let snapshot = try await f.repository.fetchTrackingSnapshot()
         _ = try await GitProcess.run(at: f.repository.url, arguments: ["remote", "set-url", "origin", f.root.appendingPathComponent("missing.git").path])
-        let outcome = try await f.repository.fetchOutcome(before: snapshot, credential: nil)
+        let outcome = try await f.repository.fetchOutcome(before: snapshot)
         XCTAssertNotNil(outcome.upstreamCheckFailure)
         XCTAssertNil(outcome.missingUpstream)
     }
@@ -105,5 +105,64 @@ final class FetchOutcomeTests: XCTestCase {
         catch { XCTAssertTrue(error is GitError) }
         let merge = try await f.repository.workflowRead(["config", "--get", "branch.main.merge"])
         XCTAssertEqual(merge.trimmingCharacters(in: .newlines), "refs/heads/dev")
+    }
+
+    func testExplicitCredentialsStayWithinFetchEndpoint() async throws {
+        for fetchAllHeads in [false, true] {
+            for remoteChanges in [false, true] {
+                let fixture = try await fixture()
+                defer { try? FileManager.default.removeItem(at: fixture.root) }
+                let repository = fixture.repository
+                _ = try await repository.workflowRead(["remote", "set-url", "origin", "ssh://git@original.example.invalid:2222/fixture.git"])
+                let key = fixture.root.appendingPathComponent("fixture-key")
+                try Data("fixture".utf8).write(to: key)
+                let wrapper = fixture.root.appendingPathComponent("git-wrapper")
+                if remoteChanges { try Data().write(to: repository.url.appendingPathComponent(".git/change-url")) }
+                try """
+                #!/bin/sh
+                for arg in "$@"; do
+                  case "$arg" in
+                    fetch)
+                      printf '%s\\n' "$SSH_ASKPASS" > .git/fetch-askpass
+                      if [ -f .git/change-url ]; then
+                        /usr/bin/git remote set-url origin ssh://git@replacement.example.invalid:2222/fixture.git || exit $?
+                      fi
+                      exit 0 ;;
+                    ls-remote)
+                      printf '%s\\n' "$SSH_ASKPASS" > .git/probe-askpass
+                      exit 0 ;;
+                  esac
+                done
+                exec /usr/bin/git "$@"
+                """.write(to: wrapper, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+                let preference = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: preference)
+                UserDefaults.standard.set(wrapper.path, forKey: preference)
+                defer {
+                    if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+                    else { UserDefaults.standard.removeObject(forKey: preference) }
+                }
+                let credential = NetworkCredential.ssh(username: "git", privateKey: key, passphrase: "fixture")
+                let outcome: FetchOperationOutcome
+                if fetchAllHeads {
+                    outcome = try await repository.fetchAllRemoteBranches(remote: "origin", credential: credential)
+                } else {
+                    let result = try await repository.runNetwork(.fetch, credential: credential, progress: { _ in })
+                    outcome = try XCTUnwrap(result.fetchOutcome)
+                }
+                let fetchLease = try String(contentsOf: repository.url.appendingPathComponent(".git/fetch-askpass"), encoding: .utf8)
+                let probe = repository.url.appendingPathComponent(".git/probe-askpass")
+                if remoteChanges {
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: probe.path))
+                    XCTAssertNotNil(outcome.upstreamCheckFailure)
+                    XCTAssertNil(outcome.missingUpstream)
+                } else {
+                    XCTAssertEqual(try String(contentsOf: probe, encoding: .utf8), fetchLease)
+                    XCTAssertNotNil(outcome.missingUpstream)
+                }
+                XCTAssertFalse(fetchLease.trimmingCharacters(in: .newlines).isEmpty)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: fetchLease.trimmingCharacters(in: .newlines)))
+            }
+        }
     }
 }

@@ -53,16 +53,22 @@ enum NetworkAuthentication {
     struct CommandOptions {
         let arguments: [String]
         let environment: [String: String]
+        let endpoint: RemoteEndpoint?
+
+        static var configured: Self {
+            Self(arguments: NetworkAuthentication.arguments, environment: [:], endpoint: nil)
+        }
     }
 
     static func withCredential<T>(_ credential: NetworkCredential?, endpoint: () async throws -> RemoteEndpoint,
                                   run: (CommandOptions) async throws -> T) async throws -> T {
         guard let credential else {
-            return try await run(CommandOptions(arguments: arguments, environment: [:]))
+            return try await run(.configured)
         }
-        let lease = try await NetworkCredentialLease(endpoint: endpoint(), credential: credential)
+        let resolved = try await endpoint()
+        let lease = try NetworkCredentialLease(endpoint: resolved, credential: credential)
         defer { lease.remove() }
-        let options = CommandOptions(arguments: lease.gitArguments, environment: lease.environment)
+        let options = CommandOptions(arguments: lease.gitArguments, environment: lease.environment, endpoint: resolved)
         return try await GitCommandLog.$privateCredentials.withValue(GitCommandLog.privateCredentials + lease.privateValues) {
             try await run(options)
         }
@@ -129,7 +135,7 @@ extension GitRepository {
             let output = try await GitProcess.run(at: url, arguments: authentication.arguments + args,
                                      progress: { lines.accept($0) }, environmentOverrides: authentication.environment)
             let outcome: FetchOperationOutcome?
-            if let before { outcome = try await fetchOutcome(before: before, remote: remoteName, credential: credential) }
+            if let before { outcome = try await fetchOutcome(before: before, remote: remoteName, authentication: authentication) }
             else { outcome = nil }
             return NetworkOperationResult(output: GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
         }

@@ -296,3 +296,4 @@
 "Already up to date." = "已是最新状态。";
 "Everything up-to-date" = "所有内容均已是最新状态。";
 "Worktree directory is unavailable: %@" = "无法打开此分支的工作树 %@。";
+"The remote changed after fetching. Fetch again to check the upstream branch." = "获取后远端已变更。请重新获取以检查上游分支。";

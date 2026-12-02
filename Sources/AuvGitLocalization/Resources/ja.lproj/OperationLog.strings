@@ -296,3 +296,4 @@
 "Already up to date." = "すでに最新です。";
 "Everything up-to-date" = "すべて最新です。";
 "Worktree directory is unavailable: %@" = "ブランチの作業ツリーを %@ で開けません。";
+"The remote changed after fetching. Fetch again to check the upstream branch." = "フェッチ後にリモートが変更されました。上流ブランチを確認するには再度フェッチしてください。";

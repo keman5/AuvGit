@@ -6,13 +6,15 @@ public extension GitRepository {
     func fetchAllRemoteBranches(remote: String, credential: NetworkCredential? = nil) async throws -> FetchOperationOutcome {
         let before = try await fetchTrackingSnapshot(remote: remote)
         let refspec = "+refs/heads/*:refs/remotes/" + remote + "/*"
-        _ = try await runRemoteBranchCommand(remote: remote, arguments: [
-            "fetch", "--atomic", "--progress", GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune",
-            "--no-tags", "--no-recurse-submodules", "--refmap=", "--", remote, refspec
-        ], credential: credential)
-        // Persist only after a successful fetch so later ordinary fetches include new branches.
-        _ = try await workflowRead(["config", "--local", "--replace-all", "remote." + remote + ".fetch", refspec])
-        return try await fetchOutcome(before: before, remote: remote, credential: credential)
+        return try await withRemoteBranchAuthentication(remote: remote, credential: credential) { authentication in
+            _ = try await GitProcess.run(at: url, arguments: authentication.arguments + [
+                "fetch", "--atomic", "--progress", GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune",
+                "--no-tags", "--no-recurse-submodules", "--refmap=", "--", remote, refspec
+            ], environmentOverrides: authentication.environment)
+            // Persist only after a successful fetch so later ordinary fetches include new branches.
+            _ = try await workflowRead(["config", "--local", "--replace-all", "remote." + remote + ".fetch", refspec])
+            return try await fetchOutcome(before: before, remote: remote, authentication: authentication)
+        }
     }
 
     /// Advertised heads absent from this remote's conventional tracking namespace.
@@ -52,14 +54,19 @@ public extension GitRepository {
         }
     }
 
-    internal func runRemoteBranchCommand(remote: String, arguments: [String], credential: NetworkCredential?) async throws -> GitOutput {
+    private func runRemoteBranchCommand(remote: String, arguments: [String], credential: NetworkCredential?) async throws -> GitOutput {
+        try await withRemoteBranchAuthentication(remote: remote, credential: credential) { authentication in
+            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
+                                     environmentOverrides: authentication.environment)
+        }
+    }
+
+    private func withRemoteBranchAuthentication<T>(remote: String, credential: NetworkCredential?,
+                                                    run: (NetworkAuthentication.CommandOptions) async throws -> T) async throws -> T {
         let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
         guard remotes.contains(remote), !remote.hasPrefix("-"), !remote.contains("\0") else { throw GitError("Invalid remote name") }
         return try await NetworkAuthentication.withCredential(credential, endpoint: {
             try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
-        }) { authentication in
-            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
-                                     environmentOverrides: authentication.environment)
-        }
+        }, run: run)
     }
 }
