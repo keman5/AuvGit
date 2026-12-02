@@ -4,13 +4,6 @@ import Combine
 import GitCore
 import AuvGitLocalization
 
-// Routine command completions update the log window without invalidating the entire workspace.
-@MainActor
-final class RepositoryCommandRecords: ObservableObject {
-    @Published var reads: [GitCommandRecord] = []
-    @Published var userCommands: [GitCommandRecord] = []
-}
-
 @main
 struct AuvGitApp: App {
     private let brandMigration: Void = AppBrandMigration.migrate()
@@ -146,22 +139,13 @@ final class RepositoryStore: ObservableObject {
                 guard let self, let event = notification.object as? OperationFailure.Event,
                       event.repository.map({ $0 == self.repositoryURL }) ?? self.persistsSession else { return }
                 self.report(GitError(event.message))
-                if !self.commandLog.prefix(3).contains(where: { $0.error == event.message }) {
-                    self.commandLog.insert(GitCommandLog.applicationFailure(directory: event.repository ?? self.repositoryURL, message: event.message), at: 0)
-                    if self.commandLog.count > 300 { self.commandLog.removeLast() }
-                }
+                self.commandRecords.recordApplicationFailure(directory: event.repository ?? self.repositoryURL, message: event.message)
             }
         commandObserver = NotificationCenter.default.publisher(for: GitCommandLog.notification)
             .receive(on: RunLoop.main).sink { [weak self] notification in
                 guard let self, let record = notification.object as? GitCommandRecord,
                       self.repositoryURL == nil || self.repositoryURL?.path == record.directory || self.openingRepositoryPath == record.directory || (record.userInitiated && record.operationID == self.currentUserOperationID) else { return }
-                if record.userInitiated {
-                    self.userCommandLog.insert(record, at: 0)
-                    if self.userCommandLog.count > 1000 { self.userCommandLog.removeLast(self.userCommandLog.count - 1000) }
-                    return
-                }
-                self.commandLog.insert(record, at: 0)
-                if self.commandLog.count > 300 { self.commandLog.removeLast(self.commandLog.count - 300) }
+                self.commandRecords.record(record)
             }
         guard persistsSession else { return }
         session = sessionPersistence.restore()
@@ -294,22 +278,11 @@ final class RepositoryStore: ObservableObject {
         }
     }
     let commandRecords = RepositoryCommandRecords()
-    private var commandLog: [GitCommandRecord] {
-        get { commandRecords.reads }
-        set { commandRecords.reads = newValue }
-    }
     @Published private var userOperationLog: [GitCommandRecord] = []
-    private var userCommandLog: [GitCommandRecord] {
-        get { commandRecords.userCommands }
-        set { commandRecords.userCommands = newValue }
-    }
     var operationLog: [GitCommandRecord] {
         let creation = creationOperation.operationStore
         let actions = (userOperationLog + (creation?.userOperationLog ?? [])).sorted { $0.date > $1.date }
-        var seen = Set<UUID>()
-        let details = (commandLog + userCommandLog + (creation?.commandLog ?? []) + (creation?.userCommandLog ?? []))
-            .filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
-        return actions + details
+        return actions + commandRecords.details(including: creation?.commandRecords)
     }
     @Published private var latestOperationKey: String?
     @Published private var latestOperationName = ""
@@ -347,10 +320,7 @@ final class RepositoryStore: ObservableObject {
         return status
     }
     func commands(for operation: GitCommandRecord) -> [GitCommandRecord] {
-        guard operation.command.isEmpty, let id = operation.operationID else { return [] }
-        let commands = userCommandLog + (creationOperation.operationStore?.userCommandLog ?? [])
-        var seen = Set<UUID>()
-        return commands.filter { $0.operationID == id && seen.insert($0.id).inserted }.sorted { $0.date < $1.date }
+        commandRecords.commands(for: operation, including: creationOperation.operationStore?.commandRecords)
     }
     func adoptCreationResult(from runner: RepositoryStore, previousOperationID: UUID) {
         guard !isBusy, currentUserOperationID == previousOperationID else { return }
@@ -376,8 +346,9 @@ final class RepositoryStore: ObservableObject {
         liveProgress = nil; progressOperationID = nil; progressRepository = nil
         let cancelled = failure is CancellationError
         let message = cancelled ? nil : failure.map { GitCommandLog.redact($0.localizedDescription) }
-        userOperationLog.insert(GitCommandLog.userOperation(directory: repository.url, name: name, started: operationStarted, error: message, cancelled: cancelled, operationID: currentUserOperationID), at: 0)
-        if userOperationLog.count > 1000 { userOperationLog.removeLast(userOperationLog.count - 1000) }
+        let record = GitCommandLog.userOperation(directory: repository.url, name: name, started: operationStarted, error: message,
+            cancelled: cancelled, operationID: currentUserOperationID)
+        RepositoryCommandRecords.prepend(record, to: &userOperationLog, limit: RepositoryCommandRecords.userLimit)
         guard reportInCurrentWindow || self.repository === repository else { return }
         latestOperationName = name
         latestOperationKey = cancelled ? "%@ cancelled" : (failure == nil ? "%@ completed" : "%@ failed")

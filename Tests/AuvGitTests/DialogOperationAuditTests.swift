@@ -307,7 +307,7 @@ final class DialogOperationAuditTests: XCTestCase {
         try runApp {
             let store = RepositoryStore(persistsSession: false)
             defer { store.closeTransientSession() }
-            store.commandRecords.userCommands = [GitCommandRecord(date: Date(), directory: "/tmp/dialog-audit", command: "git status", output: "Audit output\n第二行", error: nil, duration: 0.1, exitCode: 0, operation: "status", userInitiated: true)]
+            store.commandRecords.record(GitCommandRecord(date: Date(), directory: "/tmp/dialog-audit", command: "git status", output: "Audit output\n第二行", error: nil, duration: 0.1, exitCode: 0, operation: "status", userInitiated: true))
             let model = Model()
             let parent = self.window(AnyView(Fixture(model: model, content: { AnyView(OperationLogView(store: store)) })))
             defer { self.close(parent) }
