@@ -297,15 +297,21 @@ extension GitRepository {
         let file = try comparisonURL(path), current = try diskContent(file)
         let explicitlyDecoded = encoding.flatMap { selected in current.data.flatMap { ComparisonTextDecoder.decode($0, as: selected) } }
         guard (allowMissing && !current.exists && !expected.exists) || (current.isEditable && expected.isEditable) || (encoding != nil && explicitlyDecoded != nil && current.data != nil && !current.isBinary && current.gitMode?.hasPrefix("100") == true && current.unavailableReason != "The file is read-only." && current.data!.count <= comparisonLimit) else { throw GitError(current.unavailableReason ?? "Only existing regular UTF-8 files can be edited.") }
-        guard current.data == expected.data else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
+        guard current.matchesStoredRevision(expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
         return (file, current)
     }
     public func saveWorktree(path: String, text: String, expected: FileRevisionContent, format: ComparisonTextFormat? = nil, newFileMode: String? = nil) async throws -> FileRevisionContent {
         let (file, current) = try checkedWorktree(path, expected: expected, encoding: format?.encoding, allowMissing: true)
-        guard !text.contains("\0") else { throw GitError("Binary content cannot be saved by the text editor.") }
-        let data = try ComparisonTextDecoder.encode(text, format: format ?? ComparisonTextDecoder.format(of: current.data ?? Data()))
+        let saved = try writeWorktreeText(text, to: file, exists: current.exists,
+            format: format ?? ComparisonTextDecoder.format(of: current.data ?? Data()), newFileMode: newFileMode)
+        return format.map { saved.reinterpreting(as: $0.encoding) } ?? saved
+    }
+
+    private func writeWorktreeText(_ text: String, to file: URL, exists: Bool,
+                                   format: ComparisonTextFormat, newFileMode: String? = nil) throws -> FileRevisionContent {
+        let data = try ComparisonTextDecoder.encode(text, format: format)
         guard data.count <= comparisonLimit else { throw GitError("Files larger than 2 MB cannot be saved by the text editor.") }
-        if current.exists {
+        if exists {
             let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
             try data.write(to: file, options: .atomic)
             if let mode = attrs[.posixPermissions] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path) }
@@ -318,9 +324,9 @@ extension GitRepository {
                 try FileManager.default.setAttributes([.posixPermissions: permissions | 0o100], ofItemAtPath: file.path)
             }
         }
-        let saved = try diskContent(file)
-        return format.map { saved.reinterpreting(as: $0.encoding) } ?? saved
+        return try diskContent(file)
     }
+
     public func markResolved(path: String, expected: FileRevisionContent, encoding: ComparisonEncoding? = nil) async throws {
         let (_, raw) = try checkedWorktree(path, expected: expected, encoding: encoding)
         let current = encoding.map { raw.reinterpreting(as: $0) } ?? raw
@@ -392,13 +398,11 @@ extension GitRepository {
 
     public func convertWorktree(path: String, text: String, format: ComparisonTextFormat, expected: FileRevisionContent) async throws -> FileRevisionContent {
         let file = try comparisonURL(path), current = try diskContent(file)
-        guard current.exists, !current.isBinary, current.data == expected.data, current.data != nil, current.unavailableReason != "The file is read-only." else { throw GitError("The file changed or cannot be converted. Reload before continuing.") }
-        let data = try ComparisonTextDecoder.encode(text, format: format)
-        guard data.count <= comparisonLimit else { throw GitError("Files larger than 2 MB cannot be saved by the text editor.") }
-        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-        try data.write(to: file, options: .atomic)
-        if let mode = attributes[.posixPermissions] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path) }
-        return try diskContent(file).reinterpreting(as: format.encoding)
+        guard current.exists, !current.isBinary, current.matchesStoredRevision(expected),
+              current.data != nil, current.unavailableReason != "The file is read-only." else {
+            throw GitError("The file changed or cannot be converted. Reload before continuing.")
+        }
+        return try writeWorktreeText(text, to: file, exists: true, format: format).reinterpreting(as: format.encoding)
     }
     /// Restores a missing regular file or chooses a conflict revision, after validating every snapshot stage.
     public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws {

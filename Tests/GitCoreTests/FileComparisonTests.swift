@@ -44,6 +44,48 @@ final class FileComparisonTests: XCTestCase {
         do { _ = try await repo.saveWorktree(path: path, text: "overwrite", expected: saved); XCTFail("Must detect external writes") } catch { }
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external")
     }
+    func testWorktreeWritesRequireReloadAfterAnExternalExecutableBitChange() async throws {
+        let (root, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "script"
+        let file = root.appendingPathComponent(path)
+        let original = Data("#!/bin/sh\n".utf8)
+        try original.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try await repo.stage(paths: [path])
+        try await repo.commit(message: "Initial")
+        let expected = try await repo.fileComparison(path: path)
+        let format = ComparisonTextFormat(encoding: .utf8BOM, lineEnding: .crlf)
+        let draft = "#!/bin/sh\ntrue\n"
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        do {
+            _ = try await repo.saveWorktree(path: path, text: draft, expected: expected.worktree)
+            XCTFail("Saving should reject the outdated file mode")
+        } catch is GitError {}
+        XCTAssertEqual(try Data(contentsOf: file), original)
+
+        try original.write(to: file)
+        do {
+            _ = try await repo.convertWorktree(path: path, text: draft, format: format, expected: expected.worktree)
+            XCTFail("Converting should reject the outdated file mode")
+        } catch is GitError {}
+        XCTAssertEqual(try Data(contentsOf: file), original)
+
+        try original.write(to: file)
+        do {
+            try await repo.markResolved(path: path, expected: expected.worktree)
+            XCTFail("Staging should reject the outdated file mode")
+        } catch is GitError {}
+        let unchanged = try await repo.fileComparison(path: path)
+        XCTAssertEqual(unchanged.index.gitMode, expected.index.gitMode)
+        XCTAssertEqual(unchanged.worktree.gitMode, "100755")
+
+        let saved = try await repo.saveWorktree(path: path, text: draft, expected: unchanged.worktree)
+        XCTAssertEqual(saved.gitMode, "100755")
+        XCTAssertEqual(saved.data, Data(draft.utf8))
+    }
+
     func testUnbornDeletedBinarySymlinkAndEncoding() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }
