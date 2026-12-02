@@ -282,7 +282,7 @@ final class FileCompareSessionTests: XCTestCase {
         let session = FileCompareSession(repository: repository, path: path)
         await session.reload()
         let restoreGit = try useRefreshFailingGit(at: root,
-            afterWrite: "test -f .git/index-write-complete", afterUpdateIndex: true)
+            afterWrite: "test -f .git/index-write-complete", afterCommand: "*\" update-index \"*\" --cacheinfo \"*")
         defer { restoreGit() }
 
         session.edit("index", text: "saved index\n")
@@ -315,16 +315,79 @@ final class FileCompareSessionTests: XCTestCase {
         XCTAssertEqual(after.index.text, "external stage\n")
     }
 
-    private func useRefreshFailingGit(at root: URL, afterWrite: String, afterUpdateIndex: Bool = false) throws -> () -> Void {
+    func testResolutionSucceedsWhenComparisonRefreshFailsAfterGitAdd() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(path)
+        try Data("resolution\n".utf8).write(to: file)
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let restoreGit = try useRefreshFailingGit(at: root,
+            afterWrite: "test -f .git/index-write-complete", afterCommand: "*\" add \"*")
+        defer { restoreGit() }
+
+        let resolved = await session.stage(resolve: true)
+        XCTAssertTrue(resolved)
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.latestSnapshot == nil)
+        XCTAssertTrue(session.partial == nil)
+        XCTAssertTrue(session.patch.isEmpty)
+        try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+        let actual = try await repository.fileComparison(path: path)
+        XCTAssertFalse(actual.isConflict)
+        XCTAssertEqual(actual.index.text, "resolution\n")
+
+        session.edit("worktree", text: "new draft\n")
+        let savedWithoutReload = await session.save()
+        XCTAssertFalse(savedWithoutReload)
+        XCTAssertTrue(session.isDirty("worktree"))
+        XCTAssertEqual(try Data(contentsOf: file), Data("resolution\n".utf8))
+        let unchanged = try await repository.fileComparison(path: path)
+        XCTAssertTrue(unchanged.index.matchesStoredRevision(actual.index))
+    }
+
+    func testPartialStageDropsOldHunksWhenItsWriteSucceedsAndRefreshFails() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await repository.resolveConflict(path: path, side: .ours)
+        let file = root.appendingPathComponent(path)
+        let original = try String(contentsOf: file, encoding: .utf8)
+        let edited = original + "append to index\n"
+        try Data(edited.utf8).write(to: file)
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let partial = try XCTUnwrap(session.partial)
+        let addition = try XCTUnwrap(partial.hunks.flatMap(\.lines).first { $0.text == "+append to index" })
+        let restoreGit = try useRefreshFailingGit(at: root,
+            afterWrite: "test -f .git/index-write-complete", afterCommand: "*\" apply --cached \"*")
+        defer { restoreGit() }
+
+        await session.applySelection([addition.id])
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.latestSnapshot == nil)
+        XCTAssertTrue(session.partial == nil)
+        XCTAssertTrue(session.patch.isEmpty)
+
+        try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+        let actual = try await repository.fileComparison(path: path)
+        XCTAssertEqual(actual.index.text, edited)
+        XCTAssertEqual(actual.worktree.text, edited)
+        await session.reload()
+        XCTAssertNil(session.error)
+        XCTAssertTrue(try XCTUnwrap(session.latestSnapshot).index.matchesStoredRevision(actual.index))
+        XCTAssertTrue(session.partial?.hunks.isEmpty == true)
+    }
+
+    private func useRefreshFailingGit(at root: URL, afterWrite: String, afterCommand: String? = nil) throws -> () -> Void {
         let wrapper = root.appendingPathComponent(".git/refresh-test-git")
-        let markIndexWrite = afterUpdateIndex ? """
+        let markIndexWrite = afterCommand.map { pattern in """
         case " $* " in
-          *" update-index "*" --cacheinfo "*)
+          \(pattern))
             /usr/bin/git "$@" || exit $?
             touch .git/index-write-complete
             exit 0 ;;
         esac
-        """ : ""
+        """ } ?? ""
         try """
         #!/bin/sh
         \(markIndexWrite)

@@ -250,16 +250,16 @@ final class FileCompareSession: ObservableObject {
     }
     func reloadPatch() async {
         patchGeneration += 1
-        guard !isHistorical else { partial = nil; patch = ""; return }
+        guard !isHistorical, let comparison = latestSnapshot else { partial = nil; patch = ""; return }
         let generation = patchGeneration, unstage = unstagePartial
-        let comparison = latestSnapshot, ignore = ignoreWhitespace, rules = comparisonRules, repository = repository, path = path
-        let untracked = comparison?.index.exists == false && comparison?.isConflict == false
+        let ignore = ignoreWhitespace, rules = comparisonRules, repository = repository, path = path
+        let untracked = !comparison.index.exists && !comparison.isConflict
         do {
             async let partial = repository.partialStaging(path: path, unstage: unstage, snapshot: comparison)
             async let patch = repository.diff(target: .worktree(path: path, untracked: untracked), ignoreWhitespace: ignore)
             let values = try await (partial, patch)
             guard generation == patchGeneration else { return }
-            let displayed = try await comparison?.worktreeDisplayPatch(fallingBackFrom: values.1, ignoreWhitespace: ignore) ?? values.1
+            let displayed = try await comparison.worktreeDisplayPatch(fallingBackFrom: values.1, ignoreWhitespace: ignore)
             guard generation == patchGeneration else { return }
             self.partial = values.0; self.patch = rules.filteringPatch(displayed)
         } catch { if generation == patchGeneration { self.error = compareText(OperationFailure.message(error, repository: repository.url)) } }
@@ -327,14 +327,20 @@ final class FileCompareSession: ObservableObject {
             let edit = unstage ? ComparisonTransfer.edit(source: source, target: index, selection: selection, granularity: granularity) : ComparisonTransfer.editFromSourceSelection(source: source, target: index, selection: selection, granularity: granularity)
             guard let edit else { throw GitError(comparisonParityText("noSelectedChange")) }
             let value = edit.applying(to: index)
-            if value.isEmpty, unstage, !current.head.exists { try await repository.unstage(paths: [path]) }
-            else if value.isEmpty, !unstage, !current.worktree.exists { try await repository.stage(paths: [path]) }
-            else { try await repository.saveIndex(path: path, text: value, expected: current.index, newFileMode: unstage ? current.head.gitMode : current.worktree.gitMode) }
-            let saved = try await repository.fileComparison(path: path)
-            latestSnapshot = saved
-            versionDrafts["index"] = saved.index.text ?? ""; versionBaselines["index"] = versionDrafts["index"]
-            await reloadPatch()
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+            let status = compareText(unstage ? "Unstaged" : "Staged")
+            if value.isEmpty, unstage, !current.head.exists {
+                try await repository.unstage(paths: [path])
+                await refreshAfterStaging(before: current, status: status, updatesIndexDraft: true)
+            } else if value.isEmpty, !unstage, !current.worktree.exists {
+                try await repository.stage(paths: [path])
+                await refreshAfterStaging(before: current, status: status, updatesIndexDraft: true)
+            } else {
+                let index = try await repository.saveIndex(path: path, text: value, expected: current.index,
+                    newFileMode: unstage ? current.head.gitMode : current.worktree.gitMode)
+                if await refreshAfterSavedDraft(current.replacing(index: index), destination: \.index, status: status) {
+                    updateIndexDraft(from: index)
+                }
+            }
         } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) }
     }
     func requestForceCompare() {
@@ -364,6 +370,10 @@ final class FileCompareSession: ObservableObject {
     private func save(paneID: String) async -> Bool {
         guard !isBusy, let expected = savedWorktree else { return false }
         if !isDirty(paneID) { return true }
+        guard let latestSnapshot else {
+            error = compareText("The index or working tree changed. Reload before partial staging.")
+            return false
+        }
         guard canEdit else {
             error = expected.unavailableReason.map { compareText($0) } ?? compareText("File does not exist in this version")
             return false
@@ -373,7 +383,7 @@ final class FileCompareSession: ObservableObject {
         let value = text(in: paneID), hadWorktreeDraft = isDirty("worktree"), hadCurrentDraft = isDirty("current")
         do {
             let before = try await repository.fileComparison(path: path)
-            guard before.worktree.matchesStoredRevision(expected), latestSnapshot.map({ before.hasSameSourceRevisions(as: $0) }) ?? true else {
+            guard before.worktree.matchesStoredRevision(expected), before.hasSameSourceRevisions(as: latestSnapshot) else {
                 throw GitError("The index or working tree changed. Reload before partial staging.")
             }
             let source = paneID == "worktree" && usesMergeResultSource ? mergeResultTextSource : revisions[paneID]
@@ -396,11 +406,7 @@ final class FileCompareSession: ObservableObject {
     private func refreshAfterSavedDraft(_ written: FileComparisonSnapshot,
                                         destination: KeyPath<FileComparisonSnapshot, FileRevisionContent>,
                                         status: String) async -> Bool {
-        latestSnapshot = written
-        patchGeneration += 1
-        partial = nil
-        patch = ""
-        NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+        comparisonDidWrite(expected: written)
         let changed = compareText("The index or working tree changed. Reload before partial staging.")
         do {
             let refreshed = try await repository.fileComparison(path: path)
@@ -421,18 +427,46 @@ final class FileCompareSession: ObservableObject {
         return true
     }
 
+    private func comparisonDidWrite(expected: FileComparisonSnapshot?) {
+        latestSnapshot = expected
+        patchGeneration += 1
+        partial = nil
+        patch = ""
+        NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+    }
+
+    private func updateIndexDraft(from index: FileRevisionContent) {
+        versionDrafts["index"] = index.text ?? ""
+        versionBaselines["index"] = versionDrafts["index"]
+    }
+
+    private func refreshAfterStaging(before: FileComparisonSnapshot, status: String, updatesIndexDraft: Bool = false) async {
+        comparisonDidWrite(expected: nil)
+        self.status = status
+        do {
+            let current = try await repository.fileComparison(path: path)
+            guard !current.isConflict, current.worktree.matchesStoredRevision(before.worktree) else {
+                throw GitError("The index or working tree changed. Reload before partial staging.")
+            }
+            latestSnapshot = current
+            if updatesIndexDraft { updateIndexDraft(from: current.index) }
+            await reloadPatch()
+        } catch {
+            self.error = compareText(OperationFailure.message(error, repository: repository.url))
+        }
+    }
+
     func unstageFile() async {
         guard !isBusy, !isDirty, let partial else { return }
         isBusy = true; error = nil
         defer { isBusy = false }
         do {
             let current = try await repository.fileComparison(path: path)
-            guard current.index.matchesStoredRevision(partial.file.index), current.worktree.matchesStoredRevision(savedWorktree) else {
+            guard current.hasSameSourceRevisions(as: partial.file), current.worktree.matchesStoredRevision(savedWorktree) else {
                 throw GitError("The index changed. Reload before saving to the index.")
             }
             try await repository.unstage(paths: [path])
-            try await refreshExpectations()
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+            await refreshAfterStaging(before: current, status: compareText("Unstaged"))
         } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) }
     }
     func applySelection(_ lines: Set<Int>) async {
@@ -441,8 +475,7 @@ final class FileCompareSession: ObservableObject {
         defer { isBusy = false }
         do {
             try await repository.applyPartialStaging(partial, selectedLines: lines)
-            try await refreshExpectations()
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+            await refreshAfterStaging(before: partial.file, status: compareText(partial.unstage ? "Unstaged" : "Staged"))
         } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) }
     }
     func autoMerge() async {
@@ -469,9 +502,8 @@ final class FileCompareSession: ObservableObject {
             let resolving = resolve || latestSnapshot.isConflict
             if resolving { try await repository.markResolved(path: path, expected: expected, encoding: preferredEncoding) }
             else { try await repository.stage(paths: [path]) }
-            try await refreshExpectations()
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
-            status = compareText(resolving ? "Marked resolved and staged" : "Staged working tree file")
+            await refreshAfterStaging(before: current,
+                status: compareText(resolving ? "Marked resolved and staged" : "Staged working tree file"))
             return true
         } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)); return false }
     }

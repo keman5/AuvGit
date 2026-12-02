@@ -61,7 +61,11 @@ extension GitRepository {
     public func applyPartialStaging(_ expected: PartialStagingSnapshot, selectedLines: Set<Int>) async throws {
         if let reason = expected.unavailableReason { throw GitError(reason) }
         let current = try await fileComparison(path: expected.file.path)
-        guard current.index.data == expected.file.index.data, current.worktree.data == expected.file.worktree.data, current.head.data == expected.file.head.data, current.index.gitMode == expected.file.index.gitMode, current.worktree.gitMode == expected.file.worktree.gitMode, current.head.objectID == expected.file.head.objectID, !current.isConflict else { throw GitError("The index or working tree changed. Reload before partial staging.") }
+        guard !current.isConflict, current.hasSameSourceRevisions(as: expected.file),
+              current.worktree.matchesStoredRevision(expected.file.worktree),
+              current.status?.originalPath == expected.file.status?.originalPath else {
+            throw GitError("The index or working tree changed. Reload before partial staging.")
+        }
         var pieces: [String] = []
         var retainedOriginalLines = false
         var offset = 0
