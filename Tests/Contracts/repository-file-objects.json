@@ -1,0 +1,49 @@
+{
+  "cases": [
+    {
+      "path": "renamed\tfile\n.txt",
+      "tree": "100755 blob aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\trenamed\tfile\n.txt\u0000",
+      "index": "100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1\trenamed\tfile\n.txt\u0000100755 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 2\trenamed\tfile\n.txt\u0000100644 cccccccccccccccccccccccccccccccccccccccc 3\trenamed\tfile\n.txt\u0000",
+      "head": {
+        "mode": "100755",
+        "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "stages": {
+        "1": {
+          "mode": "100644",
+          "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "2": {
+          "mode": "100755",
+          "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "3": {
+          "mode": "100644",
+          "oid": "cccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "path": "folder",
+      "tree": "",
+      "index": "100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tfolder/child.txt\u0000",
+      "head": null,
+      "stages": {}
+    },
+    {
+      "path": "cafe\u0301.txt",
+      "tree": "100644 blob aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tcaf\u00e9.txt\u0000100644 blob bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\tcafe\u0301.txt\u0000",
+      "index": "100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 0\tcaf\u00e9.txt\u0000100644 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb 0\tcafe\u0301.txt\u0000",
+      "head": {
+        "mode": "100644",
+        "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "stages": {
+        "0": {
+          "mode": "100644",
+          "oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  ]
+}

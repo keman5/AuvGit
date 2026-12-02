@@ -51,6 +51,28 @@ test('renamed file uses original HEAD and new executable index preserves mode', 
   const data=await comparison(repo,'new.sh'); await saveComparison(repo,{file:'new.sh',token:data.token,target:'index',text:'echo partial\n'});
   assert.match((await git(repo,['ls-files','--stage','new.sh'])).stdout,/100755/);
 });
+test('renamed executable keeps HEAD mode and rejects a mode-only change to HEAD', async t => {
+  const repo = await fixture(t);
+  await chmod(path.join(repo, 'file.txt'), 0o755);
+  await git(repo, ['add', '--', 'file.txt']);
+  await git(repo, ['commit', '-m', 'Executable']);
+  const executableHead = (await git(repo, ['rev-parse', 'HEAD'])).stdout.trim();
+  const plainHead = (await git(repo, ['rev-parse', 'HEAD^'])).stdout.trim();
+  const renamed = 'renamed\tfile\n.txt';
+  await rename(path.join(repo, 'file.txt'), path.join(repo, renamed));
+  await git(repo, ['add', '-A']);
+  const edit = await comparison(repo, renamed);
+  assert.equal(edit.versions.head.mode, '100755');
+  assert.equal(edit.versions.index.mode, '100755');
+  assert.equal(edit.versions.head.text, 'first\nsecond\n');
+
+  await git(repo, ['update-ref', 'HEAD', plainHead, executableHead]);
+  const changed = await comparison(repo, renamed);
+  assert.equal(changed.versions.head.oid, edit.versions.head.oid);
+  assert.equal(changed.versions.head.mode, '100644');
+  await assert.rejects(saveComparison(repo, { file: renamed, token: edit.token, text: 'stale' }), /外部修改/);
+});
+
 test('conflict versions and explicit resolution; unresolved marker save is atomic', async t => {
   const repo=await fixture(t); await git(repo,['switch','-c','other']); await writeFile(path.join(repo,'file.txt'),'theirs\n'); await git(repo,['commit','-am','theirs']);
   await git(repo,['switch','main']); await writeFile(path.join(repo,'file.txt'),'ours\n'); await git(repo,['commit','-am','ours']); await git(repo,['merge','other'],{allowFailure:true});

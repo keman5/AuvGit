@@ -3,6 +3,7 @@ import { lstat, open, rename, unlink, realpath, mkdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { git, filePath, status, exclusive } from './git.mjs';
+import { headFileObject, indexFileObjects } from './file-objects.mjs';
 
 const MAX_TEXT = 2 * 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -56,34 +57,36 @@ async function working(repo, file) {
   } finally { await handle.close(); }
 }
 
-async function blob(repo, spec, mode) {
-  const result = await git(repo, ['rev-parse', '--verify', spec], { allowFailure: true });
-  if (result.code !== 0) return { exists: false, text: '', token: 'missing', editable: true, bom: false, eol: 'LF', bytes: 0, mode: mode || '100644' };
-  const oid = result.stdout.trim();
-  const type = (await git(repo, ['cat-file', '-t', oid])).stdout.trim();
-  if (type !== 'blob') return { exists: true, editable: false, reason: '此版本不是普通文件。', oid };
+async function blob(repo, object) {
+  if (!object) return { exists: false, text: '', token: 'missing', editable: true, bom: false, eol: 'LF', bytes: 0, mode: '100644' };
+  const { oid, mode, type } = object;
+  if (!['100644', '100755'].includes(mode) || (type && type !== 'blob')) {
+    return { exists: true, editable: false, reason: '此版本不是普通文件。', oid, mode };
+  }
   const size = Number((await git(repo, ['cat-file', '-s', oid])).stdout.trim());
-  if (size > MAX_TEXT) return { exists: true, bytes: size, editable: false, reason: '超过 2 MiB，保留只读文件信息。', oid };
+  if (size > MAX_TEXT) return { exists: true, bytes: size, editable: false, reason: '超过 2 MiB，保留只读文件信息。', oid, mode };
   const bytes = (await git(repo, ['cat-file', 'blob', oid], { binary: true })).stdout;
-  return decode(bytes, { oid, mode: mode || '100644' });
+  return decode(bytes, { oid, mode });
 }
 
 export async function comparison(repo, file) {
   filePath(file);
-  const state = await status(repo);
+  const [state, entries] = await Promise.all([status(repo), indexFileObjects(repo, file)]);
   const headPath = state.files.find(item => item.path === file)?.originalPath || file;
-  const entries = (await git(repo, ['ls-files', '--stage', '-z', '--', file])).stdout.split('\0').filter(Boolean).map(entry => {
-    const tab = entry.indexOf('\t'); const [mode, oid, stage] = entry.slice(0, tab).split(' ');
-    return { mode, oid, stage, path: entry.slice(tab + 1) };
-  });
-  if (entries.some(entry => ['120000', '160000'].includes(entry.mode))) throw new Error('符号链接和子模块不支持文本编辑。');
-  const conflicts = entries.some(entry => entry.stage !== '0');
-  const versions = {};
-  const definitions = [['head', 'HEAD:' + headPath], ['index', ':' + file], ...(conflicts ? [['base', ':1:' + file], ['ours', ':2:' + file], ['theirs', ':3:' + file]] : [])];
-  await Promise.all(definitions.map(async ([name, spec]) => { versions[name] = await blob(repo, spec, entries.find(entry => entry.stage === ({ index: '0', base: '1', ours: '2', theirs: '3' }[name]))?.mode); }));
+  if ([...entries.values()].some(entry => ['120000', '160000'].includes(entry.mode))) throw new Error('符号链接和子模块不支持文本编辑。');
+  const conflicts = [...entries.keys()].filter(stage => stage !== '0');
+  const definitions = [['head', await headFileObject(repo, headPath)], ['index', entries.get('0')]];
+  if (conflicts.length) {
+    definitions.push(['base', entries.get('1')], ['ours', entries.get('2')], ['theirs', entries.get('3')]);
+  }
+  const versions = Object.fromEntries(await Promise.all(definitions.map(async ([name, object]) => [name, await blob(repo, object)])));
   versions.worktree = await working(repo, file);
-  return { repo, file, versions, conflict: conflicts, snapshot: state.snapshot,
-    token: hash(JSON.stringify({ head: versions.head.oid, index: versions.index.oid, indexMode: versions.index.mode, conflict: entries.filter(entry => entry.stage !== '0'), worktree: versions.worktree.token, mode: versions.worktree.mode })) };
+  const conflict = conflicts.map(stage => [stage, entries.get(stage)]);
+  const token = hash(JSON.stringify({
+    head: versions.head.oid, headMode: versions.head.mode, index: versions.index.oid, indexMode: versions.index.mode,
+    conflict, worktree: versions.worktree.token, mode: versions.worktree.mode,
+  }));
+  return { repo, file, versions, conflict: conflicts.length > 0, snapshot: state.snapshot, token };
 }
 
 function encode(text, original) {
