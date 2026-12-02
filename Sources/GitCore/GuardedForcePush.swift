@@ -170,12 +170,14 @@ public extension GitRepository {
             let value = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", ref], allowedCodes: [0, 128])
             previousTracking = value.code == 0 ? value.text.trimmingCharacters(in: .newlines) : ""
         }
+        let lines = ProgressLines(progress)
+        defer { lines.finish() }
         let result = try await authenticatedGit(arguments: [
             "push", "--porcelain", "--progress", "--no-follow-tags", "--recurse-submodules=no",
             "--force-with-lease=" + preview.remoteBranch + ":" + preview.remoteCommit,
             preview.endpoint, preview.localCommit + ":" + preview.remoteBranch
         ], endpoint: preview.endpoint, credential: credential,
-            progress: { chunk in if let value = GitProgressParser.parse(chunk) { progress(value) } })
+            progress: { lines.accept($0) })
         if let ref = preview.trackingRef, let previousTracking {
             // URL-pinned pushes do not update tracking refs themselves. Compare-and-swap
             // preserves any concurrent fetch update while reflecting this successful push.

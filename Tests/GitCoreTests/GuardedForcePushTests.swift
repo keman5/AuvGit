@@ -59,6 +59,34 @@ final class GuardedForcePushTests: XCTestCase {
         XCTAssertTrue(forceCommand.contains("'--recurse-submodules=no'")); XCTAssertTrue(forceCommand.contains("'--no-follow-tags'"))
         XCTAssertFalse(forceCommand.contains("'--force'"))
     }
+
+    func testForcePushDeliversEachProgressLineAndFinalUnterminatedLine() async throws {
+        let f = try await fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let preview = try await f.local.prepareForcePush()
+        let wrapper = f.root.appendingPathComponent("fixture-git")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+          case "$arg" in
+            --force-with-lease=*)
+              printf 'Fixture progress 25%%\\rFixture progress 75%%\\nFixture progress done' >&2
+              exit 0 ;;
+          esac
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let preference = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(wrapper.path, forKey: preference)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+            else { UserDefaults.standard.removeObject(forKey: preference) }
+        }
+        let capture = ForcePushCommandCapture()
+        _ = try await f.local.forcePush(preview, progress: { capture.append($0.message) })
+        XCTAssertEqual(capture.commands, ["Fixture progress 25%", "Fixture progress 75%", "Fixture progress done"])
+    }
     func testChangedRemoteIsRejectedEvenAfterTrackingRefRefresh() async throws {
         let f = try await fixture(); defer { try? FileManager.default.removeItem(at: f.root) }
         let preview = try await f.local.prepareForcePush()
