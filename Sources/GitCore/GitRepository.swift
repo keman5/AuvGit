@@ -34,16 +34,8 @@ public actor GitRepository {
     private func fields(_ data: Data) -> [String] { data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) } }
     public func status(paths: [String]? = nil) async throws -> [GitFile] {
         if let paths, paths.isEmpty { return [] }
-        let tokens = fields(try await run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"] + (paths.map { ["--"] + $0 } ?? [])).data)
-        var result: [GitFile] = [], i = 0
-        while i < tokens.count {
-            let token = tokens[i]; i += 1
-            guard token.utf8.count >= 3 else { continue }
-            let status = Array(token.prefix(2)), path = String(token.dropFirst(3))
-            var original: String?
-            if status.contains("R") || status.contains("C") { if i < tokens.count { original = tokens[i]; i += 1 } }
-            result.append(GitFile(path: path, originalPath: original, indexStatus: String(status[0]), worktreeStatus: String(status[1])))
-        }
+        let args = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"] + (paths.map { ["--"] + $0 } ?? [])
+        let result = GitFile.parseStatus(try await run(args).data)
         if let paths, result.contains(where: { $0.indexStatus == "A" || $0.indexStatus == "D" }) {
             // Restricting porcelain to one end of a rename disguises R as A/D.
             // Discover crossing pairs from HEAD/index, then include both ends in
