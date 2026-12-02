@@ -23,7 +23,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
         let target = GitRepository(url: second)
         let oldTree = try await target.workspaceTree()
-        try await cache.save(RepositoryPresentationSnapshot(tree: oldTree), for: second)
+        try await cache.save(RepositoryPresentationSnapshot(tree: oldTree), for: second).value
         try Data().write(to: second.appendingPathComponent("fresh.txt"))
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
@@ -41,7 +41,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try await repository(root, "first"), second = try await repository(root, "second")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
-        try await cache.save(RepositoryPresentationSnapshot(diffText: "cached diff", diffIdentity: "cached"), for: second)
+        try await cache.save(RepositoryPresentationSnapshot(diffText: "cached diff", diffIdentity: "cached"), for: second).value
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(first)
@@ -178,7 +178,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         let snapshot = RepositoryPresentationSnapshot(files: files, branches: branches, branch: "main", stashes: [.init(ref: "stash@{0}", subject: "Cached stash")],
             commits: commits, loadedCount: commits.count, observedState: state, historyState: state.history, mainHistoryHead: commits.first?.hash,
             diffText: "cached comparison", diffIdentity: "cached", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree")
-        try await cache.save(snapshot, for: second)
+        try await cache.save(snapshot, for: second).value
         try "fresh content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
         try "new file\n".write(to: second.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
@@ -238,7 +238,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let repo = try await repository(root, "repo"), directory = root.appendingPathComponent("cache")
         let cache = RepositoryPresentationCache(directory: directory)
-        try await cache.save(.init(diffText: "invalid"), for: repo)
+        try await cache.save(.init(diffText: "invalid"), for: repo).value
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         try Data("corrupt".utf8).write(to: file)
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
@@ -255,7 +255,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         _ = try await repository(root, "")
         let missing = try await repository(root, "missing"), valid = try await repository(root, "valid")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
-        try await cache.save(.init(branch: "stale"), for: missing)
+        try await cache.save(.init(branch: "stale"), for: missing).value
         try FileManager.default.removeItem(at: missing.appendingPathComponent(".git"))
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
@@ -272,7 +272,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try await repository(root, "first"), valid = try await repository(root, "valid")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
-        try await cache.save(.init(branch: "first"), for: first)
+        try await cache.save(.init(branch: "first"), for: first).value
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(valid)

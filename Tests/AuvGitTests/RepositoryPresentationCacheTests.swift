@@ -17,7 +17,7 @@ final class RepositoryPresentationCacheTests: XCTestCase {
             tree: [.init(path: "folder", isDirectory: true, children: [.init(path: "folder/file.txt", isDirectory: false, children: [])])],
             loadedCount: 1, hasMore: true, observedState: state, historyState: "history", mainHistoryHead: "abc", historyScope: ["scope"],
             localUnpushedCommitHashes: ["abc"], diffText: "diff preview", diffIdentity: "identity", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree", diffTitle: "Changes", diffArguments: ["file.txt"])
-        try await cache.save(snapshot, for: repository)
+        try await cache.save(snapshot, for: repository).value
         let result = await cache.load(repository: repository)
         let loaded = try XCTUnwrap(result)
         XCTAssertEqual(loaded.files, [file]); XCTAssertEqual(loaded.commits, [commit])
@@ -50,7 +50,7 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         let cache = RepositoryPresentationCache(directory: directory)
         let empty = await cache.load(repository: repository)
         XCTAssertNil(empty)
-        try await cache.save(.init(), for: repository)
+        try await cache.save(.init(), for: repository).value
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         payload["version"] = 2
@@ -64,8 +64,8 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         try Data("corrupt".utf8).write(to: file)
         let corrupt = await cache.load(repository: repository)
         XCTAssertNil(corrupt)
-        try await cache.remove(repository: repository)
-        try await cache.remove(repository: repository)
+        try await cache.remove(repository: repository).value
+        try await cache.remove(repository: repository).value
     }
 
     func testCountAndByteBudgetsEvictOldEntriesAndOversizedReplacement() async throws {
@@ -73,20 +73,20 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let directory = root.appendingPathComponent("cache"), first = root.appendingPathComponent("first"), second = root.appendingPathComponent("second")
         let cache = RepositoryPresentationCache(directory: directory, maximumEntries: 1, maximumBytes: 1024)
-        try await cache.save(.init(branch: "first"), for: first)
+        try await cache.save(.init(branch: "first"), for: first).value
         let oldFile = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: oldFile.path)
-        try await cache.save(.init(branch: "second"), for: second)
+        try await cache.save(.init(branch: "second"), for: second).value
         let evicted = await cache.load(repository: first), retained = await cache.load(repository: second)
         XCTAssertNil(evicted); XCTAssertEqual(retained?.branch, "second")
-        try await cache.save(.init(diffText: String(repeating: "x", count: 2048)), for: second)
+        try await cache.save(.init(diffText: String(repeating: "x", count: 2048)), for: second).value
         let oversized = await cache.load(repository: second)
         XCTAssertNil(oversized)
         let byteCache = RepositoryPresentationCache(directory: directory, maximumEntries: 32, maximumBytes: 1024)
-        try await byteCache.save(.init(diffText: String(repeating: "x", count: 450)), for: first)
+        try await byteCache.save(.init(diffText: String(repeating: "x", count: 450)), for: first).value
         let firstFile = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         try FileManager.default.setAttributes([.modificationDate: Date.distantPast], ofItemAtPath: firstFile.path)
-        try await byteCache.save(.init(diffText: String(repeating: "y", count: 450)), for: second)
+        try await byteCache.save(.init(diffText: String(repeating: "y", count: 450)), for: second).value
         let evictedByBytes = await byteCache.load(repository: first), keptByBytes = await byteCache.load(repository: second)
         XCTAssertNil(evictedByBytes); XCTAssertNotNil(keptByBytes)
     }
@@ -97,25 +97,50 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         let repository = root.appendingPathComponent("repo")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
         let large = RepositoryPresentationSnapshot(diffText: String(repeating: "x", count: 20 * 1024 * 1024))
-        let removedSave = Task { try await cache.save(large, for: repository) }
+        let removedSave = cache.save(large, for: repository)
         try await waitForEncoding(cache)
-        try await cache.remove(repository: repository)
+        try await cache.remove(repository: repository).value
         try await removedSave.value
         let removed = await cache.load(repository: repository)
         XCTAssertNil(removed)
 
-        let supersededSave = Task { try await cache.save(large, for: repository) }
+        let supersededSave = cache.save(large, for: repository)
         try await waitForEncoding(cache)
-        try await cache.save(.init(branch: "newest"), for: repository)
+        try await cache.save(.init(branch: "newest"), for: repository).value
         try await supersededSave.value
         let newest = await cache.load(repository: repository)
         XCTAssertEqual(newest?.branch, "newest")
         XCTAssertEqual(newest?.diffText, "")
     }
 
+    func testRemovalInvalidatesASaveQueuedBeforeEncodingStarts() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = root.appendingPathComponent("repo")
+        let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
+        try await cache.save(.init(branch: "on disk"), for: repository).value
+
+        let queued = cache.save(.init(branch: "old queued save"), for: repository)
+        let removal = cache.remove(repository: repository)
+        let afterRemovalRequest = await cache.load(repository: repository)
+        try await removal.value
+        try await queued.value
+
+        let removed = await cache.load(repository: repository)
+        XCTAssertNil(afterRemovalRequest?.branch)
+        XCTAssertNil(removed?.branch)
+
+        let olderRemoval = cache.remove(repository: repository)
+        let replacement = cache.save(.init(branch: "reopened"), for: repository)
+        try await replacement.value
+        try await olderRemoval.value
+        let reopened = await cache.load(repository: repository)
+        XCTAssertEqual(reopened?.branch, "reopened")
+    }
+
     private func waitForEncoding(_ cache: RepositoryPresentationCache) async throws {
         let deadline = Date().addingTimeInterval(2)
-        while await cache.pendingSaves.isEmpty {
+        while await !cache.hasPendingSaves {
             guard Date() < deadline else { throw NSError(domain: "CacheEncodingDidNotStart", code: 1) }
             await Task.yield()
         }

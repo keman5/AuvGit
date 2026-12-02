@@ -1212,7 +1212,7 @@ final class RepositoryStore: ObservableObject {
         unavailableRepository = nil
         for store in stores { store.closeRepositoryTab(path) }
         flushSession()
-        if let presentationCache { Task { try? await presentationCache.remove(repository: URL(fileURLWithPath: path)) } }
+        presentationCache?.remove(repository: URL(fileURLWithPath: path))
     }
     private func applyFileStatus(_ newFiles: [GitFile]) {
         if files != newFiles { files = newFiles; filesGeneration = UUID() }
@@ -1389,7 +1389,7 @@ final class RepositoryStore: ObservableObject {
         historyMemoryCache.insert(snapshot, for: path, openPaths: openRepositories, activePath: repositoryURL?.path)
         if persist, followsCurrentBranch, let presentationCache {
             let saved = snapshot.presentation(tree: WorkspaceTreeCache.shared.nodes(for: path))
-            Task { try? await presentationCache.save(saved, for: URL(fileURLWithPath: path)) }
+            presentationCache.save(saved, for: URL(fileURLWithPath: path))
         }
     }
     private func currentHistorySnapshot() -> HistoryMemorySnapshot {
