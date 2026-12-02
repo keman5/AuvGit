@@ -81,15 +81,14 @@ extension RepositoryStore {
                                save: Bool = false, onError: ((Error?) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
         let repository = prompt.repository
         guard self.repository === repository, !isBusy else { return }
-        Task {
+        Task { [self, authentication] in
             let credential = await authentication.credential(for: repository, operation: .push, remoteName: remote,
                                                              preferring: supplied)
             guard self.repository === repository, !isBusy else { return }
             onError?(nil)
             operation("Push", onFailure: { failure in
                 onError?(failure)
-                Task {
-                    guard self.repository === repository else { return }
+                Task { [self, authentication] in
                     await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: remote,
                         isCurrent: { self.canPresentAuthentication(for: repository) }) { [weak self, weak authentication] retry in
                         guard let self, let authentication else { return }
