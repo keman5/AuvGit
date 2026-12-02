@@ -68,6 +68,7 @@ case "$requested" in
   --check-architecture)
     python3 scripts/check-architecture.py
     python3 scripts/test-build-presets.py
+    python3 scripts/test-build-app.py
     exit ;;
   *) usage >&2; exit 1 ;;
 esac

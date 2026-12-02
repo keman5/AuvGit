@@ -16,23 +16,39 @@ class BuildAppInstallTests(unittest.TestCase):
                 stub = f'''
 set -euo pipefail
 APP=/tmp/AuvGit-build-test.app
+ICON_BUILD_DIR=/tmp/AuvGit-build-test-icon
 INSTALL_APP={str(enabled).lower()}
+AUVGIT_LAUNCH_AFTER_BUILD=1
 function codesign() {{
   print "CALL:codesign $*"
   if [[ "$1" == --verify ]]; then return {verify_status}; fi
 }}
 function touch() {{ :; }}
-function swift() {{ cat >/dev/null; print CALL:quit; return {quit_status}; }}
+function swift() {{
+  if [[ "$1" == package ]]; then print CALL:package-clean; return 0; fi
+  cat >/dev/null
+  if [[ "$#" == 3 ]]; then print CALL:quit; return {quit_status}; fi
+  print CALL:legacy-cleanup
+}}
+function mkdir() {{ :; }}
+function ln() {{ :; }}
+function hdiutil() {{ print CALL:package; }}
 function ditto() {{ print "CALL:copy $*"; }}
+function rm() {{ print "CALL:remove $*"; }}
 function cmp() {{ print "CALL:compare $*"; }}
+function open() {{ print "CALL:open $*"; }}
 '''
-                result = subprocess.run(["zsh", "-c", stub + install], text=True, capture_output=True)
+                result = subprocess.run(["/bin/zsh", "-f", "-c", stub + install], text=True, capture_output=True)
                 success = enabled and quit_status == 0 and verify_status == 0
-                self.assertEqual(result.returncode, int(enabled and not success))
-                self.assertEqual("CALL:copy" in result.stdout, success)
+                self.assertEqual(result.returncode, int(enabled and not success), result.stderr)
+                self.assertEqual("CALL:copy /tmp/AuvGit-build-test.app /Applications/AuvGit.app" in result.stdout, success)
+                self.assertEqual("CALL:remove -rf -- /Applications/AuvGit.app" in result.stdout, success)
                 self.assertEqual("CALL:compare" in result.stdout, success)
+                self.assertEqual("CALL:open" in result.stdout, success)
+                self.assertIn("CALL:package", result.stdout)
                 if success:
-                    self.assertLess(result.stdout.index("CALL:quit"), result.stdout.index("CALL:copy"))
+                    self.assertLess(result.stdout.index("CALL:quit"), result.stdout.index("CALL:remove"))
+                    self.assertLess(result.stdout.index("CALL:compare"), result.stdout.index("CALL:open"))
                     self.assertIn("Installed /Applications/AuvGit.app", result.stdout)
 
 
