@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep desktop and plugin dependency boundaries explicit."""
+"""Check desktop and plugin dependency and source-control boundaries."""
 import json
 from pathlib import Path
 import re
@@ -18,6 +18,13 @@ PLUGIN_IMPORT = re.compile(r"""\b(?:from\s*|import\s*(?:\(\s*)?)['"](\.{1,2}/[^'
 
 
 def check():
+    ignored = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--ignored", "--exclude-per-directory=.gitignore"], cwd=ROOT, text=True
+    )
+    for path in ignored.split("\0"):
+        if path:
+            yield f"{path!r} is tracked despite a repository .gitignore rule"
+
     manifest = subprocess.check_output(["swift", "package", "dump-package"], cwd=ROOT, text=True)
     targets = {target["name"]: target for target in json.loads(manifest)["targets"]}
     for name, permitted in [("AuvGit", UI_DEPENDENCIES), *((name, set()) for name in FRAMEWORKS)]:
