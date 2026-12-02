@@ -173,7 +173,7 @@ extension GitRepository {
         let parts = try RepositoryFilePath.components(path)
         var file = url
         for part in parts {
-            file.appendPathComponent(String(part))
+            file.appendPathComponent(part)
             let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
             guard attrs[.type] as? FileAttributeType != .typeSymbolicLink else { throw GitError("Paths through symbolic links cannot be streamed.") }
         }

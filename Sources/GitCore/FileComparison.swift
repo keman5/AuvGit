@@ -102,7 +102,7 @@ extension GitRepository {
         let parts = try RepositoryFilePath.components(path)
         var current = url
         for part in parts.dropLast() {
-            current.appendPathComponent(String(part))
+            current.appendPathComponent(part)
             if let attrs = try? FileManager.default.attributesOfItem(atPath: current.path), attrs[.type] as? FileAttributeType == .typeSymbolicLink { throw GitError("Paths through symbolic links cannot be compared or edited.") }
         }
         return url.appendingPathComponent(path)

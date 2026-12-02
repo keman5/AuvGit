@@ -20,7 +20,7 @@ extension GitRepository {
         let parts = try RepositoryFilePath.components(path)
         var file = url
         for (index, part) in parts.enumerated() {
-            file.appendPathComponent(String(part))
+            file.appendPathComponent(part)
             do {
                 let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
                 guard attrs[.type] as? FileAttributeType != .typeSymbolicLink else { throw GitError("Symbolic links cannot be managed by this operation.") }
@@ -53,7 +53,7 @@ extension GitRepository {
                 let parts = try RepositoryFilePath.components(path)
                 guard let name = parts.last else { throw GitError("Invalid repository file path.") }
                 let parent = parts.dropLast().joined(separator: "/")
-                let leaf = (parent.isEmpty ? url : try managedURL(parent)).appendingPathComponent(String(name))
+                let leaf = (parent.isEmpty ? url : try managedURL(parent)).appendingPathComponent(name)
                 let attributes = try FileManager.default.attributesOfItem(atPath: leaf.path)
                 switch attributes[.type] as? FileAttributeType {
                 case .typeRegular: untracked.append(path)

@@ -134,6 +134,14 @@ test('binary diff is reported without decoding file as text', async t => {
   assert.match((await diff(repo, { file: 'binary.bin' })).text, /Binary files/);
 });
 
+test('diff keeps repository and directory filters available', async t => {
+  const repo = await fixture(t);
+  await writeFile(path.join(repo, 'tracked.txt'), 'updated\n');
+  for (const file of ['.', './tracked.txt']) {
+    assert.match((await diff(repo, { file })).text, /^\+updated$/m);
+  }
+});
+
 test('parallel writes serialize and reject the second stale snapshot', async t => {
   const repo = await fixture(t);
   await writeFile(path.join(repo, 'a.txt'), 'a'); await writeFile(path.join(repo, 'b.txt'), 'b');

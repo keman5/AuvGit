@@ -1,0 +1,30 @@
+{
+  "accepted": {
+    "README.md": ["README.md"],
+    "docs/notes with spaces.md": ["docs", "notes with spaces.md"],
+    "-option": ["-option"],
+    ":(glob)*.md": [":(glob)*.md"],
+    "dir/line\nbreak.txt": ["dir", "line\nbreak.txt"],
+    "dir/\u0301notes": ["dir", "\u0301notes"],
+    "literal\\name": ["literal\\name"],
+    "literal\\..": ["literal\\.."],
+    ".github/workflows/check.yml": [".github", "workflows", "check.yml"]
+  },
+  "rejected": [
+    "",
+    "/absolute/path",
+    "/\u0301absolute",
+    "dir/",
+    "dir//name",
+    ".",
+    "..",
+    "./file",
+    "dir/./file",
+    "dir/../file",
+    "dir/../\u0301outside",
+    ".git/config",
+    "dir/.GiT/config",
+    "dir/.git/\u0301config",
+    "null\u0000byte"
+  ]
+}
