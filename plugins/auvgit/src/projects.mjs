@@ -39,7 +39,7 @@ export async function codexProjects(executable) {
       }
     }
   }
-  const child = spawn(executable || 'codex', ['app-server', '--stdio'], {
+  const child = spawn(executable || 'codex', ['app-server'], {
     cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''), RUST_LOG: 'error' },
   });
