@@ -55,6 +55,60 @@ final class HistoryPaginationTests: XCTestCase {
         XCTAssertFalse(store.hasMore)
     }
 
+    func testPaginationAfterFilterChangeStartsAtFirstMatchingCommit() async throws {
+        let defaults = UserDefaults.standard, key = "preferences.historyPageSize"
+        let previous = defaults.object(forKey: key)
+        defaults.set(25, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await makeRepository(root, commits: 26)
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        XCTAssertEqual(store.commits.count, 25)
+        XCTAssertTrue(store.hasMore)
+
+        let original = store.commits
+        let wrapper = root.appendingPathComponent(".git/git-wrapper")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" log "*" --skip=25 "*)
+                touch .git/page-started
+                while [ ! -f .git/release-page ]; do sleep 0.01; done ;;
+        esac
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let executableKey = "auvgit.git.executablePath"
+        let previousExecutable = defaults.object(forKey: executableKey)
+        defaults.set(wrapper.path, forKey: executableKey)
+        let release = root.appendingPathComponent(".git/release-page")
+        defer {
+            try? Data().write(to: release)
+            defaults.set(previousExecutable, forKey: executableKey)
+        }
+        let page = Task { await store.loadHistory(reset: false) }
+        let started = root.appendingPathComponent(".git/page-started").path
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !FileManager.default.fileExists(atPath: started), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        store.historySearch = "Commit 0"
+        try Data().write(to: release)
+        await page.value
+        XCTAssertEqual(store.commits, original)
+        XCTAssertFalse(store.loadingHistory)
+
+        await store.loadHistory(reset: false)
+
+        XCTAssertEqual(store.commits.map(\.subject), ["Commit 0"])
+        XCTAssertFalse(store.hasMore)
+    }
+
     private func makeRepository(_ url: URL, commits: Int) async throws {
         for arguments in [
             ["init", "-b", "main"],

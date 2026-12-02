@@ -92,6 +92,7 @@ final class RepositoryStore: ObservableObject {
                 selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil
                 detailTask?.cancel(); diffTask?.cancel()
                 detailVersion = UUID(); diffVersion = UUID(); historyFileDetails = nil
+                loadedHistoryQuery = nil
             }
         }
     }
@@ -462,11 +463,32 @@ final class RepositoryStore: ObservableObject {
     private var historyVersion = UUID()
     private var selectFirstHistoryCommit = false
     private var historyMemoryCache = HistoryMemoryCache()
-    private var loadedHistoryScope: [String]?
-    var currentHistoryScope: [String] {
-        [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
-         String(describing: historyPinnedCommit), String(describing: historyStashHash), String(showMergedCommits), auxiliaryHistoryBranch ?? ""]
-        + (checkedHistoryRefs?.sorted() ?? [])
+    private var loadedHistoryQuery: HistoryQuery?
+    var currentHistoryScope: HistoryQuery {
+        let cacheKey = [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
+                        String(describing: historyPinnedCommit), String(describing: historyStashHash),
+                        String(showMergedCommits), auxiliaryHistoryBranch ?? ""] + (checkedHistoryRefs?.sorted() ?? [])
+        let usesNormalScope = historyPinnedCommit == nil && historyStashHash == nil && historyRef?.hasPrefix("refs/tags/") != true
+        let refs: [String]?
+        let stashHashes: [String]
+        if followsCurrentBranch {
+            refs = auxiliaryHistoryBranch.map { ["HEAD", $0] }
+            stashHashes = stashes.map(\.hash)
+        } else if usesNormalScope {
+            refs = checkedHistoryRefs.map { HistoryBranchScope.revisionRefs($0, branches: branches, stashes: stashes) }
+            stashHashes = HistoryBranchScope.selectedStashHashes(checkedHistoryRefs ?? [HistoryBranchScope.allStashes], stashes: stashes)
+        } else {
+            refs = nil
+            stashHashes = []
+        }
+        let ref = followsCurrentBranch ? (auxiliaryHistoryBranch == nil ? "HEAD" : nil) : (historyPinnedCommit ?? historyRef)
+        let incoming = usesNormalScope && historyPath == nil ? visibleHistoryRemoteBranchNames.map { "refs/remotes/" + $0 }.sorted() : nil
+        return HistoryQuery(cacheKey: cacheKey, search: historySearch, author: historyAuthor,
+                            path: followsCurrentBranch ? nil : historyPath, ref: ref, refs: refs,
+                            firstParent: followsCurrentBranch && !showMergedCommits, stashHashes: stashHashes,
+                            includeRecyclable: !followsCurrentBranch && usesNormalScope && checkedHistoryRefs?.contains(HistoryBranchScope.recyclable) == true,
+                            incomingRefs: incoming,
+                            retainsSelectedCommit: !followsCurrentBranch && (checkedHistoryRefs == nil || historyStashHash != nil))
     }
     private var historyRestoreDepth: Int?
     private var openingFallback: (repository: GitRepository?, url: URL?, snapshot: HistoryMemorySnapshot)?
@@ -1408,7 +1430,7 @@ final class RepositoryStore: ObservableObject {
         return HistoryMemorySnapshot(
             files: files, filesGeneration: filesGeneration, branches: branches, remoteNames: remoteNames, branch: branch, stashes: stashes,
             observedState: lastObservedState, historyState: lastHistoryState, mainHistoryHead: lastMainHistoryHead,
-            historyScope: loadedHistoryScope, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
+            historyScope: loadedHistoryQuery?.cacheKey, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
             loadedCount: historyLoadedCount,
             hasMore: hasMore,
             localUnpushedCommitHashes: localUnpushedCommitHashes,
@@ -1418,7 +1440,7 @@ final class RepositoryStore: ObservableObject {
             diffLeft: diffLeftRevision, diffRight: diffRightRevision,
             diffTitle: diffTitleKey, diffArguments: diffTitleArguments,
             retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }),
-            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails
+            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails, historyQuery: loadedHistoryQuery
         )
     }
     private func restoreHistorySnapshot(_ snapshot: HistoryMemorySnapshot) {
@@ -1444,9 +1466,11 @@ final class RepositoryStore: ObservableObject {
         commits = snapshot.commits
         historyLoadedCount = snapshot.loadedCount; hasMore = snapshot.hasMore
         localUnpushedCommitHashes = snapshot.localUnpushedCommitHashes
-        if snapshot.historyScope == currentHistoryScope {
-            loadedHistoryScope = snapshot.historyScope
-        } else { lastHistoryState = nil; loadedHistoryScope = nil }
+        let query = currentHistoryScope
+        loadedHistoryQuery = snapshot.historyQuery == query ? query : nil
+        if loadedHistoryQuery == nil, snapshot.historyQuery != nil || snapshot.historyScope != query.cacheKey {
+            lastHistoryState = nil
+        }
         historyRestoreDepth = snapshot.loadedCount
         let virtualIDs: Set<String> = [HistoryEndpoint.workingTree.id, HistoryEndpoint.index.id]
         let restoredVirtualSelection = !(snapshot.viewState.selectedHistoryIDs ?? []).isDisjoint(with: virtualIDs)
@@ -1495,52 +1519,42 @@ final class RepositoryStore: ObservableObject {
         historyTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
-    private func performLoadHistory(reset: Bool) async {
-        guard !Task.isCancelled else { return }
-        guard let repository else { return }
-        if !reset, loadingHistory { return }
-        let version = UUID(); historyVersion = version; loadingHistory = true
+    private func performLoadHistory(reset requestedReset: Bool) async {
+        guard !Task.isCancelled, let repository, requestedReset || !loadingHistory else { return }
+        let query = currentHistoryScope
+        let reset = requestedReset || loadedHistoryQuery != query
+        let version = UUID()
+        historyVersion = version
+        loadingHistory = true
+        defer { if historyVersion == version { loadingHistory = false } }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && historyVersion == version && self.repository === repository && currentHistoryScope == query
+        }
         let skip = reset ? 0 : historyLoadedCount
-        let requestedCount = reset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
+        let requestedCount = requestedReset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
+        let previousIncoming = reset ? [] : incomingHistory
+        let readIncoming = reset || incomingHistoryHasMore
         do {
-            let stashHashes: [String]
-            if followsCurrentBranch { stashHashes = stashes.map(\.hash) }
-            else if historyPinnedCommit == nil, historyStashHash == nil, historyRef?.hasPrefix("refs/tags/") != true {
-                stashHashes = HistoryBranchScope.selectedStashHashes(checkedHistoryRefs ?? [HistoryBranchScope.allStashes], stashes: stashes)
-            } else { stashHashes = [] }
             let currentGraphHead = try? await repository.workflowRevision("HEAD")
-            let requestedSearch = historySearch, requestedAuthor = historyAuthor
-            let requestedPath = followsCurrentBranch ? nil : historyPath
-            let requestedRef = followsCurrentBranch ? (auxiliaryHistoryBranch == nil ? "HEAD" : nil) : (historyPinnedCommit ?? historyRef)
-            let firstParent = followsCurrentBranch && !showMergedCommits
-            let requestedRefs = followsCurrentBranch && auxiliaryHistoryBranch != nil ? ["HEAD", auxiliaryHistoryBranch!] : followsCurrentBranch || historyPinnedCommit != nil || historyStashHash != nil || historyRef?.hasPrefix("refs/tags/") == true ? nil : checkedHistoryRefs.map { HistoryBranchScope.revisionRefs($0, branches: branches, stashes: stashes) }
-            let includeRecyclable = !followsCurrentBranch && historyPinnedCommit == nil && historyStashHash == nil && historyRef?.hasPrefix("refs/tags/") != true && checkedHistoryRefs?.contains(HistoryBranchScope.recyclable) == true
-            async let localRows = repository.log(limit: requestedCount + 1, skip: skip, search: requestedSearch,
-                path: requestedPath, ref: requestedRef, author: requestedAuthor, firstParent: firstParent,
-                refs: requestedRefs, stashHashes: stashHashes, includeRecyclable: includeRecyclable)
-            let includesIncoming = historyPinnedCommit == nil && historyStashHash == nil && historyPath == nil && historyRef?.hasPrefix("refs/tags/") != true
-            let previousIncoming = reset ? [] : incomingHistory
-            let readIncoming = includesIncoming && (reset || incomingHistoryHasMore)
-            let remoteRefs = readIncoming ? visibleHistoryRemoteBranchNames.map { "refs/remotes/" + $0 }.sorted() : []
-            async let incomingPage = repository.log(limit: requestedCount + 1, skip: previousIncoming.count,
-                search: requestedSearch, author: requestedAuthor, refs: remoteRefs, incomingOnly: true)
+            guard isCurrent() else { return }
+            async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip)
+            async let incomingPage = query.incomingPage(in: repository, limit: requestedCount + 1, skip: previousIncoming.count, hasMore: readIncoming)
             let (rows, incomingRows) = try await (localRows, incomingPage)
-            guard !Task.isCancelled, historyVersion == version else { return }
+            guard isCurrent() else { return }
             let page = Array(rows.prefix(requestedCount))
             let existingHashes = Set(commits.map(\.hash))
             let existing = reset ? page : commits + page.filter { !existingHashes.contains($0.hash) }
-            let incoming = includesIncoming ? previousIncoming + Array(incomingRows.prefix(requestedCount)) : []
-            let hasMoreIncoming = readIncoming ? incomingRows.count > requestedCount : (includesIncoming && incomingHistoryHasMore)
+            let incoming = previousIncoming + Array(incomingRows.prefix(requestedCount))
+            let hasMoreIncoming = incomingRows.count > requestedCount
             let incomingHashes = Set(incoming.map(\.hash))
             var updatedCommits = incoming + existing.filter { !incomingHashes.contains($0.hash) }
-            if !requestedSearch.isEmpty || !requestedAuthor.isEmpty || requestedPath != nil {
+            if !query.search.isEmpty || !query.author.isEmpty || query.path != nil {
                 updatedCommits = try await repository.projectedHistory(updatedCommits)
             }
             let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
             updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
             let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
-            guard historyVersion == version, self.repository === repository else { return }
-            guard !Task.isCancelled else { return }
+            guard isCurrent() else { return }
             graphHeadCommitID = currentGraphHead
             incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming
             if commits != updatedCommits { commits = updatedCommits }
@@ -1548,19 +1562,22 @@ final class RepositoryStore: ObservableObject {
             hasMore = rows.count > requestedCount || hasMoreIncoming
             if reset { historyRestoreDepth = nil }
             localUnpushedCommitHashes = unpushed
+            loadedHistoryQuery = query
             if reset, selectFirstHistoryCommit {
                 selectFirstHistoryCommit = false; selectedCommit = updatedCommits.first?.hash
                 await loadCommitFiles()
-                guard !Task.isCancelled, historyVersion == version else { return }
+                guard isCurrent() else { return }
             }
             if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
-                if !followsCurrentBranch, checkedHistoryRefs == nil || historyStashHash != nil, let selected = try? await repository.log(limit: 1, ref: selectedCommit).first, historyVersion == version { commits.append(selected) }
-                else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
+                let selected = query.retainsSelectedCommit ? try? await repository.log(limit: 1, ref: selectedCommit).first : nil
+                guard isCurrent() else { return }
+                if self.selectedCommit == selectedCommit {
+                    if let selected { commits.append(selected) }
+                    else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
+                }
             }
-            loadedHistoryScope = currentHistoryScope
             cacheCurrentHistory(for: repository.url.path)
-        } catch { if !Task.isCancelled, !(error is CancellationError), historyVersion == version { report(error) } }
-        if historyVersion == version { loadingHistory = false }
+        } catch { if !(error is CancellationError), isCurrent() { report(error) } }
     }
     func showStashHistory(ref: String) {
         guard let repository else { return }
@@ -1588,7 +1605,9 @@ final class RepositoryStore: ObservableObject {
     }
     func scheduleSearch() {
         if !isRestoringViewState { selectedCommit = nil; clearHistoryFileSelection() }
-        historyVersion = UUID(); searchTask?.cancel()
+        historyTask?.cancel()
+        historyVersion = UUID(); loadingHistory = false
+        searchTask?.cancel()
         searchTask = Task { try? await Task.sleep(nanoseconds: 250_000_000); guard !Task.isCancelled else { return }; await loadHistory(reset: true) }
     }
     func loadCommitFiles() async {
