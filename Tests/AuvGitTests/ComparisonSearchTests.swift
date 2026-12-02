@@ -60,6 +60,38 @@ final class ComparisonSearchTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(20))
         XCTAssertEqual(commands.searchTotal, 0)
     }
+    func testNormalizationChangeRefreshesNativeTextAndSearchOffsets() async throws {
+        _ = NSApplication.shared
+        let original = "caf\u{e9}\nfind me\n"
+        let edited = "cafe\u{301}\nfind me\n"
+        func model(_ text: String) -> ComparisonEditor {
+            ComparisonEditor(columns: [.init(id: "worktree", title: "Result", text: text, isEditable: true, message: nil)],
+                wrapLines: false, showLineNumbers: true, synchronizeScroll: true, search: "find", navigation: 0,
+                changeNavigation: 0, onEdit: { _, _ in })
+        }
+        let split = ComparisonSplitView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let coordinator = ComparisonEditor.Coordinator(model(original))
+        coordinator.split = split
+        coordinator.update(model(original))
+        let view = try XCTUnwrap(split.subviews.compactMap { pane in
+            pane.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? ComparisonTextView }.first
+        }.first)
+        let originalRange = [(original as NSString).range(of: "find")]
+        let originalDeadline = ContinuousClock.now + .seconds(2)
+        while view.searchMatches != originalRange, ContinuousClock.now < originalDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(view.searchMatches, originalRange)
+
+        coordinator.update(model(edited))
+        XCTAssertEqual(Data(view.string.utf8), Data(edited.utf8))
+        let editedRange = [(edited as NSString).range(of: "find")]
+        let editedDeadline = ContinuousClock.now + .seconds(2)
+        while view.searchMatches != editedRange, ContinuousClock.now < editedDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(view.searchMatches, editedRange)
+    }
     func testReplaceAllUsesOneNativeUndoGroupAndInvalidExpressionNeverEdits() async {
         _ = NSApplication.shared
         let original = "🙂one one\nOne\n"

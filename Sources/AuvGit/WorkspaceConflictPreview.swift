@@ -38,7 +38,7 @@ final class WorkspaceConflictEdits: ObservableObject {
         var draft = drafts[file] ?? Draft(repository: repository, snapshot: snapshot, text: text)
         draft.text = text
         draft.revision = UUID()
-        drafts[file] = text == (draft.snapshot.worktree.text ?? "") ? nil : draft
+        drafts[file] = FileText.matches(text, draft.snapshot.worktree.text ?? "") ? nil : draft
         errors[file] = nil
     }
 
@@ -217,7 +217,7 @@ private final class WorkspaceConflictBlockCache: ObservableObject {
     private var text: String?
     private var cached: [ConflictDraft.Block] = []
     func blocks(in value: String) -> [ConflictDraft.Block] {
-        if text != value { text = value; cached = ConflictDraft.blocks(in: value) }
+        if !FileText.matches(text, value) { text = value; cached = ConflictDraft.blocks(in: value) }
         return cached
     }
 }

@@ -213,4 +213,30 @@ final class FileCompareSessionTests: XCTestCase {
         XCTAssertEqual(current.index.text, "external staged content\n")
     }
 
+    func testNormalizationEditsToWorkingTextAndSourceCopyAreSaved() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = "caf\u{e9}\n"
+        let replacement = "cafe\u{301}\n"
+        let file = root.appendingPathComponent(path)
+        try Data(original.utf8).write(to: file)
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        session.edit("worktree", text: replacement)
+        XCTAssertTrue(session.isDirty("worktree"))
+        let saved = await session.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try Data(contentsOf: file), Data(replacement.utf8))
+
+        let ours = try XCTUnwrap(session.snapshot?.ours?.text)
+        session.edit("ours", text: ours + original)
+        let copySaved = await session.save()
+        XCTAssertTrue(copySaved)
+        session.edit("ours", text: ours + replacement)
+        XCTAssertTrue(session.isDirty("ours"))
+        let replacementSaved = await session.save()
+        XCTAssertTrue(replacementSaved)
+        XCTAssertEqual(try Data(contentsOf: file), Data((ours + replacement).utf8))
+    }
+
 }

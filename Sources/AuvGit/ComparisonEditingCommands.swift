@@ -83,7 +83,7 @@ class UndoableComparisonTextView: NSTextView {
     }
     func replaceAsUndoableEdit(_ value: String, range: NSRange? = nil, actionName: String? = nil) {
         let replacement = range ?? NSRange(location: 0, length: string.utf16.count)
-        guard (string as NSString).substring(with: replacement) != value else { return }
+        guard !FileText.matches((string as NSString).substring(with: replacement), value) else { return }
         breakUndoCoalescing()
         history.beginUndoGrouping()
         let wasEditable = isEditable

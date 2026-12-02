@@ -217,4 +217,23 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external edit\n")
     }
 
+    func testSavingUnicodeNormalizationChangePreservesUTF16AndLineEndings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await fixture(at: root)
+        let file = root.appendingPathComponent("conflict.txt")
+        let format = ComparisonTextFormat(encoding: .utf16LE, lineEnding: .crlf)
+        let original = "caf\u{e9}\n"
+        let replacement = "cafe\u{301}\n"
+        try ComparisonTextDecoder.encode(original, format: format).write(to: file)
+        let snapshot = try await repository.fileComparison(path: "conflict.txt")
+        let edits = WorkspaceConflictEdits()
+        edits.edit(replacement, snapshot: snapshot, repository: repository)
+        XCTAssertTrue(edits.isDirty(file))
+        let saved = await edits.save(file, didSave: { _ in })
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try Data(contentsOf: file), try ComparisonTextDecoder.encode(replacement, format: format))
+    }
+
 }

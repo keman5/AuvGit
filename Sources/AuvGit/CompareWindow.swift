@@ -171,7 +171,10 @@ final class FileCompareSession: ObservableObject {
         return result
     }
     func text(in id: String) -> String { id == "worktree" ? draft : versionDrafts[id] ?? "" }
-    func isDirty(_ id: String) -> Bool { id == "worktree" ? draft != draftBaseline : versionDrafts[id] != versionBaselines[id] }
+    func isDirty(_ id: String) -> Bool {
+        if id == "worktree" { return !FileText.matches(draft, draftBaseline) }
+        return !FileText.matches(versionDrafts[id], versionBaselines[id])
+    }
     func canEdit(_ id: String) -> Bool {
         guard canEdit, let revision = revisions[id] else { return false }
         return (preferredEncoding.map { revision.reinterpreting(as: $0) } ?? revision).isEditable || !revision.exists
