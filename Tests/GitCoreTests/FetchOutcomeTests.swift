@@ -123,14 +123,14 @@ final class FetchOutcomeTests: XCTestCase {
                 for arg in "$@"; do
                   case "$arg" in
                     fetch)
-                      case "$SSH_ASKPASS" in */auvgit-ssh-*/askpass.sh) ;; *) exit 0 ;; esac
-                      printf '%s\\n' "$SSH_ASKPASS" > .git/fetch-askpass
+                      case "$GIT_SSH_COMMAND" in */auvgit-ssh-*/ssh.sh*) ;; *) exit 0 ;; esac
+                      printf '%s\\n' "$GIT_SSH_COMMAND" > .git/fetch-ssh-command
                       if [ -f .git/change-url ]; then
                         /usr/bin/git remote set-url origin ssh://git@replacement.example.invalid:2222/fixture.git || exit $?
                       fi
                       exit 0 ;;
                     ls-remote)
-                      printf '%s\\n' "$SSH_ASKPASS" > .git/probe-askpass
+                      printf '%s\\n' "$GIT_SSH_COMMAND" > .git/probe-ssh-command
                       exit 0 ;;
                   esac
                 done
@@ -151,8 +151,8 @@ final class FetchOutcomeTests: XCTestCase {
                     let result = try await repository.runNetwork(.fetch, credential: credential, progress: { _ in })
                     outcome = try XCTUnwrap(result.fetchOutcome)
                 }
-                let fetchLease = try String(contentsOf: repository.url.appendingPathComponent(".git/fetch-askpass"), encoding: .utf8)
-                let probe = repository.url.appendingPathComponent(".git/probe-askpass")
+                let fetchLease = try String(contentsOf: repository.url.appendingPathComponent(".git/fetch-ssh-command"), encoding: .utf8)
+                let probe = repository.url.appendingPathComponent(".git/probe-ssh-command")
                 if remoteChanges {
                     XCTAssertFalse(FileManager.default.fileExists(atPath: probe.path))
                     XCTAssertNotNil(outcome.upstreamCheckFailure)
@@ -162,7 +162,8 @@ final class FetchOutcomeTests: XCTestCase {
                     XCTAssertNotNil(outcome.missingUpstream)
                 }
                 XCTAssertFalse(fetchLease.trimmingCharacters(in: .newlines).isEmpty)
-                XCTAssertFalse(FileManager.default.fileExists(atPath: fetchLease.trimmingCharacters(in: .newlines)))
+                let launcher = fetchLease.trimmingCharacters(in: .whitespacesAndNewlines)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: String(launcher.dropFirst().dropLast())))
             }
         }
     }
@@ -183,7 +184,7 @@ final class FetchOutcomeTests: XCTestCase {
         #!/bin/sh
         command=
         leased=no
-        case "$SSH_ASKPASS" in */auvgit-ssh-*/askpass.sh) leased=yes ;; esac
+        case "$GIT_SSH_COMMAND" in */auvgit-ssh-*/ssh.sh*) leased=yes ;; esac
         for arg in "$@"; do
           case "$arg" in
             fetch) command=fetch ;;

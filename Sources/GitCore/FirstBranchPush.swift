@@ -35,7 +35,7 @@ public extension GitRepository {
         guard mirror.text.trimmingCharacters(in: .newlines) != "true" else { throw GitError("A mirror remote cannot be used for a single branch push.") }
         let urls = try await workflowRead(["remote", "get-url", "--push", "--all", remote]).split(separator: "\n")
         guard urls.count == 1, let endpoint = urls.first else { throw GitError("Select a remote with a single push URL.") }
-        _ = try await NetworkAuthentication.withCredential(credential, endpoint: {
+        _ = try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             try RemoteEndpoint.authenticated(String(endpoint))
         }) { authentication in
             try await GitProcess.run(at: url, arguments: authentication.arguments +

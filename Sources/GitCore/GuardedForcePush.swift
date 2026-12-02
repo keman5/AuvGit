@@ -250,7 +250,7 @@ private extension GitRepository {
     func authenticatedGit(arguments: [String], operation: NetworkOperation = .push, endpoint: String? = nil,
                           credential: NetworkCredential?, allowedCodes: Set<Int32> = [0],
                           progress: (@Sendable (String) -> Void)? = nil) async throws -> GitOutput {
-        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             if let endpoint { return try RemoteEndpoint.authenticated(endpoint) }
             return try await remoteAuthenticationTarget(for: operation).endpoint
         }) { authentication in

@@ -42,7 +42,7 @@ public extension GitRepository {
         let hash = try await workflowRevision(reference)
         let changedMessage = "Remote branch changed; fetch updates and confirm deletion again"
         // Query the push endpoint: fetch and push URLs may refer to different servers.
-        _ = try await NetworkAuthentication.withCredential(credential, endpoint: {
+        _ = try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             try RemoteEndpoint.authenticated(String(endpoint))
         }) { authentication in
             let advertised = try await GitProcess.run(at: url, arguments: authentication.arguments +

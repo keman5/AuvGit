@@ -65,7 +65,7 @@ public extension GitRepository {
                                                     run: (NetworkAuthentication.CommandOptions) async throws -> T) async throws -> T {
         let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
         guard remotes.contains(remote), !remote.hasPrefix("-"), !remote.contains("\0") else { throw GitError("Invalid remote name") }
-        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
         }, run: run)
     }

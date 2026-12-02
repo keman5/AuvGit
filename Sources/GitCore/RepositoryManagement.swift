@@ -141,7 +141,7 @@ public extension GitRepository {
                   let endpoint = RemoteEndpoint.parse(source), endpoint.transport == .ssh else {
                 throw GitError("SSH credentials require an SSH clone URL.")
             }
-            sshLease = try NetworkCredentialLease(endpoint: endpoint, credential: sshCredential)
+            sshLease = try NetworkCredentialLease(endpoint: endpoint, credential: sshCredential, workingDirectory: destination.deletingLastPathComponent())
         } else { sshLease = nil }
         defer { sshLease?.remove() }
         let authentication = sshLease?.gitArguments ?? lease?.gitArguments ?? NetworkAuthentication.arguments

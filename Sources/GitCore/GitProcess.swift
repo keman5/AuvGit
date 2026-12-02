@@ -54,6 +54,7 @@ private final class GitCancellation: @unchecked Sendable {
 }
 
 enum GitProcess {
+    static let defaultSSHCommand = "ssh -oBatchMode=yes"
     static func run(at directory: URL, arguments: [String], allowedCodes: Set<Int32> = [0], timeout: TimeInterval? = nil, executable: String? = nil, progress: (@Sendable (String) -> Void)? = nil, outputFile: URL? = nil, outputPrefixBytes: Int? = nil, inputFile: URL? = nil, literalPathspecs: Bool = true, environmentOverrides: [String: String] = [:], noninteractive: Bool = false, sshCommand: String? = nil) async throws -> GitOutput {
         let cancellation = GitCancellation()
         let started = Date()
@@ -108,7 +109,7 @@ enum GitProcess {
         // The fallback keeps unattended commands from opening an interactive prompt.
         if environment["GIT_ASKPASS"] == nil { environment["GIT_ASKPASS"] = "/usr/bin/false" }
         if environment["SSH_ASKPASS"] == nil { environment["SSH_ASKPASS"] = "/usr/bin/false" }
-        if environment["GIT_SSH_COMMAND"] == nil { environment["GIT_SSH_COMMAND"] = "ssh -oBatchMode=yes" }
+        if environment["GIT_SSH_COMMAND"] == nil { environment["GIT_SSH_COMMAND"] = defaultSSHCommand }
         if noninteractive {
             environment["GIT_ASKPASS"] = "/usr/bin/false"
             environment["SSH_ASKPASS"] = "/usr/bin/false"

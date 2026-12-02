@@ -60,13 +60,13 @@ enum NetworkAuthentication {
         }
     }
 
-    static func withCredential<T>(_ credential: NetworkCredential?, endpoint: () async throws -> RemoteEndpoint,
+    static func withCredential<T>(_ credential: NetworkCredential?, at directory: URL, endpoint: () async throws -> RemoteEndpoint,
                                   run: (CommandOptions) async throws -> T) async throws -> T {
         guard let credential else {
             return try await run(.configured)
         }
         let resolved = try await endpoint()
-        let lease = try NetworkCredentialLease(endpoint: resolved, credential: credential)
+        let lease = try NetworkCredentialLease(endpoint: resolved, credential: credential, workingDirectory: directory)
         defer { lease.remove() }
         let options = CommandOptions(arguments: lease.gitArguments, environment: lease.environment, endpoint: resolved)
         return try await GitCommandLog.$privateCredentials.withValue(GitCommandLog.privateCredentials + lease.privateValues) {
@@ -131,7 +131,7 @@ extension GitRepository {
             return try await fetchAllWithSSHCredential(credential, target: target, before: before, arguments: fetchArguments,
                                                        progress: { lines.accept($0) })
         }
-        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             try await remoteAuthenticationTarget(for: operation, remoteName: remoteName).endpoint
         }) { authentication in
             if operation == .pull {
@@ -188,7 +188,7 @@ extension GitRepository {
             return NetworkOperationResult(output: GitCommandLog.redact(output.filter { !$0.isEmpty }.joined(separator: "\n")), fetchOutcome: outcome)
         }
 
-        return try await NetworkAuthentication.withCredential(credential, endpoint: {
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             let current = try await effectiveRemoteURL(remote)
             guard current == target.endpoint.remoteURL else {
                 throw GitError("The remote changed before the authenticated fetch. Fetch again.")
@@ -214,7 +214,7 @@ extension GitRepository {
             do {
                 let credential = credentialsByRemote[remote]
                 let endpoint = try await effectiveRemoteURL(remote, timeout: 30)
-                try await NetworkAuthentication.withCredential(credential, endpoint: {
+                try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
                     try RemoteEndpoint.authenticated(endpoint)
                 }) { authentication in
                     var sshCommand: String?
