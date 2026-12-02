@@ -28,6 +28,12 @@ public struct FileComparisonSnapshot: Sendable {
     public let base, ours, theirs: FileRevisionContent?
     public var status: GitFile? = nil
     public var previewTarget: DiffTarget? = nil
+    /// Keeps the verified source versions while recording the result of a completed write.
+    public func replacing(index: FileRevisionContent? = nil, worktree: FileRevisionContent? = nil) -> Self {
+        Self(path: path, head: head, index: index ?? self.index, worktree: worktree ?? self.worktree,
+             base: base, ours: ours, theirs: theirs, status: status, previewTarget: previewTarget)
+    }
+
     public var isConflict: Bool { status?.isConflict == true || base != nil || ours != nil || theirs != nil }
     public func hasSameSourceRevisions(as expected: FileComparisonSnapshot) -> Bool {
         head.matchesStoredRevision(expected.head) && index.matchesStoredRevision(expected.index)
@@ -91,7 +97,7 @@ private let comparisonLimit = 2 * 1024 * 1024
 private func missingContent() -> FileRevisionContent {
     FileRevisionContent(data: nil, text: nil, exists: false, isBinary: false, unavailableReason: nil)
 }
-private func decodeContent(_ data: Data, reason: String? = nil) -> FileRevisionContent {
+func decodeComparisonContent(_ data: Data, reason: String? = nil) -> FileRevisionContent {
     let decoded = ComparisonTextDecoder.decode(data)
     let binary = decoded.isBinary
     let text = decoded.text
@@ -146,7 +152,7 @@ extension GitRepository {
         guard data.count <= FileComparisonLimits.previewBytes else {
             return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !hasUTF8TextPrefix(Data(data.prefix(4096))), unavailableReason: "File exceeds preview limit.", byteCount: max(byteCount, data.count), canStreamText: hasUTF8TextPrefix(Data(data.prefix(4096))))
         }
-        var content = decodeContent(data, reason: permissions & 0o222 == 0 ? "The file is read-only." : nil)
+        var content = decodeComparisonContent(data, reason: permissions & 0o222 == 0 ? "The file is read-only." : nil)
         content.gitMode = permissions & 0o111 != 0 ? "100755" : "100644"
         return content
     }
@@ -159,7 +165,7 @@ extension GitRepository {
             let streamable = hasUTF8TextPrefix(sample)
             return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !streamable, unavailableReason: "File exceeds preview limit.", gitMode: mode, objectID: oid, byteCount: byteCount, canStreamText: streamable)
         }
-        var content = decodeContent(try await GitProcess.run(at: url, arguments: ["cat-file", "blob", oid]).data, reason: mode == "120000" ? "Symbolic links are read-only." : mode == "160000" ? "Submodules are read-only." : nil)
+        var content = decodeComparisonContent(try await GitProcess.run(at: url, arguments: ["cat-file", "blob", oid]).data, reason: mode == "120000" ? "Symbolic links are read-only." : mode == "160000" ? "Submodules are read-only." : nil)
         content.gitMode = mode; content.objectID = oid
         return content
     }

@@ -239,4 +239,111 @@ final class FileCompareSessionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), Data((ours + replacement).utf8))
     }
 
+    func testWorktreeSaveSurvivesRefreshFailureAndStillChecksIndexBeforeStaging() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(path)
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let original = try XCTUnwrap(session.snapshot)
+        let restoreGit = try useRefreshFailingGit(at: root, afterWrite: "/usr/bin/grep -qx 'saved resolution' conflict.txt")
+        defer { restoreGit() }
+
+        let draft = "saved resolution\n"
+        session.edit("worktree", text: draft)
+        let saved = await session.save()
+        XCTAssertTrue(saved)
+        XCTAssertFalse(session.isDirty("worktree"))
+        XCTAssertEqual(try Data(contentsOf: file), Data(draft.utf8))
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.partial == nil)
+        XCTAssertTrue(session.patch.isEmpty)
+
+        try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+        let state = try await repository.fileComparison(path: path)
+        XCTAssertTrue(state.hasSameConflictStages(as: original))
+        try Data("external stage\n".utf8).write(to: file)
+        try await repository.markResolved(path: path, expected: try await repository.fileComparison(path: path).worktree)
+        try Data(draft.utf8).write(to: file)
+
+        let staged = await session.stage(resolve: true)
+        XCTAssertFalse(staged)
+        let after = try await repository.fileComparison(path: path)
+        XCTAssertEqual(after.index.text, "external stage\n")
+        XCTAssertEqual(after.worktree.text, draft)
+    }
+
+    func testIndexSaveSurvivesRefreshFailureAndRejectsLaterExternalStaging() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent(path)
+        try await repository.resolveConflict(path: path, side: .ours)
+        let original = try Data(contentsOf: file)
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let restoreGit = try useRefreshFailingGit(at: root,
+            afterWrite: "test -f .git/index-write-complete", afterUpdateIndex: true)
+        defer { restoreGit() }
+
+        session.edit("index", text: "saved index\n")
+        let saved = await session.save()
+        XCTAssertTrue(saved)
+        XCTAssertFalse(session.isDirty("index"))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.partial == nil)
+        XCTAssertTrue(session.patch.isEmpty)
+
+        try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+        let savedIndex = try await repository.fileComparison(path: path)
+        XCTAssertEqual(savedIndex.index.text, "saved index\n")
+        let recorded = try XCTUnwrap(session.latestSnapshot)
+        XCTAssertTrue(recorded.index.matchesStoredRevision(savedIndex.index))
+        session.edit("index", text: "saved again\n")
+        let savedAgain = await session.save()
+        XCTAssertTrue(savedAgain, session.error ?? "")
+        XCTAssertFalse(session.isDirty("index"))
+
+        try Data("external stage\n".utf8).write(to: file)
+        try await repository.stage(paths: [path])
+        try original.write(to: file)
+        session.edit("index", text: "must not overwrite\n")
+        let attemptedOverwrite = await session.save()
+        XCTAssertFalse(attemptedOverwrite)
+        XCTAssertTrue(session.isDirty("index"))
+        let after = try await repository.fileComparison(path: path)
+        XCTAssertEqual(after.index.text, "external stage\n")
+    }
+
+    private func useRefreshFailingGit(at root: URL, afterWrite: String, afterUpdateIndex: Bool = false) throws -> () -> Void {
+        let wrapper = root.appendingPathComponent(".git/refresh-test-git")
+        let markIndexWrite = afterUpdateIndex ? """
+        case " $* " in
+          *" update-index "*" --cacheinfo "*)
+            /usr/bin/git "$@" || exit $?
+            touch .git/index-write-complete
+            exit 0 ;;
+        esac
+        """ : ""
+        try """
+        #!/bin/sh
+        \(markIndexWrite)
+        if test ! -f .git/refresh-enabled && \(afterWrite); then
+          for arg in "$@"; do
+            case "$arg" in status|diff) printf 'comparison refresh unavailable\\n' >&2; exit 1 ;; esac
+          done
+        fi
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let defaults = UserDefaults.standard
+        let key = "auvgit.git.executablePath"
+        let previous = defaults.object(forKey: key)
+        defaults.set(wrapper.path, forKey: key)
+        return {
+            if let previous { defaults.set(previous, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+        }
+    }
+
 }

@@ -100,7 +100,8 @@ extension GitRepository {
         try Data(patch.utf8).write(to: temp); defer { try? FileManager.default.removeItem(at: temp) }
         _ = try await GitProcess.run(at: url, arguments: ["apply", "--cached", "--recount", "--whitespace=nowarn", temp.path])
     }
-    public func saveIndex(path: String, text: String, expected: FileRevisionContent, format: ComparisonTextFormat? = nil, newFileMode: String? = nil) async throws {
+    @discardableResult
+    public func saveIndex(path: String, text: String, expected: FileRevisionContent, format: ComparisonTextFormat? = nil, newFileMode: String? = nil) async throws -> FileRevisionContent {
         let current = try await fileComparison(path: path)
         let canEditIndex = !current.index.exists || current.index.isEditable
             || format.map { current.index.reinterpreting(as: $0.encoding).isEditable } == true
@@ -121,6 +122,10 @@ extension GitRepository {
             throw GitError("The index changed. Reload before saving to the index.")
         }
         _ = try await GitProcess.run(at: url, arguments: ["update-index", "--add", "--cacheinfo", mode, oid, path])
+        var saved = decodeComparisonContent(data)
+        saved.gitMode = mode
+        saved.objectID = oid
+        return saved
     }
 }
 
