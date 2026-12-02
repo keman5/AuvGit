@@ -2,10 +2,75 @@ import SwiftUI
 import GitCore
 import AuvGitLocalization
 
-/// Uses the same stage-aware surface as the resolver, with no editing callbacks.
+@MainActor
+final class WorkspaceConflictEdits: ObservableObject {
+    private struct Draft {
+        let snapshot: FileComparisonSnapshot
+        var text: String
+    }
+
+    @Published private var drafts: [URL: Draft] = [:]
+    @Published private var saving: Set<URL> = []
+    @Published private var errors: [URL: String] = [:]
+
+    static func editableSource(in snapshot: FileComparisonSnapshot) -> FileRevisionContent? {
+        if snapshot.worktree.exists { return snapshot.worktree.isEditable ? snapshot.worktree : nil }
+        return [snapshot.ours, snapshot.theirs, snapshot.base].compactMap { $0 }.first { $0.isEditable }
+    }
+
+    func text(for file: URL, snapshot: FileComparisonSnapshot) -> String {
+        drafts[file]?.text ?? snapshot.worktree.text ?? ""
+    }
+
+    func isDirty(_ file: URL) -> Bool { drafts[file] != nil }
+    func isSaving(_ file: URL) -> Bool { saving.contains(file) }
+    func error(for file: URL) -> String? { errors[file] }
+
+    func edit(_ text: String, file: URL, snapshot: FileComparisonSnapshot) {
+        guard Self.editableSource(in: snapshot) != nil, !isSaving(file) else { return }
+        let baseline = drafts[file]?.snapshot ?? snapshot
+        drafts[file] = text == (baseline.worktree.text ?? "") ? nil : Draft(snapshot: baseline, text: text)
+        errors[file] = nil
+    }
+
+    func discard(_ file: URL) {
+        guard !isSaving(file) else { return }
+        drafts[file] = nil
+        errors[file] = nil
+    }
+
+    func save(_ snapshot: FileComparisonSnapshot, repository: GitRepository, reload: () async -> Void) async {
+        let file = repository.url.appendingPathComponent(snapshot.path)
+        guard let draft = drafts[file], !isSaving(file) else { return }
+        saving.insert(file)
+        errors[file] = nil
+        defer { saving.remove(file) }
+        do {
+            let current = try await repository.fileComparison(path: snapshot.path)
+            let original = draft.snapshot
+            guard current.isConflict, current.status == original.status, current.hasSameConflictStages(as: original),
+                  current.worktree.matchesStoredRevision(original.worktree) else {
+                throw GitError("The file or conflict changed. Reload before continuing.")
+            }
+            let source = Self.editableSource(in: original)
+            let format = source?.data.map { ComparisonTextDecoder.format(of: $0) }
+            _ = try await repository.saveWorktree(path: snapshot.path, text: draft.text, expected: original.worktree,
+                format: format, newFileMode: source?.gitMode)
+            await reload()
+            drafts[file] = nil
+            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+        } catch {
+            errors[file] = compareText(OperationFailure.message(error, repository: repository.url))
+        }
+    }
+}
+
 struct WorkspaceConflictPreview: View {
     let snapshot: FileComparisonSnapshot
-    var repositoryPath: String = ""
+    let repository: GitRepository
+    @ObservedObject var edits: WorkspaceConflictEdits
+    let permitsEditing: Bool
+    let reload: () async -> Void
     var onOpenEditorSearch: ((ComparisonSearchOptions, String) -> Void)? = nil
     var onOpenEditorLine: ((String, Int) -> Void)? = nil
     @StateObject private var blockCache = WorkspaceConflictBlockCache()
@@ -22,13 +87,30 @@ struct WorkspaceConflictPreview: View {
     @State private var showBase = false
     @StateObject private var resolver = ComparisonResolverState()
 
-    private var blocks: [ConflictDraft.Block] { blockCache.blocks(in: snapshot.worktree.text ?? "") }
+    private var file: URL { repository.url.appendingPathComponent(snapshot.path) }
+    private var resultText: String { edits.text(for: file, snapshot: snapshot) }
+    private var editableSource: FileRevisionContent? { WorkspaceConflictEdits.editableSource(in: snapshot) }
+    private var canEdit: Bool { permitsEditing && editableSource != nil && !edits.isSaving(file) }
+    private var canSave: Bool { canEdit && edits.isDirty(file) }
+    private var blocks: [ConflictDraft.Block] { blockCache.blocks(in: resultText) }
     private func column(_ id: String, _ title: String, _ content: FileRevisionContent?) -> ComparisonEditorColumn {
         ComparisonEditorColumn(id: id, title: URL(fileURLWithPath: snapshot.path).lastPathComponent + " — " + compareText(title), text: content?.text ?? "", isEditable: false,
             message: content?.text != nil ? nil : content?.unavailableReason.map { compareText($0) } ?? compareText("File does not exist in this version"), detail: content?.objectID.map { String($0.prefix(8)) } ?? designCompareText("Read-only"))
     }
     private var columns: [ComparisonEditorColumn] {
-        [column("ours", "Ours (Stage 2)", snapshot.ours), column("worktree", "Merge Result (Read-only)", snapshot.worktree), column("theirs", "Theirs (Stage 3)", snapshot.theirs)]
+        let source = editableSource
+        let resultTitle = source != nil ? "Merge Result (Editable)" : "Merge Result (Read-only)"
+        let result = ComparisonEditorColumn(id: "worktree", title: URL(fileURLWithPath: snapshot.path).lastPathComponent + " — " + compareText(resultTitle),
+            text: resultText, isEditable: canEdit, message: snapshot.worktree.text == nil && source == nil ? compareText(snapshot.worktree.unavailableReason ?? "File does not exist in this version") : nil,
+            detail: edits.isDirty(file) ? compareText("Unsaved changes") : (snapshot.worktree.unavailableReason.map { compareText($0) } ?? ""),
+            preservesUndo: source != nil,
+            lineEnding: source?.data.map { ComparisonTextDecoder.format(of: $0).lineEnding } ?? .lf)
+        return [column("ours", "Ours (Stage 2)", snapshot.ours), result, column("theirs", "Theirs (Stage 3)", snapshot.theirs)]
+    }
+
+    private func save() {
+        guard canSave else { return }
+        Task { await edits.save(snapshot, repository: repository, reload: reload) }
     }
     private var searchError: String? {
         if case .failure = ComparisonSearch.matches(in: "", options: searchOptions) { return comparisonSearchText("Invalid regular expression") }
@@ -50,6 +132,7 @@ struct WorkspaceConflictPreview: View {
         case .compareNextConflict, .comparePreviousConflict:
             guard !compact else { return false }; selectConflict(resolver.selectedBlock + (command == .compareNextConflict ? 1 : -1))
         case .compareCompact: compact.toggle()
+        case .compareSave: save()
         case .compareWrap: wraps.toggle()
         case .compareLines: numbers.toggle()
         case .compareSync: synchronized.toggle()
@@ -63,6 +146,14 @@ struct WorkspaceConflictPreview: View {
             HStack {
                 Text(snapshot.path).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if edits.isDirty(file) {
+                    Button { edits.discard(file) } label: { ComparisonToolbarIcon(name: "arrow.uturn.backward") }
+                        .buttonStyle(ComparisonToolbarButtonStyle()).disabled(edits.isSaving(file))
+                        .help(compareText("Discard Draft")).accessibilityLabel(compareText("Discard Draft"))
+                }
+                Button(action: save) { ComparisonToolbarIcon(name: "square.and.arrow.down") }
+                    .buttonStyle(ComparisonToolbarButtonStyle()).disabled(!canSave)
+                    .help(compareText("Save")).accessibilityLabel(compareText("Save"))
                 Text(resolverText("Conflict %d of %d", blocks.isEmpty ? 0 : min(resolver.selectedBlock + 1, blocks.count), blocks.count)).font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 2) {
                     Button { selectConflict(resolver.selectedBlock - 1) } label: { ComparisonToolbarIcon(name: "chevron.up") }.buttonStyle(ComparisonToolbarButtonStyle())
@@ -87,9 +178,16 @@ struct WorkspaceConflictPreview: View {
                     Toggle(L10n.text("syncScroll", table: "DiffControls"), isOn: $synchronized)
                 } label: { ComparisonToolbarIcon(name: "slider.horizontal.3") }.buttonStyle(ComparisonToolbarButtonStyle())
             }.buttonStyle(ToolbarRowButtonStyle(minimumWidth: 22)).controlSize(.small).padding(.horizontal, 12).padding(.vertical, 4).auvGitChrome()
+            if let error = edits.error(for: file) {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 4)
+            }
             Divider()
             ZStack {
-                ComparisonEditor(columns: columns, wrapLines: wraps, showLineNumbers: numbers, synchronizeScroll: synchronized, search: searchOptions.query, navigation: navigation, changeNavigation: changeNavigation, onEdit: { _, _ in }, languagePath: snapshot.path, resolver: resolver, editingCommands: navigationCommands, scrollsToFirstChangeOnOpen: true, searchOptions: searchOptions, readOnlyDocumentIdentity: repositoryPath + "/" + snapshot.path)
+                ComparisonEditor(columns: columns, wrapLines: wraps, showLineNumbers: numbers, synchronizeScroll: synchronized, search: searchOptions.query, navigation: navigation, changeNavigation: changeNavigation, onEdit: { id, text in
+                    if id == "worktree", canEdit { edits.edit(text, file: file, snapshot: snapshot) }
+                }, languagePath: snapshot.path, resolver: resolver, editingCommands: navigationCommands, scrollsToFirstChangeOnOpen: true, searchOptions: searchOptions,
+                readOnlyDocumentIdentity: editableSource != nil ? nil : file.path)
                     .opacity(compact ? 0 : 1).allowsHitTesting(!compact).accessibilityHidden(compact)
                 if compact { CompactComparisonView(columns: columns, conflict: true, wraps: wraps, numbers: numbers, onReturnToEditor: { compact = false }, onRevealLine: { id, line in
                     if let onOpenEditorLine { onOpenEditorLine(id, line) }

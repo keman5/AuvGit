@@ -34,7 +34,7 @@ public struct FileComparisonSnapshot: Sendable {
             && hasSameConflictStages(as: expected)
     }
 
-    fileprivate func hasSameConflictStages(as expected: FileComparisonSnapshot) -> Bool {
+    public func hasSameConflictStages(as expected: FileComparisonSnapshot) -> Bool {
         func matches(_ revision: FileRevisionContent?, _ expected: FileRevisionContent?) -> Bool {
             revision?.matchesStoredRevision(expected) ?? (expected == nil)
         }
