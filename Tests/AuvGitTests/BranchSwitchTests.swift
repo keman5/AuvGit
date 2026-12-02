@@ -175,7 +175,7 @@ final class BranchSwitchTests: XCTestCase {
         _ = try await GitProcess.run(at: repo.url, arguments: ["worktree", "add", linked.path, "other"])
         let store = RepositoryStore(persistsSession: false)
         store.openRepositories = []
-        store.recentPaths = []
+        store.sidebarState.recentPaths = []
         defer { store.closeTransientSession() }
         await store.open(repo.url)
 

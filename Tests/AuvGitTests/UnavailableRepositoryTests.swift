@@ -29,7 +29,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
         XCTAssertNil(store.unavailableRepository)
         XCTAssertFalse(store.openRepositories.contains(removed.path))
-        XCTAssertTrue(store.recentPaths.contains(missing.path), "Automatic fallback must not remove unavailable projects")
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(missing.path), "Automatic fallback must not remove unavailable projects")
         XCTAssertTrue(FileManager.default.fileExists(atPath: removed.appendingPathComponent(".git").path))
     }
 
@@ -57,7 +57,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         XCTAssertEqual(original.commitMessage, "preserved draft")
         for store in projects.sessions {
             XCTAssertNil(store.unavailableRepository)
-            XCTAssertFalse(store.recentPaths.contains(removed.path))
+            XCTAssertFalse(store.sidebarState.recentPaths.contains(removed.path))
             XCTAssertFalse(store.openRepositories.contains(removed.path))
         }
         XCTAssertNil(closed.repository)
@@ -66,7 +66,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         for store in projects.sessions {
             XCTAssertNil(store.unavailableRepository)
             XCTAssertFalse(store.openRepositories.contains(missing.path))
-            XCTAssertFalse(store.recentPaths.contains(missing.path))
+            XCTAssertFalse(store.sidebarState.recentPaths.contains(missing.path))
         }
     }
 
@@ -83,7 +83,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         XCTAssertNil(store.repository)
         XCTAssertNil(store.pendingRepositoryPath)
         XCTAssertNil(store.unavailableRepository)
-        XCTAssertTrue(store.recentPaths.contains(missing.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(missing.path))
     }
 
     func testAutomaticFallbackDoesNotReplaceAnExplicitProjectSelection() async throws {
@@ -117,12 +117,12 @@ final class UnavailableRepositoryTests: XCTestCase {
         XCTAssertEqual(store.commitMessage, "keep draft")
         XCTAssertFalse(store.isBusy); XCTAssertNil(store.pendingRepositoryPath)
         store.unavailableRepository = nil // The alert's Cancel action.
-        XCTAssertTrue(store.recentPaths.contains(first.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(first.path))
         XCTAssertTrue(store.openRepositories.contains(first.path))
         store.removeRecentRepository(first.path)
-        XCTAssertFalse(store.recentPaths.contains(first.path))
+        XCTAssertFalse(store.sidebarState.recentPaths.contains(first.path))
         XCTAssertFalse(store.openRepositories.contains(first.path))
-        XCTAssertTrue(store.recentPaths.contains(second.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(second.path))
         XCTAssertTrue(store.openRepositories.contains(second.path))
         XCTAssertEqual(store.repositoryURL?.path, second.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.appendingPathComponent(".git").path))
@@ -144,7 +144,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        store.recentPaths.append(original.path)
+        store.sidebarState.recentPaths.append(original.path)
         try FileManager.default.moveItem(at: original, to: moved)
         await store.open(original)
         XCTAssertEqual(store.repositoryURL?.path, moved.path)
@@ -165,7 +165,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         await store.open(directory)
         XCTAssertEqual(store.unavailableRepository?.path, directory.path)
         XCTAssertFalse(store.isBusy); XCTAssertNil(store.pendingRepositoryPath)
-        XCTAssertTrue(store.recentPaths.contains(directory.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(directory.path))
     }
 
     func testRemovedMetadataCannotOpenParentForCachedOrColdRegisteredRoot() async throws {
@@ -176,7 +176,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         await store.open(cached); await store.open(valid)
-        store.recentPaths.append(cold.path)
+        store.sidebarState.recentPaths.append(cold.path)
         for directory in [cached, cold] {
             try FileManager.default.removeItem(at: directory.appendingPathComponent(".git"))
             await store.open(directory)
@@ -195,7 +195,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         XCTAssertFalse(RepositoryStore.repositoryRootIsMissing(linked))
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
-        store.recentPaths = [linked.path]
+        store.sidebarState.recentPaths = [linked.path]
         await store.open(linked)
         XCTAssertNil(store.unavailableRepository)
         XCTAssertEqual(store.repositoryURL?.path, linked.path)
@@ -214,10 +214,10 @@ final class UnavailableRepositoryTests: XCTestCase {
             XCTAssertNil(store.unavailableRepository)
             XCTAssertEqual(store.repositoryURL?.path, valid.path)
         }
-        store.recentPaths.append(missing.path)
+        store.sidebarState.recentPaths.append(missing.path)
         await store.open(missing, promptsIfUnavailable: false)
         XCTAssertNil(store.unavailableRepository)
-        XCTAssertTrue(store.recentPaths.contains(missing.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(missing.path))
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
     }
 
@@ -229,7 +229,7 @@ final class UnavailableRepositoryTests: XCTestCase {
         defer { store.closeTransientSession() }
         await store.open(valid)
         store.commitMessage = "last valid draft"
-        store.recentPaths.append(missing.path)
+        store.sidebarState.recentPaths.append(missing.path)
         let wrapper = root.appendingPathComponent("git-wrapper")
         try """
         #!/bin/sh

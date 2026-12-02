@@ -79,7 +79,7 @@ private struct RepositoryRowButtonStyle: ButtonStyle {
 
 struct RepositorySidebar: View {
     @ObservedObject var store: RepositoryStore
-    @ObservedObject private var metrics: RepositorySidebarMetrics
+    @ObservedObject private var sidebarState: RepositorySidebarState
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
     @State private var renameStash: String?
     @State private var stashName = ""
@@ -101,7 +101,7 @@ struct RepositorySidebar: View {
          onDropStashes: (([GitStash]) -> Void)? = nil, repositoryFocusRequest: UUID? = nil,
          branchFocus: WorkspaceFileFocus? = nil, isActiveProject: Bool = true) {
         self.store = store
-        metrics = store.sidebarMetrics
+        sidebarState = store.sidebarState
         self.onAction = onAction
         self.onDropStashes = onDropStashes
         self.repositoryFocusRequest = repositoryFocusRequest
@@ -148,11 +148,11 @@ struct RepositorySidebar: View {
                 ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(store.recentPaths, id: \.self) { path in repositoryRow(path) }
+                        ForEach(sidebarState.recentPaths, id: \.self) { path in repositoryRow(path) }
                     }.padding(.horizontal, 6)
                 }.font(.system(size: 12))
                     .onChange(of: repositoryFocusRequest) { _, _ in
-                        guard let path = store.highlightedRepositoryPath ?? store.recentPaths.first else { return }
+                        guard let path = store.highlightedRepositoryPath ?? sidebarState.recentPaths.first else { return }
                         proxy.scrollTo(path)
                         DispatchQueue.main.async { focusedRepository = path }
                     }
@@ -166,12 +166,12 @@ struct RepositorySidebar: View {
                 }
             }.frame(minHeight: 130, idealHeight: 300)
             .onChange(of: store.highlightedRepositoryPath) { _, path in
-                repositorySelection.synchronize(primary: path, orderedIDs: store.recentPaths, reactivating: false)
+                repositorySelection.synchronize(primary: path, orderedIDs: sidebarState.recentPaths, reactivating: false)
             }
             .onChange(of: isActiveProject, initial: true) { _, active in
                 guard active else { return }
                 repositorySelection.synchronize(primary: store.highlightedRepositoryPath,
-                                                orderedIDs: store.recentPaths, reactivating: true)
+                                                orderedIDs: sidebarState.recentPaths, reactivating: true)
             }
     }
     private var branchPane: some View {
@@ -225,8 +225,8 @@ struct RepositorySidebar: View {
             .fixedSize().help(help).accessibilityLabel(help)
     }
     private func repositoryRow(_ path: String) -> some View {
-        let active = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: store.recentPaths).contains(path)
-        let sync = metrics.syncStates[path]
+        let active = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: sidebarState.recentPaths).contains(path)
+        let sync = sidebarState.syncStates[path]
         let ahead = sync?.ahead ?? 0, behind = sync?.behind ?? 0, conflicts = sync?.conflicts ?? 0
         let hasPush = ahead > 0, hasPull = behind > 0, hasConflict = conflicts > 0
         let symbol = hasConflict ? "exclamationmark.triangle.fill" : hasPush && hasPull ? "arrow.up.arrow.down.circle" : hasPull ? "arrow.down.circle" : hasPush ? "arrow.up.circle" : "folder"
@@ -234,7 +234,7 @@ struct RepositorySidebar: View {
         return Button {
             let flags = NSEvent.modifierFlags
             repositorySelection.click(path, current: store.highlightedRepositoryPath,
-                                      shift: flags.contains(.shift), command: flags.contains(.command), orderedIDs: store.recentPaths)
+                                      shift: flags.contains(.shift), command: flags.contains(.command), orderedIDs: sidebarState.recentPaths)
             if !flags.contains(.shift), !flags.contains(.command), store.canOpenRepository { onAction(.openRepository, path) }
         } label: {
             HStack(spacing: 6) {
@@ -252,7 +252,7 @@ struct RepositorySidebar: View {
                 if hasPush {
                     syncBadge("↑", count: ahead, help: sidebarRefinementText("push", ahead))
                 }
-                if let count = metrics.changeCounts[path], count > 0 {
+                if let count = sidebarState.changeCounts[path], count > 0 {
                     Text(String(count)).font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background((active ? Color.white : Color.secondary).opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
@@ -264,8 +264,8 @@ struct RepositorySidebar: View {
             .focusable().focused($focusedRepository, equals: path).id(path)
             .onKeyPress("c", phases: .down) { press in
                 guard press.modifiers == .command else { return .ignored }
-                let selected = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: store.recentPaths)
-                let paths = store.recentPaths.filter { selected.contains($0) }
+                let selected = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: sidebarState.recentPaths)
+                let paths = sidebarState.recentPaths.filter { selected.contains($0) }
                 onAction(.copy, paths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n"))
                 return .handled
             }

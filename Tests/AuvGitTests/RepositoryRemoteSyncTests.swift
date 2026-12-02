@@ -134,16 +134,16 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         defer { if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
-        store.recentPaths = [slow.path, ready.path]
+        store.sidebarState.recentPaths = [slow.path, ready.path]
         store.refreshRecentRepositoryStates(addedPaths: [slow.path, ready.path])
         let deadline = Date().addingTimeInterval(3)
         while !FileManager.default.fileExists(atPath: started.path), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
-        XCTAssertEqual(store.sidebarMetrics.syncStates[ready.path]?.behind, 1,
+        XCTAssertEqual(store.sidebarState.syncStates[ready.path]?.behind, 1,
             "A project with known incoming commits must appear before any slow remote check completes")
         store.setApplicationActive(false)
         await store.cancelBackgroundRepositorySync()
-        XCTAssertEqual(store.sidebarMetrics.syncStates[ready.path]?.behind, 1, "Switching apps must retain the known sidebar state")
+        XCTAssertEqual(store.sidebarState.syncStates[ready.path]?.behind, 1, "Switching apps must retain the known sidebar state")
     }
 
     func testNewProjectFetchesImmediatelyWithBackgroundRefreshDisabled() async throws {
@@ -166,11 +166,11 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         defer { store.closeTransientSession() }
         await store.open(local)
         for _ in 0..<300 {
-            if store.sidebarMetrics.syncStates[local.path]?.behind == 1 { break }
+            if store.sidebarState.syncStates[local.path]?.behind == 1 { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         await store.cancelBackgroundRepositorySync()
-        XCTAssertEqual(store.sidebarMetrics.syncStates[local.path]?.behind, 1)
+        XCTAssertEqual(store.sidebarState.syncStates[local.path]?.behind, 1)
         XCTAssertEqual(store.commits.first?.subject, "incoming")
     }
 
@@ -241,7 +241,7 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         _ = try await GitProcess.run(at: producer, arguments: ["commit", "-am", "remote change"])
         _ = try await GitProcess.run(at: producer, arguments: ["push", "origin", "HEAD"])
         let store = RepositoryStore()
-        store.recentPaths = paths.map(\.path); store.openRepositories = [paths[0].path]
+        store.sidebarState.recentPaths = paths.map(\.path); store.openRepositories = [paths[0].path]
         store.repository = GitRepository(url: paths[0]); store.repositoryURL = store.repository?.url
         let projects = WorkspaceProjects(initial: store)
         defer { withExtendedLifetime(projects) {} }
@@ -252,15 +252,15 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         store.nextRemoteSync = [:]
         store.refreshRecentRepositoryStates(now: Date().addingTimeInterval(30))
         for _ in 0..<500 {
-            if paths.allSatisfy({ store.sidebarMetrics.syncStates[$0.path]?.behind == 1 && selected.sidebarMetrics.syncStates[$0.path]?.behind == 1 }) { break }
+            if paths.allSatisfy({ store.sidebarState.syncStates[$0.path]?.behind == 1 && selected.sidebarState.syncStates[$0.path]?.behind == 1 }) { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         await store.cancelBackgroundRepositorySync()
         for path in paths {
-            XCTAssertEqual(store.sidebarMetrics.syncStates[path.path]?.behind, 1)
-            XCTAssertEqual(store.sidebarMetrics.changeCounts[path.path], 1)
-            XCTAssertEqual(selected.sidebarMetrics.syncStates[path.path]?.behind, 1, "Every project sidebar must receive fetched state")
-            XCTAssertEqual(selected.sidebarMetrics.changeCounts[path.path], 1)
+            XCTAssertEqual(store.sidebarState.syncStates[path.path]?.behind, 1)
+            XCTAssertEqual(store.sidebarState.changeCounts[path.path], 1)
+            XCTAssertEqual(selected.sidebarState.syncStates[path.path]?.behind, 1, "Every project sidebar must receive fetched state")
+            XCTAssertEqual(selected.sidebarState.changeCounts[path.path], 1)
             XCTAssertEqual(try String(contentsOf: path.appendingPathComponent("file.txt"), encoding: .utf8), "dirty\n")
             XCTAssertNotNil(store.nextRemoteSync[path.path])
         }
@@ -304,7 +304,7 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         await store.cancelBackgroundRepositorySync()
         XCTAssertGreaterThan(store.nextRemoteSync[paths[0].path]!.timeIntervalSinceNow, 290)
         XCTAssertLessThan(store.nextRemoteSync[paths[1].path]!.timeIntervalSinceNow, 151)
-        XCTAssertEqual(store.sidebarMetrics.syncStates[paths[0].path]?.behind, 1)
+        XCTAssertEqual(store.sidebarState.syncStates[paths[0].path]?.behind, 1)
 
         // A transient window joins the main window fetch before writing.
         let wrapper = root.appendingPathComponent("test-git"), started = root.appendingPathComponent("fetch-started")

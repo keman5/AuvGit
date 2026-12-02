@@ -93,7 +93,7 @@ final class AppleWorkspaceDesignTests: XCTestCase {
         store.isRestoringViewState = true
         store.repository = repository; store.repositoryURL = repository.url
         store.branch = "main"
-        store.recentPaths = [repository.url.path, "/Projects/AuvDock", "/Projects/AuvCast", "/Projects/Design-System"]
+        store.sidebarState.recentPaths = [repository.url.path, "/Projects/AuvDock", "/Projects/AuvCast", "/Projects/Design-System"]
         store.branches = [
             .init(name: "main", isCurrent: true, isRemote: false, upstream: "origin/main"),
             .init(name: "feature/apple-workspace", isCurrent: false, isRemote: false),

@@ -12,7 +12,7 @@ final class RepositorySidebarScrollTests: XCTestCase {
         second.workspaceProjects = projects
         defer { first.closeTransientSession(); second.closeTransientSession() }
         let paths = (0..<60).map { "/fixture/project-\($0)" }
-        first.recentPaths = paths; second.recentPaths = paths
+        first.sidebarState.recentPaths = paths; second.sidebarState.recentPaths = paths
         let firstHost = host(first, active: true)
         let secondHost = host(second, active: false)
         let firstWindow = window(firstHost), secondWindow = window(secondHost)
@@ -52,7 +52,7 @@ final class RepositorySidebarScrollTests: XCTestCase {
         let projects = WorkspaceProjects(initial: store)
         defer { store.closeTransientSession() }
         let paths = (0..<60).map { "/fixture/project-\($0)" }
-        store.recentPaths = paths
+        store.sidebarState.recentPaths = paths
         let originalHost = host(store, active: true)
         let originalWindow = window(originalHost)
         defer { originalWindow.close() }
@@ -70,12 +70,12 @@ final class RepositorySidebarScrollTests: XCTestCase {
         let recreated = try XCTUnwrap(scrollView(in: recreatedHost))
         XCTAssertEqual(recreated.contentView.bounds.origin.y, 800, accuracy: 1)
 
-        store.recentPaths = Array(paths.prefix(2))
+        store.sidebarState.recentPaths = Array(paths.prefix(2))
         await settle(originalHost, recreatedHost)
         XCTAssertEqual(recreated.contentView.bounds.origin.y, 0, accuracy: 1)
         recreatedHost.rootView = sidebar(store, active: false)
         await settle(recreatedHost)
-        store.recentPaths = paths
+        store.sidebarState.recentPaths = paths
         originalHost.rootView = sidebar(store, active: true)
         await settle(originalHost, recreatedHost)
         XCTAssertEqual(original.contentView.bounds.origin.y, 0, accuracy: 1,

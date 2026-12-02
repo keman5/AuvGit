@@ -5,6 +5,23 @@ import Combine
 
 @MainActor
 final class WorkspaceProjectsTests: XCTestCase {
+    func testRecentCatalogRetainsTheExistingPreferenceKey() throws {
+        let domain = "RepositorySidebarTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set(["/older"], forKey: "recentRepositories")
+
+        let state = RepositorySidebarState(defaults: defaults, persistsRecents: true)
+        XCTAssertEqual(state.registerRecentPaths(["/older", "/newer"]), ["/newer"])
+        XCTAssertEqual(defaults.stringArray(forKey: "recentRepositories"), ["/older", "/newer"])
+        state.removeRecentPath("/older")
+        XCTAssertEqual(state.recentPaths, ["/newer"])
+        XCTAssertEqual(defaults.stringArray(forKey: "recentRepositories"), ["/newer"])
+        state.clearRecents()
+        XCTAssertTrue(state.recentPaths.isEmpty)
+        XCTAssertNil(defaults.object(forKey: "recentRepositories"))
+    }
+
     func testWorkspacePublishesRepositoryCreationPresentation() {
         let store = RepositoryStore(persistsSession: false)
         let projects = WorkspaceProjects(initial: store)
@@ -40,17 +57,17 @@ final class WorkspaceProjectsTests: XCTestCase {
         await store.open(other)
         let selected = projects.active
         XCTAssertFalse(selected === store)
-        XCTAssertTrue(selected.sidebarMetrics === store.sidebarMetrics)
+        XCTAssertTrue(selected.sidebarState === store.sidebarState)
         await store.refresh()
-        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.ahead, 1)
-        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.behind, 0)
+        XCTAssertEqual(selected.sidebarState.syncStates[local.path]?.ahead, 1)
+        XCTAssertEqual(selected.sidebarState.syncStates[local.path]?.behind, 0)
         _ = try await GitProcess.run(at: local, arguments: ["branch", "-f", "tracking", "main"])
         await store.refresh()
-        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.ahead, 0)
+        XCTAssertEqual(selected.sidebarState.syncStates[local.path]?.ahead, 0)
         _ = try await GitProcess.run(at: local, arguments: ["reset", "--soft", "HEAD~1"])
         await selected.refreshRepositoryContext(path: local.path)
-        XCTAssertEqual(store.sidebarMetrics.syncStates[local.path]?.behind, 1)
-        XCTAssertEqual(selected.sidebarMetrics.syncStates[local.path]?.behind, 1)
+        XCTAssertEqual(store.sidebarState.syncStates[local.path]?.behind, 1)
+        XCTAssertEqual(selected.sidebarState.syncStates[local.path]?.behind, 1)
     }
     func testSwitchingDuringGitOperationRetainsOwnerAndAllowsOtherProjectWork() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -53,7 +53,7 @@ final class SessionSavePerformanceTests: XCTestCase {
             store.commits = []
             store.loadingDiff = index.isMultiple(of: 2)
             store.isBusy = index.isMultiple(of: 2)
-            store.sidebarMetrics.updateChangeCount(index, path: "/tmp/repository")
+            store.sidebarState.updateChangeCount(index, path: "/tmp/repository")
         }
         XCTAssertEqual(saves, 0)
         XCTAssertEqual(store.sessionEncodingCount, 0)

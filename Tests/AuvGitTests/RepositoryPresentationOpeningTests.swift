@@ -195,7 +195,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        store.recentPaths.append(missing.path)
+        store.sidebarState.recentPaths.append(missing.path)
         await store.open(missing)
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
         XCTAssertEqual(store.unavailableRepository?.path, missing.path)
@@ -211,7 +211,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        store.recentPaths.append(first.path)
+        store.sidebarState.recentPaths.append(first.path)
         store.removeRecentRepository(first.path)
         let deadline = Date().addingTimeInterval(2)
         var removed = false
@@ -220,8 +220,8 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
             await Task.yield()
         }
         XCTAssertTrue(removed)
-        XCTAssertFalse(store.recentPaths.contains(first.path))
-        XCTAssertTrue(store.recentPaths.contains(valid.path))
+        XCTAssertFalse(store.sidebarState.recentPaths.contains(first.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(valid.path))
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: valid.appendingPathComponent(".git").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.appendingPathComponent(".git").path))
