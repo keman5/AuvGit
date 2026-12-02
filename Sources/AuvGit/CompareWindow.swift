@@ -264,23 +264,83 @@ final class FileCompareSession: ObservableObject {
             self.partial = values.0; self.patch = rules.filteringPatch(displayed)
         } catch { if generation == patchGeneration { self.error = compareText(OperationFailure.message(error, repository: repository.url)) } }
     }
-    /// Updates operation expectations, never the immutable comparison sources.
-    /// Textual disk replacements flow through the existing editor as undoable edits.
-    func refreshExpectations(replacingDraft: Bool = false, preservingIndexExpectation: Bool = false) async throws {
-        let current = try await repository.fileComparison(path: path)
-        guard replacingDraft || current.worktree.matchesStoredRevision(savedWorktree),
-              !preservingIndexExpectation || latestSnapshot.map({ current.hasSameSourceRevisions(as: $0) }) ?? true else {
-            throw GitError("The index or working tree changed. Reload before partial staging.")
-        }
-        latestSnapshot = current
-        let working = preferredEncoding.map { current.worktree.reinterpreting(as: $0) } ?? current.worktree
-        savedWorktree = working
-        if replacingDraft {
-            if isHistorical { versionDrafts["current"] = working.text ?? ""; versionBaselines["current"] = working.text ?? "" }
-            else { draft = working.text ?? ""; draftBaseline = draft }
-        }
-        await reloadPatch()
+    enum WorktreeChange {
+        case convert(text: String, format: ComparisonTextFormat)
+        case restore(FileRevisionContent)
+        case delete
     }
+
+    func changeWorktree(_ change: WorktreeChange) async -> Bool {
+        guard let expected = latestSnapshot, !isBusy, !isDirty else { return false }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        do {
+            let written: FileRevisionContent
+            let stagesResolution: Bool
+            switch change {
+            case .convert(let text, let format):
+                let current = try await repository.fileComparison(path: path)
+                guard current.hasSameSourceRevisions(as: expected) else {
+                    throw GitError("The index or working tree changed. Reload before partial staging.")
+                }
+                written = try await repository.convertWorktree(path: path, text: text, format: format, expected: expected.worktree)
+                preferredEncoding = format.encoding
+                stagesResolution = false
+            case .restore(let source):
+                stagesResolution = expected.isConflict
+                written = try await repository.restoreComparedVersion(path: path, source: source, expected: expected, resolve: stagesResolution)
+            case .delete:
+                stagesResolution = expected.isConflict
+                written = try await repository.deleteComparedFile(path: path, expected: expected, resolve: stagesResolution)
+            }
+
+            replaceWorktreeDraft(with: written)
+            let updated = expected.replacing(worktree: written)
+            if stagesResolution {
+                await refreshAfterStaging(before: updated, status: compareText("Marked resolved and staged"))
+            } else {
+                _ = await refreshAfterSavedDraft(updated, destination: \.worktree, status: compareText("Saved editor drafts"))
+            }
+            return true
+        } catch let failure as ComparisonResolutionStagingError {
+            replaceWorktreeDraft(with: failure.worktree)
+            comparisonDidWrite(expected: nil)
+            self.error = compareText(OperationFailure.message(failure.cause, repository: repository.url))
+            return false
+        } catch {
+            self.error = compareText(OperationFailure.message(error, repository: repository.url))
+            return false
+        }
+    }
+
+    private func replaceWorktreeDraft(with written: FileRevisionContent) {
+        let working = preferredEncoding.map { written.reinterpreting(as: $0) } ?? written
+        savedWorktree = working
+        if isHistorical {
+            versionDrafts["current"] = working.text ?? ""
+            versionBaselines["current"] = versionDrafts["current"]
+        } else {
+            draft = working.text ?? ""
+            draftBaseline = draft
+        }
+    }
+
+    func establishRename(from originalPath: String) async -> Bool {
+        guard let expected = latestSnapshot, !isBusy, !isDirty else { return false }
+        isBusy = true
+        error = nil
+        defer { isBusy = false }
+        do {
+            try await repository.prepareRenameIdentity(path: path, originalPath: originalPath, expected: expected)
+            await refreshAfterStaging(before: expected, status: compareText("Staged"))
+            return true
+        } catch {
+            self.error = compareText(OperationFailure.message(error, repository: repository.url))
+            return false
+        }
+    }
+
     func reinterpret(as encoding: ComparisonEncoding) {
         guard !isBusy, !isDirty, let savedWorktree else { return }
         cancelForceCompare()

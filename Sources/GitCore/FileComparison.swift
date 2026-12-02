@@ -22,6 +22,13 @@ public struct FileRevisionContent: Sendable {
     }
 }
 
+/// The worktree changed, but Git did not finish staging the resolution.
+public struct ComparisonResolutionStagingError: LocalizedError {
+    public let worktree: FileRevisionContent
+    public let cause: Error
+    public var errorDescription: String? { cause.localizedDescription }
+}
+
 public struct FileComparisonSnapshot: Sendable {
     public let path: String
     public let head, index, worktree: FileRevisionContent
@@ -411,7 +418,8 @@ extension GitRepository {
         return try writeWorktreeText(text, to: file, exists: true, format: format).reinterpreting(as: format.encoding)
     }
     /// Restores a missing regular file or chooses a conflict revision, after validating every snapshot stage.
-    public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws {
+    @discardableResult
+    public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws -> FileRevisionContent {
         let current = try await fileComparison(path: path)
         guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
             throw GitError("The file or conflict changed. Reload before continuing.")
@@ -422,9 +430,12 @@ extension GitRepository {
         let mode = source.gitMode == "100755" ? 0o755 : 0o644
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
-        if resolve { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+        var restored = decodeComparisonContent(data)
+        restored.gitMode = mode == 0o755 ? "100755" : "100644"
+        return try await finishComparedWorktreeWrite(restored, path: path, resolve: resolve)
     }
-    public func deleteComparedFile(path: String, expected: FileComparisonSnapshot, resolve: Bool) async throws {
+    @discardableResult
+    public func deleteComparedFile(path: String, expected: FileComparisonSnapshot, resolve: Bool) async throws -> FileRevisionContent {
         let current = try await fileComparison(path: path)
         guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
             throw GitError("The file or conflict changed. Reload before continuing.")
@@ -432,7 +443,15 @@ extension GitRepository {
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil else { throw GitError("Only regular files can be removed by this comparison.") }
         if current.worktree.exists { try FileManager.default.removeItem(at: file) }
-        if resolve { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+        return try await finishComparedWorktreeWrite(missingContent(), path: path, resolve: resolve)
+    }
+
+    private func finishComparedWorktreeWrite(_ written: FileRevisionContent, path: String, resolve: Bool) async throws -> FileRevisionContent {
+        if resolve {
+            do { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+            catch { throw ComparisonResolutionStagingError(worktree: written, cause: error) }
+        }
+        return written
     }
 }
 

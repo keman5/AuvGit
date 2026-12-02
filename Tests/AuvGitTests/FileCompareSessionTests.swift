@@ -378,6 +378,78 @@ final class FileCompareSessionTests: XCTestCase {
         XCTAssertTrue(session.partial?.hunks.isEmpty == true)
     }
 
+    func testEncodingConversionSurvivesRefreshFailure() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let original = try XCTUnwrap(session.latestSnapshot)
+        let restoreGit = try useRefreshFailingGit(at: root,
+            afterWrite: "/usr/bin/od -An -tx1 -N3 conflict.txt | /usr/bin/grep -Eq 'ef +bb +bf'")
+        defer { restoreGit() }
+
+        let format = ComparisonTextFormat(encoding: .utf8BOM, lineEnding: .crlf)
+        let text = try XCTUnwrap(original.worktree.text)
+        let changed = await session.changeWorktree(.convert(text: text, format: format))
+        XCTAssertTrue(changed)
+        XCTAssertNotNil(session.error)
+        XCTAssertFalse(session.isDirty)
+        XCTAssertEqual(session.preferredEncoding, .utf8BOM)
+        XCTAssertEqual(session.savedWorktree?.data, try ComparisonTextDecoder.encode(text, format: format))
+        XCTAssertTrue(try XCTUnwrap(session.latestSnapshot).hasSameConflictStages(as: original))
+        XCTAssertTrue(session.partial == nil)
+    }
+
+    func testConflictMenuRecordsRestoreAndDeletionWhenRefreshFails() async throws {
+        for deletes in [false, true] {
+            let (root, repository) = try await fixture()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let session = FileCompareSession(repository: repository, path: path)
+            await session.reload()
+            let ours = try XCTUnwrap(session.snapshot?.ours)
+            let restoreGit = try useRefreshFailingGit(at: root,
+                afterWrite: "test -f .git/index-write-complete", afterCommand: "*\" add \"*")
+            defer { restoreGit() }
+
+            let changed = await session.changeWorktree(deletes ? .delete : .restore(ours))
+            XCTAssertTrue(changed)
+            XCTAssertNotNil(session.error)
+            XCTAssertFalse(session.isDirty)
+            XCTAssertTrue(session.latestSnapshot == nil)
+            XCTAssertEqual(session.savedWorktree?.exists, !deletes)
+            XCTAssertEqual(session.savedWorktree?.data, deletes ? nil : ours.data)
+
+            try Data().write(to: root.appendingPathComponent(".git/refresh-enabled"))
+            let actual = try await repository.fileComparison(path: path)
+            XCTAssertFalse(actual.isConflict)
+            XCTAssertEqual(actual.index.data, deletes ? nil : ours.data)
+        }
+    }
+
+    func testRestoreRecordsWrittenFileWhenGitCannotStageIt() async throws {
+        let (root, repository) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = FileCompareSession(repository: repository, path: path)
+        await session.reload()
+        let original = try XCTUnwrap(session.latestSnapshot)
+        let ours = try XCTUnwrap(original.ours)
+        let lock = root.appendingPathComponent(".git/index.lock")
+        try Data().write(to: lock, options: .withoutOverwriting)
+
+        let resolved = await session.changeWorktree(.restore(ours))
+        XCTAssertFalse(resolved)
+        XCTAssertNotNil(session.error)
+        XCTAssertTrue(session.latestSnapshot == nil)
+        XCTAssertEqual(session.savedWorktree?.data, ours.data)
+        XCTAssertEqual(session.draft, ours.text)
+        XCTAssertFalse(session.isDirty)
+
+        try FileManager.default.removeItem(at: lock)
+        let actual = try await repository.fileComparison(path: path)
+        XCTAssertTrue(actual.hasSameConflictStages(as: original))
+        XCTAssertEqual(actual.worktree.data, ours.data)
+    }
+
     private func useRefreshFailingGit(at root: URL, afterWrite: String, afterCommand: String? = nil) throws -> () -> Void {
         let wrapper = root.appendingPathComponent(".git/refresh-test-git")
         let markIndexWrite = afterCommand.map { pattern in """

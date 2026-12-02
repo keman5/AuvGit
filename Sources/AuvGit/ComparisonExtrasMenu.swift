@@ -26,12 +26,12 @@ struct ComparisonExtrasMenu: View {
     var body: some View {
         Menu {
             if session.pendingExternalResult != nil { Button(compareExtra("applyExternalResult")) { confirmExternal = true }.disabled(!session.canEdit) }
-            Button(compareExtra("encoding")) { showEncoding = true }.disabled(session.savedWorktree?.data == nil || session.savedWorktree?.isBinary == true)
+            Button(compareExtra("encoding")) { showEncoding = true }.disabled(session.savedWorktree?.data == nil || session.savedWorktree?.isBinary == true || session.latestSnapshot == nil)
             Button(compareExtra("establishRename")) { showRename = true }.disabled(session.latestSnapshot?.index.exists != false || !session.canEdit || session.isDirty)
-            Menu(compareExtra(session.snapshot?.isConflict == true ? "restoreResolve" : "restoreVersion")) {
+            Menu(compareExtra(session.latestSnapshot?.isConflict == true ? "restoreResolve" : "restoreVersion")) {
                 ForEach(versions, id: \.0) { name, version in Button(name) { restore = version; restoreName = name; confirmRestore = true } }
-            }.disabled(session.isDirty)
-            Button(compareExtra(session.snapshot?.isConflict == true ? "deleteResolve" : "deleteFile"), role: .destructive) { confirmDelete = true }.disabled(session.isDirty)
+            }.disabled(session.isDirty || session.latestSnapshot == nil)
+            Button(compareExtra(session.latestSnapshot?.isConflict == true ? "deleteResolve" : "deleteFile"), role: .destructive) { confirmDelete = true }.disabled(session.isDirty || session.latestSnapshot == nil)
         } label: { ComparisonToolbarIcon(name: "ellipsis") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 22, height: 24).help(compareExtra("more")).disabled(session.isBusy || session.snapshot == nil)
         .auvGitSheet(isPresented: $showEncoding) { EncodingConversionSheet(session: session) }
@@ -42,20 +42,14 @@ struct ComparisonExtrasMenu: View {
         } message: { Text(compareExtra("externalResultHelp")) }
         .auvGitAlert(compareExtra("restoreVersion"), isPresented: $confirmRestore) {
             AuvGitAlertButton(compareExtra("cancel"), role: .cancel) {}
-            AuvGitAlertButton(compareExtra("apply")) { if let restore { mutate { snapshot in try await session.repository.restoreComparedVersion(path: session.path, source: restore, expected: snapshot, resolve: session.snapshot?.isConflict == true) } } }
+            AuvGitAlertButton(compareExtra("apply")) { if let restore { Task { await session.changeWorktree(.restore(restore)) } } }
         } message: { Text(restoreName + "\n" + compareExtra("restoreHelp")) }
         .auvGitAlert(compareExtra("deleteFile"), isPresented: $confirmDelete) {
             AuvGitAlertButton(compareExtra("cancel"), role: .cancel) {}
-            AuvGitAlertButton(compareExtra("apply"), role: .destructive) { mutate { snapshot in try await session.repository.deleteComparedFile(path: session.path, expected: snapshot, resolve: session.snapshot?.isConflict == true) } }
+            AuvGitAlertButton(compareExtra("apply"), role: .destructive) {
+                Task { await session.changeWorktree(.delete) }
+            }
         } message: { Text(compareExtra("deleteHelp")) }
-    }
-    private func mutate(_ body: @escaping (FileComparisonSnapshot) async throws -> Void) {
-        guard let snapshot = session.latestSnapshot, !session.isBusy, !session.isDirty else { return }
-        session.isBusy = true
-        Task { @MainActor in
-            do { try await body(snapshot); try await session.refreshExpectations(replacingDraft: true); NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: session.repository.url); session.isBusy = false }
-            catch { session.error = compareExtra(OperationFailure.message(error, repository: session.repository.url)); session.isBusy = false }
-        }
     }
 }
 
@@ -93,16 +87,11 @@ private struct EncodingConversionSheet: View {
         }
     }
     private func convert() {
-        guard let expected = session.savedWorktree, let text = decoded else { return }
-        session.isBusy = true
+        guard let text = decoded else { return }
+        let format = ComparisonTextFormat(encoding: destination, lineEnding: ending)
         Task { @MainActor in
-            do {
-                _ = try await session.repository.convertWorktree(path: session.path, text: text, format: ComparisonTextFormat(encoding: destination, lineEnding: ending), expected: expected)
-                session.preferredEncoding = destination
-                try await session.refreshExpectations(replacingDraft: true, preservingIndexExpectation: true)
-                session.isBusy = false
-                NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: session.repository.url); dismiss()
-            } catch { self.error = compareExtra(OperationFailure.message(error, repository: session.repository.url)); session.isBusy = false }
+            if await session.changeWorktree(.convert(text: text, format: format)) { dismiss() }
+            else { error = session.error }
         }
     }
 }
@@ -125,11 +114,9 @@ private struct RenameIdentitySheet: View {
         .task { do { candidates = try await session.repository.status().filter { $0.worktreeStatus == "D" && $0.indexStatus != "D" && !$0.isConflict }.map(\.path) } catch { self.error = compareExtra(OperationFailure.message(error, repository: session.repository.url)) } }
     }
     private func apply() {
-        guard let expected = session.latestSnapshot else { return }
-        session.isBusy = true
         Task { @MainActor in
-            do { try await session.repository.prepareRenameIdentity(path: session.path, originalPath: original, expected: expected); try await session.refreshExpectations(); session.isBusy = false; NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: session.repository.url); dismiss() }
-            catch { self.error = compareExtra(OperationFailure.message(error, repository: session.repository.url)); session.isBusy = false }
+            if await session.establishRename(from: original) { dismiss() }
+            else { error = session.error }
         }
     }
 }
