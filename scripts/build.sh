@@ -5,171 +5,67 @@ caffeinate -di -w $$ &
 BUILD_CAFFEINATE_PID=$!
 trap 'kill "$BUILD_CAFFEINATE_PID" 2>/dev/null || true' EXIT
 if command -v go >/dev/null 2>&1; then go clean -cache; fi
-if [[ "${1:-}" == --test-pull-recovery ]]; then
-  # Disposable local repositories only; never activate a test window.
-  swift test --build-system native --filter 'PullRecoveryTests|GitRepositoryTests.testLocalRemoteFetchPullPushAndDivergence|BranchSwitchTests|PullResultNoticeTests'
+# Every test preset is registered here so dispatch and help use the same names.
+test_flags=()
+test_preset() {
+  local flag="$1" filter="$2" configuration="${3:-debug}" skip="${4:-}"
+  test_flags+=("$flag")
+  [[ "$requested" == "$flag" ]] || return 0
+  local -a arguments=(test --build-system native)
+  if [[ "$configuration" == release ]]; then arguments+=(-c release); fi
+  arguments+=(--filter "$filter")
+  if [[ -n "$skip" ]]; then arguments+=(--skip "$skip"); fi
+  if [[ "$flag" == --test-localizations ]]; then python3 scripts/check-localizations.py; fi
+  swift "${arguments[@]}"
   exit
-fi
-if [[ "${1:-}" == --test-remote-editor ]]; then
-  # Unshown form hosts and disposable local Git repositories only.
-  swift test --build-system native --filter 'RepositoryContextEditorTests|RepositoryContextTests|RepositoryContextTargetingTests'
-  exit
-fi
-if [[ "${1:-}" == --test-apple-design ]]; then
-  # All design snapshots and interaction checks use unshown hosts only.
-  swift test --build-system native --filter 'AppleWorkspaceDesignTests|WorkspaceSplitLayoutTests|ControlTypographyTests|ComparisonChromeGeometryTests.testChangeArrowPairIgnoresInheritedToolbarMinimumWidth|WorkspaceNativeFilesTableTests|NativeBranchTableTests|DialogAppearanceTests.testSheetUsesSharedRadiusWithoutSystemModalFrame|DialogAppearanceTests.testMainWindowClipsTheFrameContainingTheSheetDimmer'
-  exit
-fi
-if [[ "${1:-}" == --test-log-layout ]]; then
-  # Unshown component hosts only. Never activate or order a test window in front.
-  swift test --build-system native --filter "${AUVGIT_LOG_LAYOUT_TEST_FILTER:-LogLayoutAndSelectionTests|WorkspaceSplitLayoutTests|NativeFocusAppearanceTests|NativeBranchTableTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|LogFileSortingTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-log-branch-selection ]]; then
-  # Model fixtures only; never activate the app or present a test window.
-  swift test --build-system native --filter 'LogBranchNavigationTests|LogBranchSelectionTests|HistoryRemoteScopeTests|MainHistoryScopeTests|HistoryBranchUnionTests|HistoryScopeAndDateTests|ListRangeSelectionTests'
-  exit
-fi
-if [[ "${1:-}" == --test-configured-remotes ]]; then
-  # Unshown branch tables and disposable local remotes; never activate windows.
-  swift test --build-system native --filter 'NativeBranchTableTests|RepositoryRemoteSyncTests.testConfiguredRemote|RepositoryChangeStateTests|RepositoryPresentationCacheTests'
-  exit
-fi
-if [[ "${1:-}" == --test-comparison-lifecycle ]]; then
-  # Native IME and list lifecycle regressions use unshown hosts only.
-  swift test --build-system native --filter "${AUVGIT_COMPARISON_LIFECYCLE_FILTER:-ComparisonSearchInputTests|ComparisonSearchShortcutFocusTests|ComparisonSearchTests|WorkspaceNativeFilesTableTests|WorkspaceFilesLifecycleTests|WorkspaceFilePreparationTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-interaction-latency ]]; then
-  # Disposable repositories and unshown component hosts only. Never activate windows.
-  swift test --build-system native -c release --filter "${AUVGIT_LATENCY_TEST_FILTER:-InteractionLatencyTests|ForegroundRefreshTests|RepositoryQuietRefreshTests|GitRepositoryTests|ConflictResolutionGateTests|ComparisonReviewTests|ComparisonUndoTests|LoadingPerformanceRegressionTests|RepositoryReadCoordinatorTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-fetch-branches ]]; then
-  # Disposable repositories and unshown tables only; never activate a window.
-  swift test --build-system native --filter "${AUVGIT_FETCH_BRANCHES_TEST_FILTER:-FetchOutcomeTests|FetchResultNoticeTests|FetchRemoteBranchesTests|NativeBranchTableTests|RemoteAuthenticationTests|GitProcessTests|PullRecoveryTests|NetworkAuthenticationPolicyTests|OperationFailureTests|GitCommandLogTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-project-selection ]]; then
-  # Selection models, unshown list hosts and disposable repositories only.
-  swift test --build-system native --filter 'RepositorySidebarScrollTests|RepositorySidebarSelectionTests|RepositoryCreationOperationTests|WorkspaceProjectsTests|ListRangeSelectionTests|WorktreeRepositoryStoreTests|RepositorySwitchLatencyTests.testLatestRepositoryClickWinsWhilePreviousOpenIsWaiting'
-  exit
-fi
-if [[ "${1:-}" == --test-batch-stash-drop ]]; then
-  # Only disposable Git fixtures and unshown AppKit tables; no foreground windows.
-  swift test --build-system native --filter 'NativeBranchTableTests|GitInteractionTests.testBatchStashDrop|StashPresentationTests|ListRangeSelectionTests'
-  exit
-fi
-if [[ "${1:-}" == --test-stash-sidebar ]]; then
-  # Unshown component hosts only; never activate or front a window.
-  swift test --build-system native --filter 'NativeBranchTableTests|StashPresentationTests|ListRangeSelectionTests|StashHistoryTests'
-  exit
-fi
-if [[ "${1:-}" == --test-list-selection ]]; then
-  # Model fixtures and unshown hosts only; never activate or front a window.
-  swift test --build-system native --filter 'ListRangeSelectionTests|NativeBranchTableTests|NativeCompactHistoryTableTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|LogFileSortingTests' --skip 'testExpandedHistoryUsesNativeSelectedTextColorDuringTracking|testNativeSelectionPaintsWhiteTextBeforeSwiftUISelectionUpdates'
-  exit
-fi
-if [[ "${1:-}" == --test-dialog-dismissal ]]; then
-  # Unshown component hosts and Git fixtures only; never activate test windows.
-  swift test --build-system native --filter 'DisabledDialogButtonTests|RemoteAuthenticationLayoutTests|DialogButtonWidthTests|PullRecoveryTests|HistoryResetTests|NetworkAuthenticationPolicyTests'
-  exit
-fi
-if [[ "${1:-}" == --test-performance-round2 ]]; then
-  # Background-only model fixtures and unshown component windows.
-  swift test --build-system native -c release --filter "${AUVGIT_ROUND2_TEST_FILTER:-RepositoryReadCoordinatorTests|RepositoryEventScopeTests|SessionSavePerformanceTests|ComparisonRailVirtualizationTests|ComparisonActionRailTests|ComparisonOverviewTests|ComparisonChromeGeometryTests|WorkspaceTreeCacheTests|WorkspaceTreeRenderingTests|WorkspaceFilePreparationTests|OperationLogContentTests|RepositoryQuietRefreshTests|ForegroundRefreshTests|LoadingPerformanceRegressionTests|RepositorySwitchLatencyTests|WorkspaceProjectsTests|GitProcessTests|RepositoryChangeStateTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-loading-performance ]]; then
-  # These suites use model fixtures and unshown windows only. Do not add tests
-  # that activate the application or order a window in front of other apps.
-  swift test --build-system native -c release --filter 'LoadingPerformanceRegressionTests|HistoryLoadingCacheTests|HistoryPaginationTests|HistoryRemoteScopeTests|WorkspaceProjectsTests|ComparisonSearchTests|ComparisonDocumentGeometryTests|ComparisonInitialNavigationTests|ComparisonBandNavigationTests|ComparisonActionRailTests|ComparisonReviewTests|ComparisonPageRevealTests|ComparisonUndoTests|CommitAvatarCacheTests|StaticImagePreviewTests|SafeStaticDocumentTests|RepositorySwitchLatencyTests|RepositoryQuietRefreshTests|HistoryReferenceTests|HistoryBranchUnionTests|HistoryInspectionTests'
-  exit
-fi
-if [[ "${1:-}" == --test-dialog-audit ]]; then
-  swift test --build-system native --filter "${AUVGIT_DIALOG_AUDIT_FILTER:-DialogOperationAuditTests|DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|DialogButtonWidthTests|DisabledDialogButtonTests|RemoteAuthenticationLayoutTests|WorkspaceCommitTests|RepositoryContextTargetingTests|RepositoryCreationOperationTests|HistoryResetTests|AICommitInputPolicyTests|NativeSelectAllTests|RepositoryWorkflowTests|InteractiveRebaseTests|ComparisonExtrasTests|RepositoryContextTests|NetworkAuthenticationPolicyTests|GuardedForcePushTests|PullRecoveryTests|CloneDestinationTests|CloneAuthenticationTests|CloneCredentialSecurityTests|ComparisonSearchTests|ExternalComparisonConfigurationTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-history-reset ]]; then
-  # Disposable repositories and model fixtures only; never activate a window.
-  swift test --build-system native --filter 'HistoryResetTests|HistoryResetSelectionTests'
-  exit
-fi
-if [[ "${1:-}" == --test-staging ]]; then
-  swift test --build-system native --filter 'GitRepositoryTests|ConflictResolutionGateTests|PartialStagingTests|FileManagementTests'
-  exit
-fi
-if [[ "${1:-}" == --test-select-all ]]; then
-  swift test --build-system native --filter 'NativeSelectAllTests|NativeFocusAppearanceTests|WorkspaceKeyboardShortcutsTests|ComparisonKeyboardShortcutsTests|HistoryKeyboardShortcutsTests'
-  exit
-fi
-if [[ "${1:-}" == --test-localizations ]]; then
-  python3 scripts/check-localizations.py
-  swift test --build-system native --filter LocalizationTests
-  exit
-fi
-if [[ "${1:-}" == --test-disabled-buttons ]]; then
-  swift test --build-system native --filter 'DisabledDialogButtonTests|DialogButtonWidthTests|ControlTypographyTests|NativeFocusBridgeTests.testWorkspaceUntrackedCheckboxSupportsTabAndSpace'
-  exit
-fi
-if [[ "${1:-}" == --test-dialog-focus ]]; then
-  swift test --build-system native --filter 'DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|DialogButtonWidthTests|RemoteAuthenticationLayoutTests'
-  exit
-fi
-if [[ "${1:-}" == --test-default-action ]]; then
-  swift test --build-system native --filter "${AUVGIT_DEFAULT_ACTION_TEST_FILTER:-DialogAppearanceTests.testDefaultActionCueSupportsSpaceWithoutTakingFirstResponder|DialogAppearanceTests.testRealPullSheetWaitsForTabAndCyclesButtonsOnEveryPresentation|DialogAppearanceTests.testPullDefaultActionIsPullWithoutTakingKeyboardFocus|DialogAppearanceTests.testDefaultButtonHighlightDoesNotReplaceDraftEditorFocus|DialogAppearanceTests.testLatePrimaryRegistrationOverridesRewrittenCancelShortcut|NativeFocusAppearanceTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-clone-dialogs ]]; then
-  swift test --build-system native --filter "${AUVGIT_CLONE_TEST_FILTER:-RepositoryCreationOperationTests|CloneDestinationTests|CloneAuthenticationTests|CloneCredentialSecurityTests|DialogButtonWidthTests|DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|WorkspaceProjectsTests|OperationProgressTests|UserOperationRetentionTests|LocalizationTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-smartgit-parity ]]; then
-  # Unshown AppKit hosts and temporary local repositories only. The explicit
-  # exclusions also protect an optional narrowed filter from activating windows.
-  swift test --build-system native -c release \
-    --filter "${AUVGIT_SMARTGIT_PARITY_FILTER:-GitCoreTests|Comparison|FileCompareSessionTests|History|LogLayoutAndSelectionTests|LogBranch|LogFileSortingTests|MainHistoryScopeTests|NativeCompactHistoryTableTests|CommitAvatarCacheTests|AuvGitLocalizationTests}" \
-    --skip 'ComparisonKeyboardShortcutsTests|HistoryKeyboardShortcutsTests|LogWindowSelectionFocusTests|ComparisonChromeGeometryTests.testMissingFileComparisonPaintsOpaqueBackgroundInBothAppearances|NativeCompactHistoryTableTests.testExpandedHistoryUsesNativeSelectedTextColorDuringTracking|NativeCompactHistoryTableTests.testNativeSelectionPaintsWhiteTextBeforeSwiftUISelectionUpdates'
-  exit
-fi
-if [[ "${1:-}" == --test-performance-review ]]; then
-  swift test --build-system native -c release --filter "${AUVGIT_REVIEW_TEST_FILTER:-Comparison|ConflictPreviewPerformanceTests|RepositorySwitchLatencyTests|RepositoryQuietRefreshTests|ForegroundRefreshTests|DiffPreviewPerformanceTests|FileCompareSessionTests|WorkspaceCommitTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-dialog-buttons ]]; then
-  swift test --build-system native --filter 'ControlTypographyTests|DialogButtonWidthTests|DialogAppearanceTests.testLatePrimaryRegistrationOverridesRewrittenCancelShortcut|DialogAppearanceTests.testAlertDefaultSkipsDisabledActionsAndPrefersCancelToDestructive|DialogAppearanceTests.testLongAlertMessagesScrollWhileActionsStayVisibleAndKeyboardReachable|DialogAppearanceTests.testRealSwiftUISheetUsesSharedOuterSilhouetteAndNativeDismissal|NativeFocusBridgeTests.testWorkspaceUntrackedCheckboxSupportsTabAndSpace'
-  exit
-fi
-if [[ "${1:-}" == --test-workspace-preview ]]; then
-  swift test --build-system native --filter "${AUVGIT_PREVIEW_TEST_FILTER:-WorkspaceSplitLayoutTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|WorkspaceQuickLookTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-checkbox-focus ]]; then
-  swift test --build-system native --filter "${AUVGIT_CHECKBOX_TEST_FILTER:-NativeFocusBridgeTests|NativeFocusAppearanceTests|WorkspaceCommitTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-terminal ]]; then
-  # Unshown AppKit hosts and isolated PTYs only; never activate a test window.
-  swift test --build-system native --filter "${AUVGIT_TERMINAL_TEST_FILTER:-TerminalAppearanceTests|WorkspaceKeyboardShortcutsTests|TerminalTests|NativeCompactHistoryTableTests.testHistoryToolTipsRejectDelayedRequestsOverTerminal}"
-  exit
-fi
-if [[ "${1:-}" == --test-context-focus ]]; then
-  swift test --build-system native --filter NativeFocusAppearanceTests
-  exit
-fi
-if [[ "${1:-}" == --test-refresh ]]; then
-  swift test --build-system native --filter "${AUVGIT_REFRESH_TEST_FILTER:-ForegroundRefreshTests|RepositoryRemoteSyncTests|WorkspaceProjectsTests}"
-  exit
-fi
-if [[ "${1:-}" == --test-file-sorting ]]; then
-  swift test --build-system native -c release --filter 'LogFileSortingTests|WorkspaceFilePreparationTests|WorkspaceNativeFilesTableTests|NativeCompactHistoryTableTests|LogWindowSelectionFocusTests'
-  exit
-fi
+}
+
+requested="${1:-}"
+test_preset --test-pull-recovery 'PullRecoveryTests|GitRepositoryTests.testLocalRemoteFetchPullPushAndDivergence|BranchSwitchTests|PullResultNoticeTests'
+test_preset --test-remote-editor 'RepositoryContextEditorTests|RepositoryContextTests|RepositoryContextTargetingTests'
+test_preset --test-apple-design 'AppleWorkspaceDesignTests|WorkspaceSplitLayoutTests|ControlTypographyTests|ComparisonChromeGeometryTests.testChangeArrowPairIgnoresInheritedToolbarMinimumWidth|WorkspaceNativeFilesTableTests|NativeBranchTableTests|DialogAppearanceTests.testSheetUsesSharedRadiusWithoutSystemModalFrame|DialogAppearanceTests.testMainWindowClipsTheFrameContainingTheSheetDimmer'
+test_preset --test-log-layout "${AUVGIT_LOG_LAYOUT_TEST_FILTER:-LogLayoutAndSelectionTests|WorkspaceSplitLayoutTests|NativeFocusAppearanceTests|NativeBranchTableTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|LogFileSortingTests}"
+test_preset --test-log-branch-selection 'LogBranchNavigationTests|LogBranchSelectionTests|HistoryRemoteScopeTests|MainHistoryScopeTests|HistoryBranchUnionTests|HistoryScopeAndDateTests|ListRangeSelectionTests'
+test_preset --test-configured-remotes 'NativeBranchTableTests|RepositoryRemoteSyncTests.testConfiguredRemote|RepositoryChangeStateTests|RepositoryPresentationCacheTests'
+test_preset --test-comparison-lifecycle "${AUVGIT_COMPARISON_LIFECYCLE_FILTER:-ComparisonSearchInputTests|ComparisonSearchShortcutFocusTests|ComparisonSearchTests|WorkspaceNativeFilesTableTests|WorkspaceFilesLifecycleTests|WorkspaceFilePreparationTests}"
+test_preset --test-interaction-latency "${AUVGIT_LATENCY_TEST_FILTER:-InteractionLatencyTests|ForegroundRefreshTests|RepositoryQuietRefreshTests|GitRepositoryTests|ConflictResolutionGateTests|ComparisonReviewTests|ComparisonUndoTests|LoadingPerformanceRegressionTests|RepositoryReadCoordinatorTests}" release
+test_preset --test-fetch-branches "${AUVGIT_FETCH_BRANCHES_TEST_FILTER:-FetchOutcomeTests|FetchResultNoticeTests|FetchRemoteBranchesTests|NativeBranchTableTests|RemoteAuthenticationTests|GitProcessTests|PullRecoveryTests|NetworkAuthenticationPolicyTests|OperationFailureTests|GitCommandLogTests}"
+test_preset --test-project-selection 'RepositorySidebarScrollTests|RepositorySidebarSelectionTests|RepositoryCreationOperationTests|WorkspaceProjectsTests|ListRangeSelectionTests|WorktreeRepositoryStoreTests|RepositorySwitchLatencyTests.testLatestRepositoryClickWinsWhilePreviousOpenIsWaiting'
+test_preset --test-batch-stash-drop 'NativeBranchTableTests|GitInteractionTests.testBatchStashDrop|StashPresentationTests|ListRangeSelectionTests'
+test_preset --test-stash-sidebar 'NativeBranchTableTests|StashPresentationTests|ListRangeSelectionTests|StashHistoryTests'
+test_preset --test-list-selection 'ListRangeSelectionTests|NativeBranchTableTests|NativeCompactHistoryTableTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|LogFileSortingTests' debug 'testExpandedHistoryUsesNativeSelectedTextColorDuringTracking|testNativeSelectionPaintsWhiteTextBeforeSwiftUISelectionUpdates'
+test_preset --test-dialog-dismissal 'DisabledDialogButtonTests|RemoteAuthenticationLayoutTests|DialogButtonWidthTests|PullRecoveryTests|HistoryResetTests|NetworkAuthenticationPolicyTests'
+test_preset --test-performance-round2 "${AUVGIT_ROUND2_TEST_FILTER:-RepositoryReadCoordinatorTests|RepositoryEventScopeTests|SessionSavePerformanceTests|ComparisonRailVirtualizationTests|ComparisonActionRailTests|ComparisonOverviewTests|ComparisonChromeGeometryTests|WorkspaceTreeCacheTests|WorkspaceTreeRenderingTests|WorkspaceFilePreparationTests|OperationLogContentTests|RepositoryQuietRefreshTests|ForegroundRefreshTests|LoadingPerformanceRegressionTests|RepositorySwitchLatencyTests|WorkspaceProjectsTests|GitProcessTests|RepositoryChangeStateTests}" release
+test_preset --test-loading-performance 'LoadingPerformanceRegressionTests|HistoryLoadingCacheTests|HistoryPaginationTests|HistoryRemoteScopeTests|WorkspaceProjectsTests|ComparisonSearchTests|ComparisonDocumentGeometryTests|ComparisonInitialNavigationTests|ComparisonBandNavigationTests|ComparisonActionRailTests|ComparisonReviewTests|ComparisonPageRevealTests|ComparisonUndoTests|CommitAvatarCacheTests|StaticImagePreviewTests|SafeStaticDocumentTests|RepositorySwitchLatencyTests|RepositoryQuietRefreshTests|HistoryReferenceTests|HistoryBranchUnionTests|HistoryInspectionTests' release
+test_preset --test-dialog-audit "${AUVGIT_DIALOG_AUDIT_FILTER:-DialogOperationAuditTests|DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|DialogButtonWidthTests|DisabledDialogButtonTests|RemoteAuthenticationLayoutTests|WorkspaceCommitTests|RepositoryContextTargetingTests|RepositoryCreationOperationTests|HistoryResetTests|AICommitInputPolicyTests|NativeSelectAllTests|RepositoryWorkflowTests|InteractiveRebaseTests|ComparisonExtrasTests|RepositoryContextTests|NetworkAuthenticationPolicyTests|GuardedForcePushTests|PullRecoveryTests|CloneDestinationTests|CloneAuthenticationTests|CloneCredentialSecurityTests|ComparisonSearchTests|ExternalComparisonConfigurationTests}"
+test_preset --test-history-reset 'HistoryResetTests|HistoryResetSelectionTests'
+test_preset --test-staging 'GitRepositoryTests|ConflictResolutionGateTests|PartialStagingTests|FileManagementTests'
+test_preset --test-select-all 'NativeSelectAllTests|NativeFocusAppearanceTests|WorkspaceKeyboardShortcutsTests|ComparisonKeyboardShortcutsTests|HistoryKeyboardShortcutsTests'
+test_preset --test-localizations LocalizationTests
+test_preset --test-disabled-buttons 'DisabledDialogButtonTests|DialogButtonWidthTests|ControlTypographyTests|NativeFocusBridgeTests.testWorkspaceUntrackedCheckboxSupportsTabAndSpace'
+test_preset --test-dialog-focus 'DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|DialogButtonWidthTests|RemoteAuthenticationLayoutTests'
+test_preset --test-default-action "${AUVGIT_DEFAULT_ACTION_TEST_FILTER:-DialogAppearanceTests.testDefaultActionCueSupportsSpaceWithoutTakingFirstResponder|DialogAppearanceTests.testRealPullSheetWaitsForTabAndCyclesButtonsOnEveryPresentation|DialogAppearanceTests.testPullDefaultActionIsPullWithoutTakingKeyboardFocus|DialogAppearanceTests.testDefaultButtonHighlightDoesNotReplaceDraftEditorFocus|DialogAppearanceTests.testLatePrimaryRegistrationOverridesRewrittenCancelShortcut|NativeFocusAppearanceTests}"
+test_preset --test-clone-dialogs "${AUVGIT_CLONE_TEST_FILTER:-RepositoryCreationOperationTests|CloneDestinationTests|CloneAuthenticationTests|CloneCredentialSecurityTests|DialogButtonWidthTests|DialogAppearanceTests|NativeFocusBridgeTests|NativeFocusAppearanceTests|WorkspaceProjectsTests|OperationProgressTests|UserOperationRetentionTests|LocalizationTests}"
+test_preset --test-smartgit-parity "${AUVGIT_SMARTGIT_PARITY_FILTER:-GitCoreTests|Comparison|FileCompareSessionTests|History|LogLayoutAndSelectionTests|LogBranch|LogFileSortingTests|MainHistoryScopeTests|NativeCompactHistoryTableTests|CommitAvatarCacheTests|AuvGitLocalizationTests}" release 'ComparisonKeyboardShortcutsTests|HistoryKeyboardShortcutsTests|LogWindowSelectionFocusTests|ComparisonChromeGeometryTests.testMissingFileComparisonPaintsOpaqueBackgroundInBothAppearances|NativeCompactHistoryTableTests.testExpandedHistoryUsesNativeSelectedTextColorDuringTracking|NativeCompactHistoryTableTests.testNativeSelectionPaintsWhiteTextBeforeSwiftUISelectionUpdates'
+test_preset --test-performance-review "${AUVGIT_REVIEW_TEST_FILTER:-Comparison|ConflictPreviewPerformanceTests|RepositorySwitchLatencyTests|RepositoryQuietRefreshTests|ForegroundRefreshTests|DiffPreviewPerformanceTests|FileCompareSessionTests|WorkspaceCommitTests}" release
+test_preset --test-dialog-buttons 'ControlTypographyTests|DialogButtonWidthTests|DialogAppearanceTests.testLatePrimaryRegistrationOverridesRewrittenCancelShortcut|DialogAppearanceTests.testAlertDefaultSkipsDisabledActionsAndPrefersCancelToDestructive|DialogAppearanceTests.testLongAlertMessagesScrollWhileActionsStayVisibleAndKeyboardReachable|DialogAppearanceTests.testRealSwiftUISheetUsesSharedOuterSilhouetteAndNativeDismissal|NativeFocusBridgeTests.testWorkspaceUntrackedCheckboxSupportsTabAndSpace'
+test_preset --test-workspace-preview "${AUVGIT_PREVIEW_TEST_FILTER:-WorkspaceSplitLayoutTests|WorkspaceNativeFilesTableTests|WorkspaceTreeRenderingTests|WorkspaceQuickLookTests}"
+test_preset --test-checkbox-focus "${AUVGIT_CHECKBOX_TEST_FILTER:-NativeFocusBridgeTests|NativeFocusAppearanceTests|WorkspaceCommitTests}"
+test_preset --test-terminal "${AUVGIT_TERMINAL_TEST_FILTER:-TerminalAppearanceTests|WorkspaceKeyboardShortcutsTests|TerminalTests|NativeCompactHistoryTableTests.testHistoryToolTipsRejectDelayedRequestsOverTerminal}"
+test_preset --test-context-focus NativeFocusAppearanceTests
+test_preset --test-refresh "${AUVGIT_REFRESH_TEST_FILTER:-ForegroundRefreshTests|RepositoryRemoteSyncTests|WorkspaceProjectsTests}"
+test_preset --test-file-sorting 'LogFileSortingTests|WorkspaceFilePreparationTests|WorkspaceNativeFilesTableTests|NativeCompactHistoryTableTests|LogWindowSelectionFocusTests' release
+
+usage() {
+  print "Usage: $0 [--no-install|--help|--test-…]"
+  print -rl -- "${test_flags[@]}"
+}
 INSTALL_APP=true
-case "${1:-}" in
+case "$requested" in
   "") ;;
   --no-install) INSTALL_APP=false ;;
-  *) print -u2 "Usage: $0 [--no-install|--test-pull-recovery|--test-localizations|--test-dialog-dismissal|--test-dialog-focus|--test-dialog-audit|--test-clone-dialogs|--test-smartgit-parity|--test-performance-review|--test-loading-performance|--test-dialog-buttons|--test-file-sorting|--test-refresh|--test-workspace-preview]"; exit 1 ;;
+  --help|-h) usage; exit 0 ;;
+  *) usage >&2; exit 1 ;;
 esac
 python3 scripts/check-localizations.py
 rm -rf -- "$PWD/.artifacts"
