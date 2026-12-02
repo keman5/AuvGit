@@ -21,7 +21,6 @@ struct MainWindow: View {
     @State private var repositoryFocusRequest: UUID?
     @StateObject private var branchesFocus = WorkspaceFileFocus()
     @StateObject private var changesFocus = WorkspaceFileFocus()
-    @StateObject private var conflictEdits = WorkspaceConflictEdits()
     @StateObject private var terminals = TerminalSessions()
     @StateObject private var authentication = RemoteAuthenticationCoordinator()
     @AppStorage("preferences.filterCase") private var preferenceFilterCase = "insensitive"
@@ -817,7 +816,7 @@ struct MainWindow: View {
     var diffPane: some View {
         VStack(spacing: 0) {
             if let snapshot = store.conflictPreview, let repository = store.repository {
-                WorkspaceConflictPreview(snapshot: snapshot, repository: repository, edits: conflictEdits,
+                WorkspaceConflictPreview(snapshot: snapshot, repository: repository, edits: store.conflictEdits,
                     permitsEditing: !store.isBusy && store.canMutateDisplayedDiff && store.selectedFile?.path == snapshot.path,
                     didSave: {
                         if store.repository === repository {

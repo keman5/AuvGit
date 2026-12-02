@@ -26,9 +26,8 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         return repository
     }
 
-    private func textViews(in view: NSView) -> [NSTextView] {
-        if let text = view as? NSTextView { return [text] }
-        return view.subviews.flatMap { textViews(in: $0) }
+    private func descendants(in view: NSView) -> [NSView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
     }
 
     func testOnlyMiddlePaneAcceptsTypingAndSavingKeepsIndexUnmerged() async throws {
@@ -46,13 +45,22 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         let snapshot = try XCTUnwrap(store.conflictPreview)
         XCTAssertTrue(store.canMutateDisplayedDiff)
         let file = repository.url.appendingPathComponent(snapshot.path)
-        let edits = WorkspaceConflictEdits()
+        let edits = store.conflictEdits
         _ = NSApplication.shared
-        let host = NSHostingView(rootView: WorkspaceConflictPreview(snapshot: snapshot, repository: repository,
-            edits: edits, permitsEditing: store.canMutateDisplayedDiff, didSave: {}))
-        host.frame = NSRect(x: 0, y: 0, width: 900, height: 350)
+        func makeHost() -> NSHostingView<WorkspaceConflictPreview> {
+            NSHostingView(rootView: WorkspaceConflictPreview(snapshot: snapshot, repository: repository,
+                edits: store.conflictEdits, permitsEditing: store.canMutateDisplayedDiff, didSave: {
+                    await store.refreshAfterRepositoryChange(at: repository.url)
+                }))
+        }
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 350)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = makeHost()
+        window.contentView = host
         host.layoutSubtreeIfNeeded()
-        let panes = textViews(in: host).compactMap { $0 as? ComparisonTextView }
+        let panes = descendants(in: host).compactMap { $0 as? ComparisonTextView }
         XCTAssertEqual(panes.map(\.isEditable), [false, true, false])
         guard panes.count == 3 else { return }
 
@@ -60,9 +68,24 @@ final class WorkspaceConflictEditingTests: XCTestCase {
         XCTAssertEqual(edits.text(for: file, snapshot: snapshot), "merged by typing\n")
         XCTAssertEqual(try Data(contentsOf: file), snapshot.worktree.data)
 
-        await edits.save(snapshot, repository: repository, didSave: {
-            await store.refreshAfterRepositoryChange(at: repository.url)
-        })
+        let rebuilt = makeHost()
+        window.contentView = rebuilt
+        rebuilt.layoutSubtreeIfNeeded()
+        let views = descendants(in: rebuilt)
+        let editor = try XCTUnwrap(views.compactMap { $0 as? ComparisonTextView }.first { $0.isEditable })
+        XCTAssertEqual(editor.string, "merged by typing\n")
+        let region = try XCTUnwrap(views.compactMap { $0 as? ComparisonKeyboardRegion.RegionView }.first)
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        let binding = region.shortcuts.binding(.compareSave)
+        let key = String(binding.character)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: binding.eventModifiers,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+            isARepeat: false, keyCode: 0))
+        XCTAssertNil(region.handle(event))
+        let deadline = ContinuousClock.now + .seconds(4)
+        while edits.isDirty(file), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let saved = try await repository.fileComparison(path: snapshot.path)
         XCTAssertEqual(saved.worktree.text, "merged by typing\n")
         XCTAssertEqual(store.conflictPreview?.worktree.text, "merged by typing\n")

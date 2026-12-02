@@ -71,6 +71,7 @@ struct AuvGitApp: App {
 final class RepositoryStore: ObservableObject {
     let sessionIdentity = UUID()
     let sidebarState: RepositorySidebarState
+    let conflictEdits = WorkspaceConflictEdits()
     weak var workspaceProjects: WorkspaceProjects?
     var persistsWorkspaceSession: Bool { persistsSession }
     func makeWorkspaceProjectStore() -> RepositoryStore {
