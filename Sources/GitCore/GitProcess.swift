@@ -20,7 +20,7 @@ private final class Capture: @unchecked Sendable {
     private var overflow = false
     private var prefixComplete = false
     var completedPrefix: Bool { lock.lock(); defer { lock.unlock() }; return prefixComplete }
-    func read(_ handle: FileHandle, onChunk: (@Sendable (String) -> Void)? = nil, prefixBytes: Int? = nil, onPrefix: (() -> Void)? = nil) {
+    func read(_ handle: FileHandle, onChunk: (@Sendable (String) -> Void)? = nil, prefixBytes: Int? = nil) {
         defer { try? handle.close() }
         while true {
             let chunk = prefixBytes.map { handle.readData(ofLength: max(1, $0 - bytes.count)) } ?? handle.availableData
@@ -33,30 +33,16 @@ private final class Capture: @unchecked Sendable {
             onChunk?(String(decoding: chunk, as: UTF8.self))
             if let prefixBytes, bytes.count >= prefixBytes {
                 lock.lock(); prefixComplete = true; lock.unlock()
-                onPrefix?(); return
+                return
             }
         }
     }
     func result() -> (Data, Bool) { lock.lock(); defer { lock.unlock() }; return (bytes, overflow) }
 }
-private final class GitCancellation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var pid: pid_t = 0
-    private var cancelled = false
-    func cancel() {
-        lock.lock(); cancelled = true
-        if pid > 0 { kill(-pid, SIGTERM) }
-        lock.unlock()
-    }
-    func install(_ value: pid_t) { lock.lock(); pid = value; if cancelled { kill(-pid, SIGTERM) }; lock.unlock() }
-    func clear() { lock.lock(); pid = 0; lock.unlock() }
-    var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
-}
-
 enum GitProcess {
     static let defaultSSHCommand = "ssh -oBatchMode=yes"
     static func run(at directory: URL, arguments: [String], allowedCodes: Set<Int32> = [0], timeout: TimeInterval? = nil, executable: String? = nil, progress: (@Sendable (String) -> Void)? = nil, outputFile: URL? = nil, outputPrefixBytes: Int? = nil, inputFile: URL? = nil, literalPathspecs: Bool = true, environmentOverrides: [String: String] = [:], noninteractive: Bool = false, sshCommand: String? = nil) async throws -> GitOutput {
-        let cancellation = GitCancellation()
+        let cancellation = SubprocessCancellation()
         let started = Date()
         let commandExecutable = executable ?? GitRuntimePreferences.shared.executablePath
         let preferences = GitRuntimePreferences.shared
@@ -98,7 +84,7 @@ enum GitProcess {
         do { _ = try await run(at: directory, arguments: arguments, outputFile: outputFile) }
         catch { try? FileManager.default.removeItem(at: outputFile); throw error }
     }
-    private static func runBlocking(at directory: URL, arguments: [String], allowedCodes: Set<Int32>, timeout: TimeInterval, executable: String, progress: (@Sendable (String) -> Void)?, outputFile: URL?, outputPrefixBytes: Int?, inputFile: URL?, literalPathspecs: Bool, environmentOverrides: [String: String], noninteractive: Bool, sshCommand: String?, cancellation: GitCancellation) throws -> GitOutput {
+    private static func runBlocking(at directory: URL, arguments: [String], allowedCodes: Set<Int32>, timeout: TimeInterval, executable: String, progress: (@Sendable (String) -> Void)?, outputFile: URL?, outputPrefixBytes: Int?, inputFile: URL?, literalPathspecs: Bool, environmentOverrides: [String: String], noninteractive: Bool, sshCommand: String?, cancellation: SubprocessCancellation) throws -> GitOutput {
         let prefixLimit = outputPrefixBytes.map { min(32 * 1024 * 1024, max(1, $0)) }
         if cancellation.isCancelled { throw CancellationError() }
         var environment = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
@@ -129,89 +115,43 @@ enum GitProcess {
         var stdoutFD = [Int32](repeating: 0, count: 2), stderrFD = [Int32](repeating: 0, count: 2)
         guard Darwin.pipe(&stdoutFD) == 0 else { throw GitError("Cannot create Git output pipe.") }
         guard Darwin.pipe(&stderrFD) == 0 else { close(stdoutFD[0]); close(stdoutFD[1]); throw GitError("Cannot create Git error pipe.") }
-        var actions: posix_spawn_file_actions_t?
-        var attributes: posix_spawnattr_t?
-        posix_spawn_file_actions_init(&actions); posix_spawnattr_init(&attributes)
-        defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
-        posix_spawn_file_actions_addchdir_np(&actions, directory.path)
-        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, inputFile?.path ?? "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, destinationFD >= 0 ? destinationFD : stdoutFD[1], STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&actions, stderrFD[1], STDERR_FILENO)
-        for fd in stdoutFD + stderrFD { posix_spawn_file_actions_addclose(&actions, fd) }
-        if destinationFD >= 0 { posix_spawn_file_actions_addclose(&actions, destinationFD) }
-        // The process group is installed atomically before exec, so descendants inherit it.
-        // GUI/test worker threads may block signals. Git must be able to stop
-        // transport helpers during error cleanup instead of waiting until timeout.
-        var signalMask = sigset_t()
-        sigemptyset(&signalMask)
-        posix_spawnattr_setsigmask(&attributes, &signalMask)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK))
-        posix_spawnattr_setpgroup(&attributes, 0)
-        let argv = ([executable] + arguments).map { strdup($0) } + [nil]
-        let env = environment.map { strdup($0.key + "=" + $0.value) } + [nil]
-        defer { argv.compactMap { $0 }.forEach { free($0) }; env.compactMap { $0 }.forEach { free($0) } }
-        var pid: pid_t = 0
-        let spawnCode = argv.withUnsafeBufferPointer { argv in env.withUnsafeBufferPointer { env in
-            posix_spawn(&pid, executable, &actions, &attributes, UnsafeMutablePointer(mutating: argv.baseAddress!), UnsafeMutablePointer(mutating: env.baseAddress!))
-        } }
+        let pid: pid_t
+        do {
+            pid = try Subprocess.start(executable: executable, arguments: arguments, directory: directory,
+                environment: environment, input: inputFile, stdout: destinationFD >= 0 ? destinationFD : stdoutFD[1],
+                stderr: stderrFD[1], cancellation: cancellation)
+        } catch {
+            for fd in stdoutFD + stderrFD { close(fd) }
+            if case SubprocessError.start(let code) = error {
+                throw GitError("Cannot start Git: \(String(cString: strerror(code))).")
+            }
+            throw error
+        }
         close(stdoutFD[1]); close(stderrFD[1])
-        guard spawnCode == 0 else { close(stdoutFD[0]); close(stderrFD[0]); throw GitError("Cannot start Git: \(String(cString: strerror(spawnCode))).") }
-        cancellation.install(pid)
-        defer { cancellation.clear() }
-        let exited = DispatchSemaphore(value: 0)
-        let exitSource = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
-        exitSource.setEventHandler { exited.signal() }
-        exitSource.resume()
-        defer { exitSource.cancel() }
+
         let out = Capture(), err = Capture(), readers = DispatchGroup()
-        let stdoutHandle = FileHandle(fileDescriptor: stdoutFD[0], closeOnDealloc: true), stderrHandle = FileHandle(fileDescriptor: stderrFD[0], closeOnDealloc: true)
-        let spawnedPID = pid
-        readers.enter(); DispatchQueue.global().async {
-            out.read(stdoutHandle, prefixBytes: prefixLimit, onPrefix: { kill(-spawnedPID, SIGTERM) })
-            readers.leave()
+        let stdoutHandle = FileHandle(fileDescriptor: stdoutFD[0], closeOnDealloc: true)
+        let stderrHandle = FileHandle(fileDescriptor: stderrFD[0], closeOnDealloc: true)
+        readers.enter()
+        DispatchQueue.global().async { out.read(stdoutHandle, prefixBytes: prefixLimit); readers.leave() }
+        readers.enter()
+        DispatchQueue.global().async { err.read(stderrHandle, onChunk: progress); readers.leave() }
+        let exit: SubprocessExit
+        do {
+            exit = try Subprocess.wait(for: pid, timeout: timeout, cancellation: cancellation, readers: readers,
+                                       stopWhen: { out.completedPrefix })
+        } catch SubprocessError.wait(let code) {
+            throw GitError("Cannot wait for Git: \(String(cString: strerror(code))).")
+        } catch SubprocessError.reap(let code) {
+            throw GitError("Cannot collect Git exit status: \(String(cString: strerror(code))).")
+        } catch SubprocessError.retainedOutput {
+            throw GitError("Git exited but an external helper kept its output stream open.")
+        } catch SubprocessError.timedOut {
+            throw GitError("Git operation timed out after \(Int(timeout)) seconds.")
         }
-        readers.enter(); DispatchQueue.global().async { err.read(stderrHandle, onChunk: progress); readers.leave() }
-        let deadline = Date().addingTimeInterval(timeout)
-        var status: Int32 = 0, stopped: Date?, timedOut = false, wasCancelled = false
-        var waitFailure: Int32?
-        while true {
-            var info = siginfo_t()
-            let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
-            if result == -1 {
-                if errno == EINTR { continue }
-                waitFailure = errno; break
-            }
-            if info.si_pid == pid { break }
-            if cancellation.isCancelled || (!out.completedPrefix && Date() >= deadline) {
-                wasCancelled = cancellation.isCancelled; timedOut = !wasCancelled
-                if stopped == nil { stopped = Date(); kill(-pid, SIGTERM) }
-                if let stopped, Date().timeIntervalSince(stopped) >= 0.5 { kill(-pid, SIGKILL) }
-            } else if out.completedPrefix {
-                // Git may wait for a helper after its stdout has been closed. Prefix
-                // completion owns the same bounded shutdown as timeout/cancellation.
-                if stopped == nil { stopped = Date(); kill(-pid, SIGTERM) }
-                if let stopped, Date().timeIntervalSince(stopped) >= 0.5 { kill(-pid, SIGKILL) }
-            }
-            _ = exited.wait(timeout: .now() + 0.02)
-        }
-        wasCancelled = wasCancelled || cancellation.isCancelled
-        // Keep the exited leader unreaped until all group signalling is complete, avoiding PID reuse.
-        if wasCancelled || timedOut || (waitFailure != nil && waitFailure != ECHILD) { kill(-pid, SIGKILL) }
-        let retainedOutput = readers.wait(timeout: .now() + 2) == .timedOut
-        if retainedOutput { kill(-pid, SIGKILL); _ = readers.wait(timeout: .now() + 1) }
-        wasCancelled = wasCancelled || cancellation.isCancelled
-        if wasCancelled { kill(-pid, SIGKILL) }
-        cancellation.clear()
-        var reap: pid_t
-        repeat { reap = waitpid(pid, &status, 0) } while reap == -1 && errno == EINTR
-        if wasCancelled { throw CancellationError() }
-        if let waitFailure { throw GitError("Cannot wait for Git: \(String(cString: strerror(waitFailure))).") }
-        if reap == -1 { throw GitError("Cannot collect Git exit status: \(String(cString: strerror(errno))).") }
-        if retainedOutput { throw GitError("Git exited but an external helper kept its output stream open.") }
-        if timedOut { throw GitError("Git operation timed out after \(Int(timeout)) seconds.") }
         let (data, oversized) = out.result(), (errorData, errorOversized) = err.result()
         if oversized || errorOversized { throw GitError("Git output exceeds the 32 MB display limit.") }
-        let code: Int32 = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        let code = exit.signal == 0 ? exit.code : 128 + exit.signal
         let output = GitOutput(data: data, error: String(decoding: errorData, as: UTF8.self), code: code)
         let prefixFinished = out.completedPrefix && [Int32(0), 128 + SIGTERM, 128 + SIGPIPE, 128 + SIGKILL].contains(code)
         if !allowedCodes.contains(code), output.error.contains("git-lfs"), output.error.contains("not found") || output.error.contains("No such file") {
