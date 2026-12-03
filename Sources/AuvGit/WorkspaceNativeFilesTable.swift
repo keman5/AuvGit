@@ -204,7 +204,6 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
         private var icons: [String: NSImage] = [:]
         private var statusWidths: [String: CGFloat] = [:]
         private var columnLanguage = L10n.language
-        private var menuActions: [Int: (FileAction, Set<String>, UUID)] = [:]
         init(_ parent: WorkspaceNativeFilesTable) {
             self.parent = parent
             toolTipFilesByPath = Dictionary(parent.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -438,50 +437,18 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
             let row = table.row(at: point)
             guard rows.indices.contains(row) else { return nil }
             let paths = self.paths(table.selectedRowIndexes.rowsForAction(at: row))
-            let existing = Set(paths.filter { path in parent.repository.map { FileManager.default.fileExists(atPath: $0.url.appendingPathComponent(path).path) } ?? false })
-            let eligibility = WorkspaceContextEligibility(paths: paths, files: parent.files, existing: existing, recreatableConflicts: parent.recreatableConflicts)
-            let ignored = Set(rows.lazy.filter(\.isIgnored).map(\.path))
-            let writable = ignored.isDisjoint(with: paths)
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            menuActions.removeAll()
-            func item(_ key: String, _ action: FileAction, _ enabled: Bool = true) {
-                let entry = NSMenuItem(title: fileContextText(key), action: #selector(performMenu(_:)), keyEquivalent: "")
-                entry.target = self; entry.tag = menuActions.count
-                entry.isEnabled = enabled && !parent.isBusy && parent.repository != nil
-                menuActions[entry.tag] = (action, paths, generation)
-                menu.addItem(entry)
-            }
-            item("compare", .compare, paths.count == 1 && writable)
-            if eligibility.canResolveConflicts && writable {
-                let submenu = NSMenu(); submenu.autoenablesItems = false
-                for (key, action) in [("resolveOurs", FileAction.resolveOurs), ("resolveTheirs", .resolveTheirs), ("resolveBoth", .resolveBoth)] {
-                    item(key, action)
-                    let option = menu.items.last!; menu.removeItem(option); submenu.addItem(option)
-                }
-                let entry = NSMenuItem(title: fileContextText("resolveConflict"), action: nil, keyEquivalent: "")
-                entry.submenu = submenu; menu.addItem(entry)
-            }
-            if eligibility.canRecreateConflict && writable { item("recreateConflict", .recreateConflict) }
-            item("history", .history, writable && eligibility.canHistory(allowCleanFile: false))
-            menu.addItem(.separator())
-            item("stage", .stage, eligibility.canGit(.stage))
-            item("unstage", .unstage, eligibility.canGit(.unstage))
-            item("discard", .discard, eligibility.canGit(.discard))
-            menu.addItem(.separator())
-            item("rename", .rename, paths.count == 1 && eligibility.allExisting && writable)
-            item("ignore", .ignore, eligibility.canIgnore)
-            item("trash", .trash, eligibility.allExisting && writable)
-            menu.addItem(.separator())
-            item("copyPath", .copyPath)
-            menu.addItem(.separator())
-            item("open", .open, eligibility.allExisting)
-            item("reveal", .reveal)
-            return menu
+            let readOnly = Set(paths.filter { path in
+                pathIndices[path].map { rows[$0].isIgnored } ?? false
+            })
+            return WorkspaceContextMenu(paths: paths, files: parent.files, repository: parent.repository,
+                isBusy: parent.isBusy, generation: generation, recreatableConflicts: parent.recreatableConflicts,
+                readOnlyPaths: readOnly).make(target: self, selector: #selector(performMenu(_:)))
         }
         @objc private func performMenu(_ item: NSMenuItem) {
-            guard item.isEnabled, parent.isReady, !parent.isBusy, let (action, paths, id) = menuActions[item.tag], id == generation else { return }
-            parent.onAction(action, paths)
+            guard item.isEnabled, parent.isReady, !parent.isBusy,
+                  let command = item.representedObject as? WorkspaceContextMenu.Command,
+                  command.generation == generation else { return }
+            parent.onAction(command.action, command.paths)
         }
     }
 }
