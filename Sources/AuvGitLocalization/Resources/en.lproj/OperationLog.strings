@@ -300,3 +300,5 @@
 "The remote changed during background refresh. Fetch again to check the updated remote." = "The remote changed during background refresh. Fetch again to check the updated remote.";
 "The remote changed before the authenticated fetch. Fetch again." = "The remote changed before the authenticated fetch. Fetch again.";
 "Invalid Git configuration count." = "Invalid Git configuration count.";
+
+"The selected folder now belongs to another Git repository." = "The selected folder now belongs to another Git repository.";
