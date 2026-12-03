@@ -168,16 +168,30 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
     }
 
     func testFirstDiskCachedOpenPublishesBeforeBlockedStatusWithin100Milliseconds() async throws {
+        try await checkFirstDiskCachedOpen(diffPath: "file.txt")
+    }
+
+    func testFirstDiskCachedOpenHidesDiffForAnotherFileWithSameName() async throws {
+        try await checkFirstDiskCachedOpen(diffPath: "z/file.txt")
+    }
+
+    private func checkFirstDiskCachedOpen(diffPath: String) async throws {
         let root = root()
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try await repository(root, "first"), second = try await repository(root, "second")
         try "cached content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        if diffPath != "file.txt" {
+            let other = second.appendingPathComponent(diffPath)
+            try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("a different file\n".utf8).write(to: other)
+        }
         let repo = GitRepository(url: second), cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
         let files = try await repo.status(), branches = try await repo.branches(), commits = try await repo.log()
         let state = try await repo.changeState(files: files)
         let snapshot = RepositoryPresentationSnapshot(files: files, branches: branches, branch: "main", stashes: [.init(ref: "stash@{0}", subject: "Cached stash")],
             commits: commits, loadedCount: commits.count, observedState: state, historyState: state.history, mainHistoryHead: commits.first?.hash,
-            diffText: "cached comparison", diffIdentity: "cached", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree",
+            diffText: "cached comparison", diffIdentity: "\(second.path)|workspace|\(diffPath)|false|false",
+            diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree",
             graphHeadCommitID: commits.first?.hash)
         try await cache.save(snapshot, for: second).value
         try "fresh content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
@@ -218,14 +232,15 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         XCTAssertLessThan(elapsed, 0.1, "Disk snapshot publication must not wait for Git status")
         XCTAssertEqual(store.files, files); XCTAssertEqual(store.branches, branches); XCTAssertEqual(store.commits, commits)
         XCTAssertEqual(store.graphHeadCommitID, commits.first?.hash)
-        XCTAssertEqual(store.stashes, snapshot.stashes); XCTAssertEqual(store.diffText, "cached comparison")
+        let expectedPreview = diffPath == "file.txt" ? "cached comparison" : ""
+        XCTAssertEqual(store.stashes, snapshot.stashes); XCTAssertEqual(store.diffText, expectedPreview)
         XCTAssertEqual(store.selectedCommit, commits.first?.hash)
         XCTAssertEqual(store.selectedPaths, ["file.txt"])
         XCTAssertTrue(store.isBusy); XCTAssertFalse(store.canMutateDisplayedDiff)
         let blocked = second.appendingPathComponent(".git/status-blocked"), deadline = Date().addingTimeInterval(2)
         while !FileManager.default.fileExists(atPath: blocked.path), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
-        XCTAssertTrue(store.isBusy); XCTAssertEqual(store.diffText, "cached comparison")
+        XCTAssertTrue(store.isBusy); XCTAssertEqual(store.diffText, expectedPreview)
         try Data().write(to: second.appendingPathComponent(".git/release-status"))
         await opening.value
         XCTAssertFalse(store.isBusy); XCTAssertNil(store.error)

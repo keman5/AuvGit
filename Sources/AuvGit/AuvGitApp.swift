@@ -942,7 +942,7 @@ final class RepositoryStore: ObservableObject {
                         defer { prepared.closeTransientSession() }
                         prepared.repository = repo; prepared.repositoryURL = repo.url
                         prepared.restoreHistorySnapshot(snapshot)
-                        if snapshot.diffIdentity == nil { await prepared.loadDiff() }
+                        if prepared.displayedDiffIdentity == nil { await prepared.loadDiff() }
                         guard mayPrepare(path) else { return }
                         let tree: [WorkspaceFileNode]?
                         if WorkspaceTreeCache.shared.nodes(for: path) == nil {
@@ -1464,10 +1464,6 @@ final class RepositoryStore: ObservableObject {
         checkedHistoryRefs = nil; historyPinnedCommit = nil; historyStashHash = nil; historyStashRef = nil
         commitFiles = snapshot.commitFiles
         historyFileDetails = snapshot.historyFileDetails
-        diffText = snapshot.diffText; staticPreview = snapshot.staticPreview; conflictPreview = snapshot.conflictPreview
-        displayedDiffIdentity = snapshot.diffIdentity; diffRevisionFilename = snapshot.diffFilename
-        diffLeftRevision = snapshot.diffLeft; diffRightRevision = snapshot.diffRight
-        setDiffTitle(snapshot.diffTitle, arguments: snapshot.diffArguments)
         loadingDiff = false; loadingHistory = false; selectFirstHistoryCommit = false
         files = snapshot.files; filesGeneration = snapshot.filesGeneration
         branches = snapshot.branches; remoteNames = snapshot.remoteNames; branch = snapshot.branch; stashes = snapshot.stashes
@@ -1491,13 +1487,21 @@ final class RepositoryStore: ObservableObject {
         let restoredVirtualSelection = !(snapshot.viewState.selectedHistoryIDs ?? []).isDisjoint(with: virtualIDs)
             || snapshot.viewState.selectedCommit.map(virtualIDs.contains) == true
         if usesCheckedHistoryScope && restoredVirtualSelection {
-            clearHistoryFileSelection(); clearDiff(); setDiffTitle("Select a file to view changes")
+            clearHistoryFileSelection()
         }
-        if followsCurrentBranch {
-            normalizeJournalSelection()
-            if snapshot.viewState.displaysHistorySelection == true || snapshot.viewState.historyComparisonRange != nil || snapshot.diffTitle == "%@  /  %@" {
-                clearDiff(); setDiffTitle("Select a file to view changes")
-            }
+        if followsCurrentBranch { normalizeJournalSelection() }
+        let obsoleteLogSelection = usesCheckedHistoryScope && restoredVirtualSelection
+        let obsoleteJournalPreview = followsCurrentBranch && (snapshot.viewState.displaysHistorySelection == true ||
+            snapshot.viewState.historyComparisonRange != nil || snapshot.diffTitle == "%@  /  %@")
+        if !obsoleteLogSelection, !obsoleteJournalPreview, snapshot.diffIdentity == requestedDiffIdentity {
+            diffText = snapshot.diffText
+            staticPreview = snapshot.staticPreview; conflictPreview = snapshot.conflictPreview
+            displayedDiffIdentity = snapshot.diffIdentity; diffRevisionFilename = snapshot.diffFilename
+            diffLeftRevision = snapshot.diffLeft; diffRightRevision = snapshot.diffRight
+            setDiffTitle(snapshot.diffTitle, arguments: snapshot.diffArguments)
+        } else {
+            clearDiff()
+            setDiffTitle("Select a file to view changes")
         }
     }
     func setShowMergedCommits(_ value: Bool) {
