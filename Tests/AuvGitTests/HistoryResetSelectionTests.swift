@@ -7,6 +7,52 @@ import AuvGitLocalization
 
 @MainActor
 final class HistoryResetSelectionTests: XCTestCase {
+    func testCurrentCommitOffersParentResetAndPreservesWorkingFiles() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try await GitRepository.initialize(at: root)
+        for (key, value) in [("user.name", "Reset Tester"), ("user.email", "reset@example.invalid"), ("commit.gpgsign", "false")] {
+            _ = try await repo.workflowRead(["config", key, value])
+        }
+        let file = root.appendingPathComponent("file.txt")
+        for content in ["parent", "tip"] {
+            try content.write(to: file, atomically: true, encoding: .utf8)
+            try await repo.stage(paths: ["file.txt"])
+            try await repo.commit(message: content)
+        }
+        let parent = try await repo.workflowRevision("HEAD^")
+        let commits = try await repo.log(limit: 1, ref: "HEAD")
+        let current = try XCTUnwrap(commits.first)
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        let host = NSHostingView(rootView: HistoryResetSheet(store: store, request: HistoryResetRequest(commit: current, repositoryURL: repo.url, advanced: true)).nativeFocusRoot())
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 550)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host
+        defer { window.close() }
+        func button(_ title: String, in view: NSView) -> NSButton? {
+            if let button = view as? NSButton, button.title == title { return button }
+            return view.subviews.lazy.compactMap { button(title, in: $0) }.first
+        }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while button(L10n.text("selectParent", table: "HistoryReset"), in: host) == nil, ContinuousClock.now < deadline {
+            host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20))
+        }
+        let selectParent = try XCTUnwrap(button(L10n.text("selectParent", table: "HistoryReset"), in: host))
+        selectParent.performClick(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        try XCTUnwrap(button(L10n.text("confirm", table: "HistoryReset"), in: host)).performClick(nil)
+        while (try await repo.workflowRevision("HEAD")) != parent, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let head = try await repo.workflowRevision("HEAD")
+        let status = try await repo.status()
+        XCTAssertEqual(head, parent)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "tip")
+        XCTAssertTrue(status.contains { $0.path == "file.txt" && $0.isUnstaged && !$0.isStaged })
+    }
     func testMixedResetFromHistoryMenuSurvivesSameRepositoryRefresh() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

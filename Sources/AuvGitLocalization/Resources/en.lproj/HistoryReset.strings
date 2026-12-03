@@ -14,3 +14,4 @@
 "busy" = "The repository is busy. Wait for the current operation to finish, then try again.";
 "mixedAtCurrentCommit" = "This is the current commit. Mixed reset only unstages changes here. To undo this commit and keep its changes, select its parent instead.";
 "resetting" = "Resetting…";
+"selectParent" = "Select parent to undo this commit";
