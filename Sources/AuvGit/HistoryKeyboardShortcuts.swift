@@ -8,36 +8,19 @@ struct HistoryKeyboardRegion: NSViewRepresentable {
     let find: () -> Void
     var navigate: (Bool) -> Void = { _ in }
     var showChanges: () -> Void = {}
-    final class RegionView: NSView {
-        var shortcuts = KeyboardShortcuts.shared
+    final class RegionView: WindowShortcutView {
         var paneScoped = false
         var action: (HistoryAction) -> Void = { _ in }
         var find: () -> Void = {}
         var navigate: (Bool) -> Void = { _ in }
         var showChanges: () -> Void = {}
-        private var monitor: Any?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            if window != nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self else { return event }
-                    return self.handle(event)
-                }
-            }
-        }
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
-        func handle(_ event: NSEvent) -> NSEvent? {
-            guard let window, window.attachedSheet == nil, event.window === window,
-                  !isHiddenOrHasHiddenAncestor else { return event }
+        override func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
             if paneScoped {
                 guard let responder = window.firstResponder as? NSView else { return event }
                 let visible = responder.visibleRect
                 guard !visible.isEmpty, bounds.contains(convert(NSPoint(x: visible.midX, y: visible.midY), from: responder)) else { return event }
             }
-            if Self.terminalOwnsFocus(window.firstResponder) { return event }
-            if window.firstResponder is ReadOnlyDiffTextView || window.firstResponder is ComparisonTextView { return event }
+            if ShortcutFocus.isInTerminal(window.firstResponder) || ShortcutFocus.isInComparison(window.firstResponder) { return event }
             let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
             let key = event.charactersIgnoringModifiers?.lowercased()
             if window.firstResponder is NSTextView || window.firstResponder is NSTextField {
@@ -57,14 +40,6 @@ struct HistoryKeyboardRegion: NSViewRepresentable {
             guard let command = ShortcutCommand.allCases.first(where: { $0.historyAction != nil && shortcuts.binding($0).matches(event) }),
                   let selectedAction = command.historyAction else { return event }
             action(selectedAction); return nil
-        }
-        private static func terminalOwnsFocus(_ responder: NSResponder?) -> Bool {
-            var view = responder as? NSView
-            while let current = view {
-                if current is RepositoryTerminalView { return true }
-                view = current.superview
-            }
-            return false
         }
     }
     func makeNSView(context: Context) -> RegionView { RegionView() }

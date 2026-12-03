@@ -137,9 +137,9 @@ final class NativeSelectAllTests: XCTestCase {
             XCTAssertFalse(appearance.handle(try key(in: window, flags: flags)))
         }
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 0))
-        window.beginSheet(sheet)
+        window.simulatedSheet = sheet
         XCTAssertFalse(appearance.handle(try key(in: window)))
-        window.endSheet(sheet)
+        window.simulatedSheet = nil
         let button = KeyViewProxy.Button(title: "Button", target: nil, action: nil)
         window.contentView?.addSubview(button)
         XCTAssertTrue(window.makeFirstResponder(button))
@@ -148,11 +148,12 @@ final class NativeSelectAllTests: XCTestCase {
         window.contentView?.addSubview(terminal)
         XCTAssertTrue(window.makeFirstResponder(terminal))
         XCTAssertFalse(appearance.handle(try key(in: window)), "Terminal key handling belongs to SwiftTerm")
+        XCTAssertFalse(window.isVisible)
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow() -> ShortcutTestWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 220),
+        let window = ShortcutTestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 220),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         return window
