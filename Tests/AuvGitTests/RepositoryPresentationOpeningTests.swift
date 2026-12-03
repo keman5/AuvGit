@@ -177,7 +177,8 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         let state = try await repo.changeState(files: files)
         let snapshot = RepositoryPresentationSnapshot(files: files, branches: branches, branch: "main", stashes: [.init(ref: "stash@{0}", subject: "Cached stash")],
             commits: commits, loadedCount: commits.count, observedState: state, historyState: state.history, mainHistoryHead: commits.first?.hash,
-            diffText: "cached comparison", diffIdentity: "cached", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree")
+            diffText: "cached comparison", diffIdentity: "cached", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree",
+            graphHeadCommitID: commits.first?.hash)
         try await cache.save(snapshot, for: second).value
         try "fresh content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
         try "new file\n".write(to: second.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
@@ -216,6 +217,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         XCTAssertEqual(store.repositoryURL?.path, second.path)
         XCTAssertLessThan(elapsed, 0.1, "Disk snapshot publication must not wait for Git status")
         XCTAssertEqual(store.files, files); XCTAssertEqual(store.branches, branches); XCTAssertEqual(store.commits, commits)
+        XCTAssertEqual(store.graphHeadCommitID, commits.first?.hash)
         XCTAssertEqual(store.stashes, snapshot.stashes); XCTAssertEqual(store.diffText, "cached comparison")
         XCTAssertEqual(store.selectedCommit, commits.first?.hash)
         XCTAssertEqual(store.selectedPaths, ["file.txt"])

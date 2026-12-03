@@ -27,6 +27,7 @@ struct RepositoryPresentationSnapshot: Codable, Sendable {
     var diffTitle = ""
     var diffArguments: [String] = []
     var workspaceStatusFailure: String? = nil
+    var graphHeadCommitID: String? = nil
 }
 
 final class RepositoryPresentationCache: @unchecked Sendable {

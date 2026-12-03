@@ -44,14 +44,19 @@ final class HistoryPaginationTests: XCTestCase {
         defer { store.closeTransientSession() }
         await store.open(first)
         XCTAssertEqual(store.commits.count, 25)
+        let firstHead = try await GitRepository(url: first).workflowRevision("HEAD")
+        XCTAssertEqual(store.graphHeadCommitID, firstHead)
         await store.loadHistory(reset: false)
         XCTAssertEqual(store.commits.count, 30)
 
         await store.open(second)
         XCTAssertEqual(store.commits.count, 1)
+        let secondHead = try await GitRepository(url: second).workflowRevision("HEAD")
+        XCTAssertEqual(store.graphHeadCommitID, secondHead)
         await store.open(first)
 
         XCTAssertEqual(store.commits.count, 30)
+        XCTAssertEqual(store.graphHeadCommitID, firstHead)
         XCTAssertFalse(store.hasMore)
     }
 

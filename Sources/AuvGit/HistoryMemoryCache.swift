@@ -33,6 +33,7 @@ struct HistoryMemorySnapshot {
     var workspaceStatusFailure: String? = nil
     var historyFileDetails: (source: HistoryFileSource, untracked: Set<String>)? = nil
     var historyPageSource: HistoryPageSource? = nil
+    var graphHeadCommitID: String? = nil
 
     func presentation(tree: [WorkspaceFileNode]?) -> RepositoryPresentationSnapshot {
         // The disk cache presents content while fresh validation supplies filesystem state.
@@ -43,7 +44,7 @@ struct HistoryMemorySnapshot {
             localUnpushedCommitHashes: localUnpushedCommitHashes, diffText: diffText,
             diffIdentity: diffIdentity, diffFilename: diffFilename, diffLeft: diffLeft,
             diffRight: diffRight, diffTitle: diffTitle, diffArguments: diffArguments,
-            workspaceStatusFailure: workspaceStatusFailure)
+            workspaceStatusFailure: workspaceStatusFailure, graphHeadCommitID: graphHeadCommitID)
     }
 }
 

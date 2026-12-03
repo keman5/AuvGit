@@ -368,7 +368,7 @@ final class RepositoryStore: ObservableObject {
     @Published var auxiliaryHistoryBranch: String?
     private var historySelectionTask: Task<Void, Never>?
     private var historySelectionVersion = UUID()
-    @Published var graphHeadCommitID: String?
+    @Published private(set) var graphHeadCommitID: String?
     var graphRepositoryIdentity: UUID { repoVersion }
     var historyVirtualRows: [HistoryVirtualRow] { followsCurrentBranch || usesCheckedHistoryScope || repository == nil || historyPath != nil || historyStashHash != nil ? [] : [.workingTree, .index] }
     @Published var selectedCommit: String? {
@@ -836,7 +836,7 @@ final class RepositoryStore: ObservableObject {
             diffText: saved.diffText, staticPreview: nil, conflictPreview: nil,
             diffIdentity: saved.diffText.isEmpty ? nil : saved.diffIdentity, diffFilename: saved.diffFilename, diffLeft: saved.diffLeft,
             diffRight: saved.diffRight, diffTitle: saved.diffTitle, diffArguments: saved.diffArguments, retainedBytes: saved.diffText.utf8.count,
-            workspaceStatusFailure: saved.workspaceStatusFailure)
+            workspaceStatusFailure: saved.workspaceStatusFailure, graphHeadCommitID: saved.graphHeadCommitID)
         return (snapshot, saved.tree)
     }
     private func prepareRepositoryView(_ repo: GitRepository, viewState: RepositoryViewState, loadsWorkspaceComparison: Bool, includesTree: Bool,
@@ -1452,7 +1452,8 @@ final class RepositoryStore: ObservableObject {
             diffLeft: diffLeftRevision, diffRight: diffRightRevision,
             diffTitle: diffTitleKey, diffArguments: diffTitleArguments,
             retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }),
-            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails, historyPageSource: loadedHistoryPageSource
+            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails,
+            historyPageSource: loadedHistoryPageSource, graphHeadCommitID: graphHeadCommitID
         )
     }
     private func restoreHistorySnapshot(_ snapshot: HistoryMemorySnapshot) {
@@ -1475,12 +1476,14 @@ final class RepositoryStore: ObservableObject {
         incomingHistory = snapshot.incomingCommits; incomingHistoryHasMore = snapshot.hasMoreIncoming
         lastObservedState = snapshot.observedState; lastHistoryState = snapshot.historyState; lastMainHistoryHead = snapshot.mainHistoryHead
         if usesCheckedHistoryScope { configureCheckedHistoryRefs() }
+        graphHeadCommitID = snapshot.graphHeadCommitID
         commits = snapshot.commits
         historyLoadedCount = snapshot.loadedCount; hasMore = snapshot.hasMore
         localUnpushedCommitHashes = snapshot.localUnpushedCommitHashes
         let query = currentHistoryScope
         loadedHistoryPageSource = snapshot.historyPageSource?.query == query ? snapshot.historyPageSource : nil
-        if loadedHistoryPageSource == nil, snapshot.historyPageSource != nil || snapshot.historyScope != query.cacheKey {
+        let needsGraphHead = snapshot.graphHeadCommitID == nil && snapshot.historyPageSource == nil && !snapshot.commits.isEmpty
+        if needsGraphHead || (loadedHistoryPageSource == nil && (snapshot.historyPageSource != nil || snapshot.historyScope != query.cacheKey)) {
             lastHistoryState = nil
         }
         historyRestoreDepth = snapshot.loadedCount
