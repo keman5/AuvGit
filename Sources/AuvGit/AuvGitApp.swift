@@ -92,7 +92,7 @@ final class RepositoryStore: ObservableObject {
                 selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil
                 detailTask?.cancel(); diffTask?.cancel()
                 detailVersion = UUID(); diffVersion = UUID(); historyFileDetails = nil
-                loadedHistoryQuery = nil
+                loadedHistoryPageSource = nil
             }
         }
     }
@@ -456,14 +456,14 @@ final class RepositoryStore: ObservableObject {
     private var repoVersion = UUID()
     private var diffVersion = UUID()
     private var diffTask: Task<Void, Never>?
-    private var historyTask: Task<Void, Never>?
+    private var historyTask: Task<Bool, Never>?
     private var detailTask: Task<Void, Never>?
     private var incomingHistory: [GitCommit] = []
     private var incomingHistoryHasMore = true
     private var historyVersion = UUID()
     private var selectFirstHistoryCommit = false
     private var historyMemoryCache = HistoryMemoryCache()
-    private var loadedHistoryQuery: HistoryQuery?
+    private var loadedHistoryPageSource: HistoryPageSource?
     var currentHistoryScope: HistoryQuery {
         let cacheKey = [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
                         String(describing: historyPinnedCommit), String(describing: historyStashHash),
@@ -1104,7 +1104,9 @@ final class RepositoryStore: ObservableObject {
                 } else { state = try await RepositoryReadCoordinator.shared.changeState(repository: repository, files: newFiles) }
                 return (newFiles, state)
             }
-            guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation, !isBusy, repositoryURL == repository.url, state != lastObservedState else { return }
+            guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation,
+                  !isBusy, repositoryURL == repository.url,
+                  state != lastObservedState || state.history != lastHistoryState else { return }
             await refresh(knownFiles: newFiles, knownState: state, reuseMetadata: state.history == lastObservedState?.history,
                           reuseStashes: worktreeOnly && lastObservedState != nil, origin: .automatic)
         } catch { /* A canceled background read never becomes an operation error. */ }
@@ -1173,8 +1175,7 @@ final class RepositoryStore: ObservableObject {
             }
             if usesCheckedHistoryScope { configureCheckedHistoryRefs() }
             if lastHistoryState != observedState.history {
-                await loadHistory(reset: true)
-                if isCurrent() { lastHistoryState = observedState.history }
+                if await loadHistory(reset: true), isCurrent() { lastHistoryState = observedState.history }
             }
             guard isCurrent() else { return }
             if opening, reuseMetadata, followsCurrentBranch, lastHistoryState == observedState.history { await loadCommitFiles() }
@@ -1430,7 +1431,7 @@ final class RepositoryStore: ObservableObject {
         return HistoryMemorySnapshot(
             files: files, filesGeneration: filesGeneration, branches: branches, remoteNames: remoteNames, branch: branch, stashes: stashes,
             observedState: lastObservedState, historyState: lastHistoryState, mainHistoryHead: lastMainHistoryHead,
-            historyScope: loadedHistoryQuery?.cacheKey, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
+            historyScope: loadedHistoryPageSource?.query.cacheKey, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
             loadedCount: historyLoadedCount,
             hasMore: hasMore,
             localUnpushedCommitHashes: localUnpushedCommitHashes,
@@ -1440,7 +1441,7 @@ final class RepositoryStore: ObservableObject {
             diffLeft: diffLeftRevision, diffRight: diffRightRevision,
             diffTitle: diffTitleKey, diffArguments: diffTitleArguments,
             retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }),
-            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails, historyQuery: loadedHistoryQuery
+            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails, historyPageSource: loadedHistoryPageSource
         )
     }
     private func restoreHistorySnapshot(_ snapshot: HistoryMemorySnapshot) {
@@ -1467,8 +1468,8 @@ final class RepositoryStore: ObservableObject {
         historyLoadedCount = snapshot.loadedCount; hasMore = snapshot.hasMore
         localUnpushedCommitHashes = snapshot.localUnpushedCommitHashes
         let query = currentHistoryScope
-        loadedHistoryQuery = snapshot.historyQuery == query ? query : nil
-        if loadedHistoryQuery == nil, snapshot.historyQuery != nil || snapshot.historyScope != query.cacheKey {
+        loadedHistoryPageSource = snapshot.historyPageSource?.query == query ? snapshot.historyPageSource : nil
+        if loadedHistoryPageSource == nil, snapshot.historyPageSource != nil || snapshot.historyScope != query.cacheKey {
             lastHistoryState = nil
         }
         historyRestoreDepth = snapshot.loadedCount
@@ -1512,17 +1513,17 @@ final class RepositoryStore: ObservableObject {
         selectFirstHistoryCommit = true
         Task { await loadHistory(reset: true) }
     }
-    func loadHistory(reset: Bool) async {
-        guard !Task.isCancelled, reset || !loadingHistory else { return }
+    @discardableResult
+    func loadHistory(reset: Bool) async -> Bool {
+        guard !Task.isCancelled, reset || !loadingHistory else { return false }
         historyTask?.cancel()
         let task = Task { await performLoadHistory(reset: reset) }
         historyTask = task
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
-    private func performLoadHistory(reset requestedReset: Bool) async {
-        guard !Task.isCancelled, let repository, requestedReset || !loadingHistory else { return }
+    private func performLoadHistory(reset requestedReset: Bool) async -> Bool {
+        guard !Task.isCancelled, let repository, requestedReset || !loadingHistory else { return false }
         let query = currentHistoryScope
-        let reset = requestedReset || loadedHistoryQuery != query
         let version = UUID()
         historyVersion = version
         loadingHistory = true
@@ -1530,54 +1531,63 @@ final class RepositoryStore: ObservableObject {
         func isCurrent() -> Bool {
             !Task.isCancelled && historyVersion == version && self.repository === repository && currentHistoryScope == query
         }
-        let skip = reset ? 0 : historyLoadedCount
         let requestedCount = requestedReset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
-        let previousIncoming = reset ? [] : incomingHistory
-        let readIncoming = reset || incomingHistoryHasMore
         do {
-            let currentGraphHead = try? await repository.workflowRevision("HEAD")
-            guard isCurrent() else { return }
-            async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip)
-            async let incomingPage = query.incomingPage(in: repository, limit: requestedCount + 1, skip: previousIncoming.count, hasMore: readIncoming)
-            let (rows, incomingRows) = try await (localRows, incomingPage)
-            guard isCurrent() else { return }
-            let page = Array(rows.prefix(requestedCount))
-            let existingHashes = Set(commits.map(\.hash))
-            let existing = reset ? page : commits + page.filter { !existingHashes.contains($0.hash) }
-            let incoming = previousIncoming + Array(incomingRows.prefix(requestedCount))
-            let hasMoreIncoming = incomingRows.count > requestedCount
-            let incomingHashes = Set(incoming.map(\.hash))
-            var updatedCommits = incoming + existing.filter { !incomingHashes.contains($0.hash) }
-            if !query.search.isEmpty || !query.author.isEmpty || query.path != nil {
-                updatedCommits = try await repository.projectedHistory(updatedCommits)
-            }
-            let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
-            updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
-            let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
-            guard isCurrent() else { return }
-            graphHeadCommitID = currentGraphHead
-            incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming
-            if commits != updatedCommits { commits = updatedCommits }
-            historyLoadedCount = skip + page.count
-            hasMore = rows.count > requestedCount || hasMoreIncoming
-            if reset { historyRestoreDepth = nil }
-            localUnpushedCommitHashes = unpushed
-            loadedHistoryQuery = query
-            if reset, selectFirstHistoryCommit {
-                selectFirstHistoryCommit = false; selectedCommit = updatedCommits.first?.hash
-                await loadCommitFiles()
-                guard isCurrent() else { return }
-            }
-            if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
-                let selected = query.retainsSelectedCommit ? try? await repository.log(limit: 1, ref: selectedCommit).first : nil
-                guard isCurrent() else { return }
-                if self.selectedCommit == selectedCommit {
-                    if let selected { commits.append(selected) }
-                    else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
+            for attempt in 0..<2 {
+                let references = try await repository.historyReferenceState()
+                guard isCurrent() else { return false }
+                let source = HistoryPageSource(query: query, references: references)
+                let reset = requestedReset || attempt > 0 || loadedHistoryPageSource != source
+                let skip = reset ? 0 : historyLoadedCount
+                let previousIncoming = reset ? [] : incomingHistory
+                let readIncoming = reset || incomingHistoryHasMore
+                async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip)
+                async let incomingPage = query.incomingPage(in: repository, limit: requestedCount + 1, skip: previousIncoming.count, hasMore: readIncoming)
+                let (rows, incomingRows) = try await (localRows, incomingPage)
+                guard isCurrent() else { return false }
+                let page = Array(rows.prefix(requestedCount))
+                let existingHashes = Set(commits.map(\.hash))
+                let existing = reset ? page : commits + page.filter { !existingHashes.contains($0.hash) }
+                let incoming = previousIncoming + Array(incomingRows.prefix(requestedCount))
+                let hasMoreIncoming = incomingRows.count > requestedCount
+                let incomingHashes = Set(incoming.map(\.hash))
+                var updatedCommits = incoming + existing.filter { !incomingHashes.contains($0.hash) }
+                if !query.search.isEmpty || !query.author.isEmpty || query.path != nil {
+                    updatedCommits = try await repository.projectedHistory(updatedCommits)
                 }
+                let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
+                updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
+                let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
+                guard isCurrent() else { return false }
+                // Both streams must still describe the same repository history.
+                guard try await repository.historyReferenceState() == references else { continue }
+                guard isCurrent() else { return false }
+                graphHeadCommitID = references.head
+                incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming
+                if commits != updatedCommits { commits = updatedCommits }
+                historyLoadedCount = skip + page.count
+                hasMore = rows.count > requestedCount || hasMoreIncoming
+                if reset { historyRestoreDepth = nil }
+                localUnpushedCommitHashes = unpushed
+                loadedHistoryPageSource = source
+                if reset, selectFirstHistoryCommit {
+                    selectFirstHistoryCommit = false; selectedCommit = updatedCommits.first?.hash
+                    await loadCommitFiles()
+                    guard isCurrent() else { return false }
+                }
+                if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
+                    let selected = query.retainsSelectedCommit ? try? await repository.log(limit: 1, ref: selectedCommit).first : nil
+                    guard isCurrent() else { return false }
+                    if self.selectedCommit == selectedCommit {
+                        if let selected { commits.append(selected) }
+                        else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
+                    }
+                }
+                cacheCurrentHistory(for: repository.url.path)
+                return true
             }
-            cacheCurrentHistory(for: repository.url.path)
         } catch { if !(error is CancellationError), isCurrent() { report(error) } }
+        return false
     }
     func showStashHistory(ref: String) {
         guard let repository else { return }

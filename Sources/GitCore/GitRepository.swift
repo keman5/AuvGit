@@ -1,5 +1,16 @@
 import Foundation
 
+public struct HistoryReferenceState: Equatable, Sendable {
+    let symbolicHead: String
+    let refs: String
+    let shallowBoundary: String
+
+    public var head: String? {
+        refs.split(separator: "\n").first { $0.hasSuffix(" HEAD") }?.split(separator: " ").first.map(String.init)
+    }
+    var identity: String { symbolicHead + refs + "\0" + shallowBoundary }
+}
+
 public actor GitRepository {
     public nonisolated let url: URL
     private var fileHistoryCache: [String: [GitCommit]] = [:]
@@ -14,16 +25,20 @@ public actor GitRepository {
     private(set) var publicationTraversalCount = 0
 
     /// References, detached HEAD and shallow boundaries determine reachability.
-    private func historyReferenceIdentity() async throws -> String {
-        async let refs = run(["show-ref", "--head"], allowedCodes: [0, 1]).text
-        async let head = run(["symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1]).text
-        let referenceState = try await head + refs
+    public func historyReferenceState() async throws -> HistoryReferenceState {
+        let (head, refs) = try await historyReferences()
         if shallowFile == nil {
             let path = try await run(["rev-parse", "--git-path", "shallow"]).text.trimmingCharacters(in: .newlines)
             shallowFile = URL(fileURLWithPath: path, relativeTo: url.appendingPathComponent("", isDirectory: true)).standardizedFileURL
         }
         let shallow = shallowFile.flatMap { try? Data(contentsOf: $0) } ?? Data()
-        return referenceState + "\0" + String(decoding: shallow, as: UTF8.self)
+        return HistoryReferenceState(symbolicHead: head, refs: refs, shallowBoundary: String(decoding: shallow, as: UTF8.self))
+    }
+
+    func historyReferences() async throws -> (head: String, refs: String) {
+        async let refs = run(["--no-optional-locks", "show-ref", "--head"], allowedCodes: [0, 1]).text
+        async let head = run(["--no-optional-locks", "symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1]).text
+        return try await (head, refs)
     }
     public init(url: URL) { self.url = url.standardizedFileURL }
     public static func open(_ url: URL) async throws -> GitRepository {
@@ -80,7 +95,7 @@ public actor GitRepository {
     /// size. Remote-tracking refs reflect the most recent fetch or push.
     public func unpublishedCommitHashes(in commits: [GitCommit]) async throws -> Set<String> {
         guard !commits.isEmpty else { return [] }
-        let identity = try await historyReferenceIdentity()
+        let identity = try await historyReferenceState().identity
         if let cached = publicationCache, cached.identity == identity {
             return cached.hashes.intersection(commits.map(\.hash))
         }
@@ -126,7 +141,7 @@ public actor GitRepository {
             return search.isEmpty && author.isEmpty ? rows : try await projectedHistory(rows)
         }
         try validatePath(path)
-        var identity = try await historyReferenceIdentity()
+        var identity = try await historyReferenceState().identity
         // Reflog selectors and the recyclable scope may change while every
         // ordinary ref returns to its previous hash. Resolve those dependencies.
         for revision in (refs ?? []) + (ref.map { [$0] } ?? []) where revision.contains("@{") {
@@ -497,7 +512,7 @@ extension GitRepository {
     /// from hidden tips to visible ancestors. Actual Git parent identity stays intact.
     public func projectedHistory(_ commits: [GitCommit]) async throws -> [GitCommit] {
         guard !commits.isEmpty else { return [] }
-        let identity = try await historyReferenceIdentity()
+        let identity = try await historyReferenceState().identity
         let parents: [String: [String]], refs: [String: [String]]
         if let cache = historyProjectionCache, cache.identity == identity {
             parents = cache.parents; refs = cache.refs

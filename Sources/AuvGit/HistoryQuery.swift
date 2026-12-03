@@ -1,5 +1,10 @@
 import GitCore
 
+struct HistoryPageSource: Equatable {
+    let query: HistoryQuery
+    let references: HistoryReferenceState
+}
+
 /// The same query owns both history streams and their pagination offsets.
 struct HistoryQuery: Equatable, Sendable {
     let cacheKey: [String]

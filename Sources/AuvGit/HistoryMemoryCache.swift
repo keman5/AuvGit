@@ -32,7 +32,7 @@ struct HistoryMemorySnapshot {
     let retainedBytes: Int
     var workspaceStatusFailure: String? = nil
     var historyFileDetails: (source: HistoryFileSource, untracked: Set<String>)? = nil
-    var historyQuery: HistoryQuery? = nil
+    var historyPageSource: HistoryPageSource? = nil
 
     func presentation(tree: [WorkspaceFileNode]?) -> RepositoryPresentationSnapshot {
         // The disk cache presents content while fresh validation supplies filesystem state.
