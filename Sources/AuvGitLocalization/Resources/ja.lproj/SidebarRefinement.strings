@@ -26,6 +26,8 @@
 "Delete Remote Branch Message" = "リモートブランチ %@ を削除しますか？サーバー上のブランチが削除され、すべての共同作業者に影響します。ローカルブランチは保持されます。";
 "Force Delete Branch…" = "ブランチを強制削除…";
 "Force Delete Branch Message" = "ブランチ %@ に未マージのコミットがあります。強制削除しますか？このブランチだけが参照するコミットは失われる可能性があります。";
+"Release Worktree Branch…" = "作業ツリーのブランチを解除…";
+"Release Worktree Branch Message" = "ブランチ %@ は %@ で使用中です。その作業ツリーを現在のコミットに切り離して、ブランチの削除を続けますか？ファイルとローカルの変更は保持されます。";
 "Create Branch from This Branch…" = "ブランチを作成…";
 "Fetch…" = "取得…";
 "Fetch All Branches" = "すべてのブランチを取得";

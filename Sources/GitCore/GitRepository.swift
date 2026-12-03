@@ -386,11 +386,26 @@ public actor GitRepository {
         try await validateBranch(oldName); try await validateBranch(newName)
         _ = try await run(["branch", "-m", "--", oldName, newName])
     }
-    public func deleteBranch(name: String, force: Bool = false, expectedHash: String? = nil) async throws {
+    public func deleteBranch(name: String, force: Bool = false, expectedHash: String? = nil, releasingWorktree: String? = nil) async throws {
         try await validateBranch(name)
         let hash = try await validatedCommit("refs/heads/" + name)
         if let expectedHash, hash != expectedHash { throw GitError("Branch changed since deletion was confirmed. Review it before deleting.") }
         let registrations = try await worktrees().filter { $0.branch == name }
+        let active = registrations.filter { !$0.isPrunable }
+        if let target = active.first, !RepositoryLocation.matches(URL(fileURLWithPath: target.path), url) {
+            guard active.count == 1 else { throw GitError("Branch is used by multiple worktrees: " + name) }
+            guard let releasingWorktree, releasingWorktree == target.path, expectedHash == hash else {
+                throw BranchDeletionNeedsWorktreeRelease(name: name, hash: hash, path: target.path)
+            }
+            guard let linked = await openWorktreeIfAvailable(target),
+                  try await linked.currentBranch() == name,
+                  try await linked.workflowRevision("HEAD") == hash else {
+                throw GitError("Worktree changed; review the branch before deleting: " + target.path)
+            }
+            _ = try await GitProcess.run(at: linked.url, arguments: ["switch", "--detach"])
+        } else if releasingWorktree != nil {
+            throw GitError("Worktree changed; review the branch before deleting: " + (releasingWorktree ?? ""))
+        }
         for registration in registrations where registration.isPrunable && !registration.isLocked {
             guard (try? FileManager.default.attributesOfItem(atPath: registration.path)) == nil else {
                 throw GitError("Worktree path exists; review it before deleting the branch: " + registration.path)

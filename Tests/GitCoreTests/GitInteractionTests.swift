@@ -148,6 +148,45 @@ final class GitInteractionTests: XCTestCase {
         await rejected { try await repo.deleteBranch(name: "active", force: true) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.appendingPathComponent("base").path))
     }
+    func testDeletingCheckedOutBranchRequiresConfirmationAndPreservesWorktree() async throws {
+        let (url, repo) = try await fixture()
+        let linked = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: linked) }
+        try write("base", "base", at: url); try await repo.stage(paths: ["base"]); try await repo.commit(message: "base")
+        _ = try await GitProcess.run(at: url, arguments: ["worktree", "add", "-b", "topic", linked.path])
+        try write("local changes", "base", at: linked)
+        let refusal: BranchDeletionNeedsWorktreeRelease
+        do { try await repo.deleteBranch(name: "topic"); XCTFail("Expected confirmation"); return }
+        catch let error as BranchDeletionNeedsWorktreeRelease { refusal = error }
+        await rejected { try await repo.deleteBranch(name: "topic", expectedHash: "stale", releasingWorktree: refusal.path) }
+        let before = try await GitRepository(url: linked).currentBranch()
+        XCTAssertEqual(before, "topic")
+        try await repo.deleteBranch(name: "topic", expectedHash: refusal.hash, releasingWorktree: refusal.path)
+        XCTAssertEqual(try String(contentsOf: linked.appendingPathComponent("base"), encoding: .utf8), "local changes")
+        let detached = try await GitRepository(url: linked).currentBranch()
+        XCTAssertTrue(detached.hasPrefix("Detached "))
+        let branches = try await repo.branches(), worktrees = try await repo.worktrees()
+        XCTAssertFalse(branches.contains { $0.name == "topic" })
+        XCTAssertTrue(worktrees.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0.path), linked) })
+    }
+    func testUnmergedWorktreeBranchStillRequiresForceConfirmation() async throws {
+        let (url, repo) = try await fixture()
+        let linked = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: linked) }
+        try write("base", "base", at: url); try await repo.stage(paths: ["base"]); try await repo.commit(message: "base")
+        _ = try await GitProcess.run(at: url, arguments: ["worktree", "add", "-b", "topic", linked.path])
+        let linkedRepo = GitRepository(url: linked)
+        try write("new", "new", at: linked); try await linkedRepo.stage(paths: ["new"]); try await linkedRepo.commit(message: "unmerged")
+        let hash = try await linkedRepo.workflowRevision("HEAD")
+        let registration = try await repo.worktrees().first { $0.branch == "topic" }
+        let path = try XCTUnwrap(registration?.path)
+        do { try await repo.deleteBranch(name: "topic", expectedHash: hash, releasingWorktree: path); XCTFail("Expected force confirmation") }
+        catch let error as BranchDeletionNeedsForce { XCTAssertEqual(error.hash, hash) }
+        let before = try await repo.branches(); XCTAssertTrue(before.contains { $0.name == "topic" })
+        try await repo.deleteBranch(name: "topic", force: true, expectedHash: hash)
+        XCTAssertEqual(try String(contentsOf: linked.appendingPathComponent("new"), encoding: .utf8), "new")
+        let retained = try await linkedRepo.workflowRevision("HEAD"); XCTAssertEqual(retained, hash)
+    }
     func testRemoteCreationTracksWithAutoSetupDisabledAndDeletionTargetsSelectedRemote() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }

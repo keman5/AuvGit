@@ -26,6 +26,8 @@
 "Delete Remote Branch Message" = "Delete remote branch %@? This removes the branch on the server for everyone. Local branches are kept.";
 "Force Delete Branch…" = "Force Delete Branch…";
 "Force Delete Branch Message" = "Branch %@ has unmerged commits. Force delete it? Commits reachable only from this branch may be lost.";
+"Release Worktree Branch…" = "Release Branch from Worktree…";
+"Release Worktree Branch Message" = "Branch %@ is checked out in %@. Detach that worktree at its current commit and continue deleting the branch? Its files and local changes will be preserved.";
 "Create Branch from This Branch…" = "Create Branch…";
 "Fetch…" = "Fetch…";
 "Fetch All Branches" = "Fetch All Branches";

@@ -1256,16 +1256,8 @@ extension MainWindow {
         case .delete:
             let repository = store.repository
             confirm(interactionText("Delete Branch…"), interactionText("Delete Branch Message", value)) {
-                guard store.repository === repository else { return }
-                store.operation(interactionText("Delete Branch…"), onFailure: { error in
-                    guard let refusal = error as? BranchDeletionNeedsForce, store.repository === repository else { return }
-                    confirm(sidebarRefinementText("Force Delete Branch…"), sidebarRefinementText("Force Delete Branch Message", value)) {
-                        guard store.repository === repository else { return }
-                        store.operation(sidebarRefinementText("Force Delete Branch…")) {
-                            try await $0.deleteBranch(name: value, force: true, expectedHash: refusal.hash)
-                        }
-                    }
-                }) { try await $0.deleteBranch(name: value) }
+                guard let repository, store.repository === repository else { return }
+                deleteLocalBranch(value, repository: repository)
             }
         case .deleteRemote:
             let repository = store.repository
@@ -1279,6 +1271,21 @@ extension MainWindow {
         case .stashDrop:
             if let stash = store.stashes.first(where: { $0.ref == value }) { dropStashes([stash]) }
         }
+    }
+    private func deleteLocalBranch(_ name: String, repository: GitRepository, force: Bool = false, expectedHash: String? = nil, releasingWorktree: String? = nil) {
+        guard store.repository === repository else { return }
+        store.operation(interactionText("Delete Branch…"), onFailure: { error in
+            guard store.repository === repository else { return }
+            if let refusal = error as? BranchDeletionNeedsWorktreeRelease {
+                confirm(sidebarRefinementText("Release Worktree Branch…"), sidebarRefinementText("Release Worktree Branch Message", name, refusal.path)) {
+                    deleteLocalBranch(name, repository: repository, force: force, expectedHash: refusal.hash, releasingWorktree: refusal.path)
+                }
+            } else if let refusal = error as? BranchDeletionNeedsForce {
+                confirm(sidebarRefinementText("Force Delete Branch…"), sidebarRefinementText("Force Delete Branch Message", name)) {
+                    deleteLocalBranch(name, repository: repository, force: true, expectedHash: refusal.hash)
+                }
+            }
+        }) { try await $0.deleteBranch(name: name, force: force, expectedHash: expectedHash, releasingWorktree: releasingWorktree) }
     }
     private func executeRemoteBranchDeletion(_ repository: GitRepository, reference: String, credential supplied: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === repository, !store.isBusy else { return }

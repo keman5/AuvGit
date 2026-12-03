@@ -26,6 +26,8 @@
 "Delete Remote Branch Message" = "刪除遠端分支 %@？這會從伺服器刪除該分支，影響所有協作者。本地分支會保留。";
 "Force Delete Branch…" = "強制刪除分支…";
 "Force Delete Branch Message" = "分支 %@ 仍有未合併的提交。是否強制刪除？僅由該分支引用的提交可能遺失。";
+"Release Worktree Branch…" = "解除工作區的分支佔用…";
+"Release Worktree Branch Message" = "分支 %@ 正在 %@ 中使用。是否讓該工作區停留在目前提交，然後繼續刪除分支？工作區檔案和本機變更會保留。";
 "Create Branch from This Branch…" = "建立分支…";
 "Fetch…" = "取得…";
 "Fetch All Branches" = "取得所有分支";

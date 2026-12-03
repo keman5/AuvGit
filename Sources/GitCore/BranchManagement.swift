@@ -6,6 +6,13 @@ public struct BranchDeletionNeedsForce: LocalizedError, Sendable {
     public var errorDescription: String? { "The branch '\(name)' is not fully merged." }
 }
 
+public struct BranchDeletionNeedsWorktreeRelease: LocalizedError, Sendable {
+    public let name: String
+    public let hash: String
+    public let path: String
+    public var errorDescription: String? { "Branch '\(name)' is checked out in worktree: \(path)" }
+}
+
 public extension GitRepository {
     /// Resolve the selected tracking ref through the configured fetch mapping.
     func remoteBranchDestination(_ reference: String) async throws -> (remote: String, branch: String) {
