@@ -974,7 +974,8 @@ final class RepositoryStore: ObservableObject {
     private func observeRepository(_ root: URL) {
         fileRefresh.observe(root, isEnabled: { [weak self] in
             AuvGitPreferences.backgroundRefresh && self?.applicationActive == true && self?.repositoryURL == root
-        }, canRefresh: { [weak self] in self?.isBusy == false }) { [weak self] scope in
+        }, canRefresh: { [weak self] in self?.isBusy == false },
+           watchesReflog: { [weak self] in self?.currentHistoryScope.includeRecyclable == true }) { [weak self] scope in
             guard let self else { return }
             if scope.full {
                 await self.refreshIfChanged()
@@ -1104,11 +1105,13 @@ final class RepositoryStore: ObservableObject {
                 } else { state = try await RepositoryReadCoordinator.shared.changeState(repository: repository, files: newFiles) }
                 return (newFiles, state)
             }
+            let checkRecyclableHistory = !worktreeOnly && currentHistoryScope.includeRecyclable
             guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation,
                   !isBusy, repositoryURL == repository.url,
-                  state != lastObservedState || state.history != lastHistoryState else { return }
+                  state != lastObservedState || state.history != lastHistoryState || checkRecyclableHistory else { return }
             await refresh(knownFiles: newFiles, knownState: state, reuseMetadata: state.history == lastObservedState?.history,
-                          reuseStashes: worktreeOnly && lastObservedState != nil, origin: .automatic)
+                          reuseStashes: worktreeOnly && lastObservedState != nil, origin: .automatic,
+                          checkRecyclableHistory: checkRecyclableHistory)
         } catch { /* A canceled background read never becomes an operation error. */ }
     }
     func refreshAfterRepositoryChange(at url: URL) async {
@@ -1120,6 +1123,7 @@ final class RepositoryStore: ObservableObject {
     }
     func refresh(knownFiles: [GitFile]? = nil, knownState: RepositoryChangeState? = nil, opening: Bool = false, reuseMetadata: Bool = false, reuseStashes: Bool = false,
                  loadsWorkspaceComparison: Bool = true, origin: RepositoryRefreshGate.Origin = .explicit,
+                 checkRecyclableHistory: Bool = true,
                  onFileStatus: ((RepositoryStore) -> Void)? = nil) async {
         guard let repository, (!isBusy || opening), let refreshVersion = refreshGate.begin(for: repository.url, origin: origin) else { return }
         let version = repoVersion
@@ -1174,7 +1178,14 @@ final class RepositoryStore: ObservableObject {
                 }
             }
             if usesCheckedHistoryScope { configureCheckedHistoryRefs() }
-            if lastHistoryState != observedState.history {
+            var reloadHistory = lastHistoryState != observedState.history
+            let query = currentHistoryScope
+            if !reloadHistory, checkRecyclableHistory, query.includeRecyclable {
+                let references = try await repository.historyReferenceState(includeRecyclable: true)
+                guard isCurrent() else { return }
+                reloadHistory = query == currentHistoryScope && loadedHistoryPageSource != HistoryPageSource(query: query, references: references)
+            }
+            if reloadHistory {
                 if await loadHistory(reset: true), isCurrent() { lastHistoryState = observedState.history }
             }
             guard isCurrent() else { return }

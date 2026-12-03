@@ -19,6 +19,15 @@ final class RepositoryEventScopeTests: XCTestCase {
         XCTAssertTrue(scope(["/tmp/auvgit-external-metadata/refs/heads/main"]).full)
         XCTAssertFalse(scope(["/tmp/auvgit-external-metadata/objects/ab/hash"]).full)
     }
+    func testReflogChangesRequireFullRefreshOnlyForRecyclableHistory() {
+        let git = root.path + "/.git"
+        let common = "/tmp/auvgit-external-metadata"
+        let changes = RepositoryFileObserver.Changes(paths: ["\(git)/logs/HEAD", "\(common)/logs/refs/heads/main"])
+        XCTAssertFalse(RepositoryEventScope.classify(changes, root: root, metadata: [git, common]).full)
+        XCTAssertTrue(RepositoryEventScope.classify(changes, root: root, metadata: [git, common], watchesReflog: true).full)
+        let lock = RepositoryFileObserver.Changes(paths: ["\(common)/logs/refs/heads/main.lock"])
+        XCTAssertFalse(RepositoryEventScope.classify(lock, root: root, metadata: [git, common], watchesReflog: true).full)
+    }
     func testDroppedDirectoryAndUnknownEventsFallBackToFullRefresh() {
         XCTAssertTrue(scope([], dropped: true).full)
         let directory = root.path + "/Sources"

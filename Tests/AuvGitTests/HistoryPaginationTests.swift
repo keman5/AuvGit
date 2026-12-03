@@ -193,6 +193,37 @@ final class HistoryPaginationTests: XCTestCase {
         XCTAssertFalse(store.hasMore)
     }
 
+    func testAutomaticRefreshUpdatesRecyclableHistoryWithNoMorePages() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await makeRepository(root, commits: 2)
+        _ = try await GitProcess.run(at: root, arguments: ["reset", "--hard", "HEAD^"])
+        let defaults = UserDefaults.standard, key = "preferences.backgroundRefresh"
+        let previous = defaults.object(forKey: key)
+        defaults.set(false, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let store = RepositoryStore(persistsSession: false, usesCheckedHistoryScope: true)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        await store.cancelBackgroundRepositorySync()
+        store.checkedHistoryRefs = [HistoryBranchScope.recyclable]
+        let loaded = await store.loadHistory(reset: true)
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(store.commits.map(\.subject), ["Commit 1"])
+        XCTAssertFalse(store.hasMore)
+
+        let repository = try XCTUnwrap(store.repository)
+        let before = try await repository.changeState(files: repository.status())
+        _ = try await GitProcess.run(at: root, arguments: ["reflog", "expire", "--expire=all", "--expire-unreachable=all", "HEAD", "refs/heads/main"])
+        let after = try await repository.changeState(files: repository.status())
+        XCTAssertEqual(after.history, before.history)
+        await store.refreshIfChanged()
+
+        XCTAssertTrue(store.commits.isEmpty)
+        XCTAssertFalse(store.hasMore)
+    }
+
     private func makeRepository(_ url: URL, commits: Int) async throws {
         for arguments in [
             ["init", "-b", "main"],

@@ -43,7 +43,8 @@ final class RepositoryFileObserver {
 enum RepositoryEventScope {
     typealias Scope = (full: Bool, worktree: [String])
 
-    static func classify(_ changes: RepositoryFileObserver.Changes, root: URL, metadata: [String]) -> Scope {
+    static func classify(_ changes: RepositoryFileObserver.Changes, root: URL, metadata: [String],
+                         watchesReflog: Bool = false) -> Scope {
         if changes.requiresRescan { return (true, []) }
         let rootPath = root.standardizedFileURL.path
         var worktree = Set<String>()
@@ -52,6 +53,9 @@ enum RepositoryEventScope {
                 let relative = String(path.dropFirst(directory.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 // Dropping an older stash rewrites its reflog without changing refs/stash.
                 if relative == "logs/refs/stash" { return (true, []) }
+                if watchesReflog, !relative.hasSuffix(".lock"), relative == "logs" || relative.hasPrefix("logs/") {
+                    return (true, [])
+                }
                 if relative.hasPrefix("objects/") || relative.hasPrefix("logs/") || relative.hasSuffix(".lock") || ["objects", "logs", "FETCH_HEAD", "COMMIT_EDITMSG"].contains(relative) { continue }
                 return (true, [])
             }
@@ -84,6 +88,7 @@ final class RepositoryFileRefresh {
     }
 
     func observe(_ root: URL, isEnabled: @escaping () -> Bool, canRefresh: @escaping () -> Bool,
+                 watchesReflog: @escaping () -> Bool,
                  refresh: @escaping (RepositoryEventScope.Scope) async -> Void) {
         stop()
         let id = observationID
@@ -99,7 +104,8 @@ final class RepositoryFileRefresh {
                 Task { @MainActor [weak self] in
                     guard let self, self.observationID == id, isEnabled() else { return }
                     self.enqueue(changes, canRefresh: { isEnabled() && canRefresh() }) { changes in
-                        await refresh(RepositoryEventScope.classify(changes, root: root, metadata: metadata))
+                        await refresh(RepositoryEventScope.classify(changes, root: root, metadata: metadata,
+                                                                   watchesReflog: watchesReflog()))
                     }
                 }
             }
