@@ -7,6 +7,7 @@ struct HistoryNativeReferenceBadge {
     let reference: String
     let label: String
     let state: String
+    let color: HistoryGraphColorToken
     let labelWidth: CGFloat
     let stateWidth: CGFloat
     var width: CGFloat { labelWidth + stateWidth + 10 }
@@ -85,6 +86,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             } else { state = "" }
             let label = styles.referenceLabel(ref)
             return HistoryNativeReferenceBadge(reference: ref, label: label, state: state,
+                color: styles.referenceStyle(for: ref, commitHash: commit.hash, tracking: branch).color,
                 labelWidth: min(80, (label as NSString).size(withAttributes: [.font: font]).width),
                 stateWidth: (state as NSString).size(withAttributes: [.font: font]).width)
         }
@@ -532,11 +534,10 @@ final class CompactHistoryCell: NSView {
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: x, y: 0, width: widths.message, height: bounds.height).clip()
         for badgeLayout in parent.referenceBadges(commit) {
-            let ref = badgeLayout.reference
             let font = NSFont.systemFont(ofSize: 10, weight: .medium)
             let width = badgeLayout.width
             let rect = NSRect(x: x, y: (bounds.height - 16) / 2, width: width, height: 16)
-            let tint = NSColor(parent.styles.referenceStyle(for: ref, commitHash: commit.hash).color.color)
+            let tint = NSColor(badgeLayout.color.color)
             let badge = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
             (selected ? NSColor.white.withAlphaComponent(0.92) : tint.withAlphaComponent(0.13)).setFill(); badge.fill()
             tint.withAlphaComponent(0.4).setStroke(); badge.lineWidth = 0.5; badge.stroke()

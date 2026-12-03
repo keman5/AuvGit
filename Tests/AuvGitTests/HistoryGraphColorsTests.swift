@@ -61,6 +61,23 @@ final class HistoryGraphColorsTests: XCTestCase {
         XCTAssertEqual(before.nodeStyle(for: "head").color, .orange)
     }
 
+    func testSharedPublishedTipStaysOutgoingOnlyForCurrentBranch() {
+        let commits = [
+            commit("head", parents: ["base"], refs: ["HEAD -> refs/heads/main", "refs/heads/dev", "refs/remotes/origin/dev"]),
+            commit("base", refs: ["refs/remotes/origin/main"])
+        ]
+        let main = GitBranch(name: "main", isCurrent: true, isRemote: false, upstream: "origin/main", ahead: 1)
+        let dev = GitBranch(name: "dev", isCurrent: false, isRemote: false, upstream: "origin/dev", ahead: 0)
+        let plan = HistoryGraphStylePlan(commits: commits, remoteBranchNames: ["origin/main", "origin/dev"],
+                                        localUnpushedHashes: ["head"], currentBranch: main)
+        XCTAssertEqual(plan.lineStyle(for: "head").stroke, .dashed)
+        XCTAssertEqual(plan.nodeStyle(for: "head").kind, .ordinary)
+        XCTAssertEqual(plan.nodeStyle(for: "head").color, .orange)
+        XCTAssertEqual(plan.referenceStyle(for: "HEAD -> refs/heads/main", commitHash: "head", tracking: main).color, .orange)
+        XCTAssertEqual(plan.referenceStyle(for: "refs/heads/dev", commitHash: "head", tracking: dev).color, .gray)
+        XCTAssertEqual(plan.referenceStyle(for: "refs/remotes/origin/dev", commitHash: "head").color, .gray)
+    }
+
     func testUnpushedEdgeStaysDashedUntilThePublishedParentNode() {
         let commits = [commit("head", parents: ["base"], refs: ["HEAD -> main"]),
                        commit("base", parents: ["root"], refs: ["origin/main"]), commit("root")]

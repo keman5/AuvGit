@@ -50,10 +50,16 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         let cache = RepositoryPresentationCache(directory: directory)
         let empty = await cache.load(repository: repository)
         XCTAssertNil(empty)
-        try await cache.save(.init(), for: repository).value
+        try await cache.save(.init(branch: "main", historyState: "legacy", localUnpushedCommitHashes: ["abc"]), for: repository).value
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         var payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        payload["version"] = 2
+        payload["version"] = 1
+        try JSONSerialization.data(withJSONObject: payload).write(to: file)
+        let migrated = await cache.load(repository: repository)
+        XCTAssertEqual(migrated?.branch, "main")
+        XCTAssertNil(migrated?.historyState)
+        XCTAssertNil(migrated?.localUnpushedCommitHashes)
+        payload["version"] = 3
         try JSONSerialization.data(withJSONObject: payload).write(to: file)
         let wrongVersion = await cache.load(repository: repository)
         XCTAssertNil(wrongVersion)

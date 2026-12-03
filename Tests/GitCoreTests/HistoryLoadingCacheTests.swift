@@ -37,21 +37,21 @@ final class HistoryLoadingCacheTests: XCTestCase {
         for index in 0..<3 { _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "commit \(index)"]) }
         _ = try await repo.workflowRead(["update-ref", "refs/remotes/origin/main", "HEAD~1"])
         let commits = try await repo.log(ref: "HEAD")
-        let first = try await repo.unpublishedCommitHashes(in: Array(commits.prefix(1)))
-        let second = try await repo.unpublishedCommitHashes(in: commits)
+        let first = try await repo.graphUnpushedCommitHashes(in: Array(commits.prefix(1)))
+        let second = try await repo.graphUnpushedCommitHashes(in: commits)
         XCTAssertEqual(first, Set(commits.prefix(1).map(\.hash)))
         XCTAssertEqual(second, first)
         let warmCount = await repo.publicationTraversalCount
         XCTAssertEqual(warmCount, 1)
         _ = try await repo.workflowRead(["update-ref", "refs/remotes/origin/main", "HEAD"])
-        let published = try await repo.unpublishedCommitHashes(in: commits)
+        let published = try await repo.graphUnpushedCommitHashes(in: commits)
         XCTAssertTrue(published.isEmpty)
         let refreshedCount = await repo.publicationTraversalCount
         XCTAssertEqual(refreshedCount, 2)
         _ = try await repo.workflowRead(["checkout", "--detach", "HEAD"])
         _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "detached"])
         let detached = try await repo.log(ref: "HEAD")
-        let outgoing = try await repo.unpublishedCommitHashes(in: detached)
+        let outgoing = try await repo.graphUnpushedCommitHashes(in: detached)
         XCTAssertEqual(outgoing, Set(detached.prefix(1).map(\.hash)))
     }
 

@@ -157,9 +157,12 @@ struct HistoryGraphStylePlan {
         return HistoryGraphNodeStyle(kind: kind, color: lineStyle(for: hash).color, isHead: currentCommitHashes.contains(hash))
     }
 
-    func referenceStyle(for reference: String, commitHash: String) -> HistoryGraphLineStyle {
+    func referenceStyle(for reference: String, commitHash: String, tracking: GitBranch? = nil) -> HistoryGraphLineStyle {
         if isTagReference(reference) { return .init(color: .amber, stroke: .solid, lineWidth: 1.2, variant: 0) }
         if let branch = Self.branch(reference, tip: commitHash, remoteBranchNames: remoteBranchNames, remoteNames: remoteNames) {
+            if !branch.remote, branch.name != currentBranchName, tracking?.upstream != nil, tracking?.ahead == 0 {
+                return Self.style(current: false, unpushed: false)
+            }
             if let style = branchStyles[branch.identity] { return branch.remote ? style : unpushedTint(style, hash: commitHash) }
             return Self.style(current: branch.remote ? branch.name == currentRemoteBranchName : branch.name == currentBranchName, unpushed: !branch.remote && lineStyle(for: commitHash).stroke == .dashed)
         }

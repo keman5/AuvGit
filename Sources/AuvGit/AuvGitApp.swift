@@ -1623,7 +1623,7 @@ final class RepositoryStore: ObservableObject {
                 }
                 let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
                 updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
-                let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
+                let unpushed = try await repository.graphUnpushedCommitHashes(in: updatedCommits, references: references)
                 guard isCurrent() else { return false }
                 // Both streams must still describe the same repository history.
                 guard try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable) == references else { continue }

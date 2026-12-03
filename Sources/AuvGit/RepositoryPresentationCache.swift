@@ -70,10 +70,14 @@ final class RepositoryPresentationCache: @unchecked Sendable {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
                   let size = attributes[.size] as? Int, size <= byteLimit,
                   let data = try? Data(contentsOf: file),
-                  let entry = try? JSONDecoder().decode(Entry.self, from: data), entry.version == 1,
+                  let entry = try? JSONDecoder().decode(Entry.self, from: data), [1, 2].contains(entry.version),
                   entry.repository == repository.standardizedFileURL.path else { return nil }
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
             var snapshot = entry.snapshot
+            if entry.version == 1 {
+                snapshot.localUnpushedCommitHashes = nil
+                snapshot.historyState = nil
+            }
             snapshot.files = GitFile.mergingWorktreeStatuses(snapshot.files)
             return snapshot
         }.value
@@ -83,7 +87,7 @@ final class RepositoryPresentationCache: @unchecked Sendable {
         submit { completion in
             let file = self.file(for: repository), version = UUID()
             self.pendingSaves[file.path] = version
-            let entry = Entry(version: 1, repository: repository.standardizedFileURL.path, snapshot: snapshot)
+            let entry = Entry(version: 2, repository: repository.standardizedFileURL.path, snapshot: snapshot)
             Task.detached(priority: .utility) {
                 let encoded = Result { try JSONEncoder().encode(entry) }
                 self.mutations.async {

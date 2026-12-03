@@ -4,12 +4,13 @@ public struct HistoryReferenceState: Equatable, Sendable {
     let symbolicHead: String
     let refs: String
     let shallowBoundary: String
+    let upstream: String?
     let recyclableCommits: [String]?
 
     public var head: String? {
         refs.split(separator: "\n").first { $0.hasSuffix(" HEAD") }?.split(separator: " ").first.map(String.init)
     }
-    var identity: String { symbolicHead + refs + "\0" + shallowBoundary }
+    var identity: String { symbolicHead + refs + "\0" + shallowBoundary + "\0" + (upstream ?? "") }
 }
 
 public actor GitRepository {
@@ -28,6 +29,7 @@ public actor GitRepository {
     /// References, detached HEAD and shallow boundaries determine reachability.
     /// Recyclable history also depends on commits retained only by reflogs.
     public func historyReferenceState(includeRecyclable: Bool = false) async throws -> HistoryReferenceState {
+        async let upstream = upstreamCommit()
         let (head, refs) = try await historyReferences()
         if shallowFile == nil {
             let path = try await run(["rev-parse", "--git-path", "shallow"]).text.trimmingCharacters(in: .newlines)
@@ -35,8 +37,9 @@ public actor GitRepository {
         }
         let shallow = shallowFile.flatMap { try? Data(contentsOf: $0) } ?? Data()
         let recyclable = includeRecyclable ? try await recyclableCommitHashes().sorted() : nil
-        return HistoryReferenceState(symbolicHead: head, refs: refs,
-                                     shallowBoundary: String(decoding: shallow, as: UTF8.self), recyclableCommits: recyclable)
+        return try await HistoryReferenceState(symbolicHead: head, refs: refs,
+                                               shallowBoundary: String(decoding: shallow, as: UTF8.self),
+                                               upstream: upstream, recyclableCommits: recyclable)
     }
 
     func historyReferences() async throws -> (head: String, refs: String) {
@@ -78,8 +81,12 @@ public actor GitRepository {
             let parts = line.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 6, parts[2].isEmpty else { return nil }
             let remote = parts[1].hasPrefix("refs/remotes/")
+            let upstream = remote || parts[3].isEmpty ? nil : parts[3]
+            let inSync = upstream != nil && parts[5].isEmpty
             return GitBranch(name: String(parts[1].dropFirst(remote ? 13 : 11)), isCurrent: parts[0] == "*", isRemote: remote,
-                             upstream: remote || parts[3].isEmpty ? nil : parts[3], worktreePath: parts[4].isEmpty ? nil : parts[4], ahead: Self.trackingCount(parts[5], direction: "ahead"), behind: Self.trackingCount(parts[5], direction: "behind"))
+                             upstream: upstream, worktreePath: parts[4].isEmpty ? nil : parts[4],
+                             ahead: inSync ? 0 : Self.trackingCount(parts[5], direction: "ahead"),
+                             behind: inSync ? 0 : Self.trackingCount(parts[5], direction: "behind"))
         }
     }
     public func currentBranch() async throws -> String {
@@ -87,27 +94,37 @@ public actor GitRepository {
         if symbolic.code == 0 { return symbolic.text.trimmingCharacters(in: .newlines) }
         return "Detached " + (try await run(["rev-parse", "--short", "HEAD"])).text.trimmingCharacters(in: .newlines)
     }
-    public func localUnpushedCommitHashes(limit: Int) async throws -> Set<String>? {
+    private func upstreamCommit() async throws -> String? {
         let upstream = try await run(["rev-parse", "--verify", "@{upstream}"], allowedCodes: [0, 128])
         guard upstream.code == 0 else { return nil }
+        return upstream.text.trimmingCharacters(in: .newlines)
+    }
+
+    public func localUnpushedCommitHashes(limit: Int) async throws -> Set<String>? {
+        guard let upstream = try await upstreamCommit() else { return nil }
         guard limit > 0 else { return [] }
-        let hash = upstream.text.trimmingCharacters(in: .newlines)
-        let output = try await run(["rev-list", "--max-count=" + String(limit), hash + "..HEAD", "--"])
+        let output = try await run(["rev-list", "--max-count=" + String(limit), upstream + "..HEAD", "--"])
         return Set(output.text.split(separator: "\n").map(String.init))
     }
-    /// Query publication independently of the displayed refs, filters and page
-    /// size. Remote-tracking refs reflect the most recent fetch or push.
-    public func unpublishedCommitHashes(in commits: [GitCommit]) async throws -> Set<String> {
+
+    /// Show commits ahead of the current branch's upstream as outgoing, even
+    /// when another remote branch already contains them.
+    public func graphUnpushedCommitHashes(in commits: [GitCommit], references: HistoryReferenceState? = nil) async throws -> Set<String> {
         guard !commits.isEmpty else { return [] }
-        let identity = try await historyReferenceState().identity
+        let state = if let references { references } else { try await historyReferenceState() }
+        let identity = state.identity
         if let cached = publicationCache, cached.identity == identity {
             return cached.hashes.intersection(commits.map(\.hash))
         }
-        let head = try await run(["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-        let revisions = head.code == 0 ? ["HEAD"] : []
-        let output = try await run(["rev-list", "--branches"] + revisions + ["--not", "--remotes", "--"])
+        let head = state.head.map { [$0] } ?? []
+        async let unpublished = run(["rev-list", "--branches"] + head + ["--not", "--remotes", "--"])
+        var hashes: Set<String> = []
+        if let head = state.head, let upstream = state.upstream, head != upstream {
+            let outgoing = try await run(["rev-list", upstream + ".." + head, "--"])
+            hashes.formUnion(outgoing.text.split(separator: "\n").map(String.init))
+        }
+        try await hashes.formUnion(unpublished.text.split(separator: "\n").map(String.init))
         try Task.checkCancellation()
-        let hashes = Set(output.text.split(separator: "\n").map(String.init))
         publicationTraversalCount += 1
         publicationCache = (identity, hashes)
         return hashes.intersection(commits.map(\.hash))
