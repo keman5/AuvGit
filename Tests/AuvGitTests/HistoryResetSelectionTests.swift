@@ -51,7 +51,7 @@ final class HistoryResetSelectionTests: XCTestCase {
         table.selectRowIndexes(IndexSet(integer: try XCTUnwrap(commits.firstIndex { $0.hash == parent })), byExtendingSelection: false)
         let menu = NSMenu()
         coordinator.menuNeedsUpdate(menu)
-        let item = try XCTUnwrap(menu.items.first { ($0.representedObject as? (HistoryAction, GitCommit, UUID?))?.0 == .resetAdvanced })
+        let item = try XCTUnwrap(menu.items.first { ($0.representedObject as? NativeCompactHistoryTable.Coordinator.MenuCommand)?.action == .resetAdvanced })
         XCTAssertTrue(item.isEnabled)
         coordinator.parent = history(generation: UUID(), repositoryIdentity: UUID())
         coordinator.performAction(item)

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const hasCodex = spawnSync('codex', ['--version']).status === 0;
 
-test('Codex loads the portable MCP config and rejects the former unsupported fields', {
+test('Codex loads the portable MCP config in an isolated profile', {
   skip: hasCodex ? false : 'Codex CLI is required for host loader verification',
   timeout: 60_000,
 }, async t => {
@@ -31,21 +31,31 @@ test('Codex loads the portable MCP config and rejects the former unsupported fie
     }] }));
     return marketplacePath;
   }
-  const validPath = await fixture('valid', config);
-  const formerConfig = structuredClone(config);
-  Object.assign(formerConfig.mcpServers.auvgit, { env_vars: ['PATH'], tool_timeout_sec: 90 });
-  const invalidPath = await fixture('invalid', formerConfig);
-  const absoluteCommand = structuredClone(config);
-  absoluteCommand.mcpServers.auvgit.command = '/bin/sh';
-  const absolutePath = await fixture('absolute-command', absoluteCommand);
-  const child = spawn('codex', ['app-server', '--stdio'], {
-    stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, RUST_LOG: 'warn' },
+  // Keep portability constraints under our control. Codex versions vary in
+  // whether they accept host-specific fields or absolute commands.
+  const server = config.mcpServers.auvgit;
+  assert.equal(Object.hasOwn(server, 'env_vars'), false);
+  assert.equal(Object.hasOwn(server, 'tool_timeout_sec'), false);
+  assert.equal(path.isAbsolute(server.command), false);
+  const marketplacePath = await fixture('valid', config);
+  const fixtureCodexHome = path.join(root, 'codex-home');
+  await mkdir(fixtureCodexHome);
+  const child = spawn('codex', ['app-server'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, CODEX_HOME: fixtureCodexHome, RUST_LOG: 'warn' },
   });
   let diagnostics = '';
   child.stderr.on('data', chunk => { diagnostics = (diagnostics + chunk).slice(-16_000); });
   const lines = createInterface({ input: child.stdout });
   const pending = new Map();
   let nextId = 0;
+  child.once('exit', (code, signal) => {
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new Error(`Codex app-server exited (${code ?? signal}): ${diagnostics}`));
+    }
+    pending.clear();
+  });
   lines.on('line', line => {
     const message = JSON.parse(line);
     const request = pending.get(message.id);
@@ -76,8 +86,6 @@ test('Codex loads the portable MCP config and rejects the former unsupported fie
   }
   await rpc('initialize', { clientInfo: { name: 'auvgit-loader-test', version: '1' }, capabilities: { experimentalApi: true } });
   child.stdin.write('{"method":"initialized"}\n');
-  const read = marketplacePath => rpc('plugin/read', { marketplacePath, pluginName: 'auvgit' });
-  assert.deepEqual((await read(validPath)).plugin.mcpServers, ['auvgit'], diagnostics);
-  assert.deepEqual((await read(invalidPath)).plugin.mcpServers, []);
-  assert.deepEqual((await read(absolutePath)).plugin.mcpServers, []);
+  const result = await rpc('plugin/read', { marketplacePath, pluginName: 'auvgit' });
+  assert.deepEqual(result.plugin.mcpServers, ['auvgit'], diagnostics);
 });

@@ -295,3 +295,10 @@
 "and the repository exists." = "並檢查儲存庫是否存在。";
 "Already up to date." = "已是最新狀態。";
 "Everything up-to-date" = "所有內容均已是最新狀態。";
+"Worktree directory is unavailable: %@" = "無法開啟此分支的工作樹 %@。";
+"The remote changed after fetching. Fetch again to check the upstream branch." = "擷取後遠端已變更。請重新擷取以檢查上游分支。";
+"The remote changed during background refresh. Fetch again to check the updated remote." = "背景重新整理期間遠端已變更。請重新擷取以檢查更新後的遠端。";
+"The remote changed before the authenticated fetch. Fetch again." = "使用憑據擷取前遠端已變更。請重新擷取。";
+"Invalid Git configuration count." = "Git 的暫時設定項目數量無效。";
+
+"The selected folder now belongs to another Git repository." = "所選資料夾現在屬於另一個 Git 儲存庫。";

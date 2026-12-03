@@ -176,6 +176,7 @@
 "Invalid rebase plan" = "Invalid rebase plan";
 "Invalid release version." = "Invalid release version.";
 "Invalid remote branch" = "Invalid remote branch";
+"Worktree directory is unavailable: %@" = "The branch's worktree is unavailable at %@.";
 "Invalid remote name" = "Invalid remote name";
 "Invalid repository file path." = "Invalid repository file path.";
 "Invalid repository path" = "Invalid repository path";
@@ -295,3 +296,9 @@
 "and the repository exists." = "and the repository exists.";
 "Already up to date." = "Already up to date.";
 "Everything up-to-date" = "Everything up-to-date";
+"The remote changed after fetching. Fetch again to check the upstream branch." = "The remote changed after fetching. Fetch again to check the upstream branch.";
+"The remote changed during background refresh. Fetch again to check the updated remote." = "The remote changed during background refresh. Fetch again to check the updated remote.";
+"The remote changed before the authenticated fetch. Fetch again." = "The remote changed before the authenticated fetch. Fetch again.";
+"Invalid Git configuration count." = "Invalid Git configuration count.";
+
+"The selected folder now belongs to another Git repository." = "The selected folder now belongs to another Git repository.";

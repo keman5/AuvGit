@@ -10,6 +10,39 @@ private final class MemoryRemoteKeychain: RemoteKeychainClient {
 }
 
 final class RemoteCredentialStoreTests: XCTestCase {
+    @MainActor
+    func testSavingCredentialRequiresTheConfirmedPushTarget() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "RemoteCredentialStoreTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keychain = MemoryRemoteKeychain()
+        let credentials = RemoteCredentialStore(defaults: defaults, keychain: keychain)
+        let coordinator = RemoteAuthenticationCoordinator(credentials: credentials)
+        let repository = GitRepository(url: directory)
+        _ = try await repository.workflowRead(["init", "-b", "main"])
+        _ = try await repository.workflowRead(["remote", "add", "origin", "https://fetch.example.invalid/repository.git"])
+        _ = try await repository.workflowRead(["remote", "set-url", "--push", "origin", "https://push.example.invalid/repository.git"])
+        let expected = try await repository.remoteAuthenticationTarget(for: .push)
+        let credential = NetworkCredential.https(username: "fixture", password: "fixture-secret")
+
+        _ = try await repository.workflowRead(["remote", "set-url", "--push", "origin", "https://changed.example.invalid/repository.git"])
+        do {
+            try await coordinator.save(credential, for: repository, operation: .push, expected: expected)
+            XCTFail("Saving to a changed endpoint must fail")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, networkText("authenticationTargetChanged"))
+        }
+        XCTAssertTrue(keychain.values.isEmpty)
+
+        _ = try await repository.workflowRead(["remote", "set-url", "--push", "origin", expected.endpoint.remoteURL])
+        try await coordinator.save(credential, for: repository, operation: .push, expected: expected)
+        XCTAssertEqual(credentials.preferredUsername(for: expected.endpoint), "fixture")
+        XCTAssertEqual(keychain.values.count, 1)
+    }
+
     func testLegacyCredentialsRemainReadableAndNewCredentialsTakePriority() throws {
         let suite = "AuvGit.LegacyCredentials." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -247,4 +247,45 @@ final class GitInteractionTests: XCTestCase {
         let tracking = try await repo.workflowRevision("refs/remotes/team/topic")
         XCTAssertEqual(tracking, original)
     }
+
+    func testRemoteDeletionRejectsPushURLChangeAfterPreflight() async throws {
+        let (url, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        for path in ["original.git", "replacement.git"] {
+            _ = try await repo.workflowRead(["init", "--bare", path])
+        }
+        try write("base", "base", at: url); try await repo.stage(paths: ["base"]); try await repo.commit(message: "base")
+        _ = try await repo.workflowRead(["remote", "add", "team", "original.git"])
+        _ = try await repo.workflowRead(["push", "team", "HEAD:refs/heads/topic"])
+        _ = try await repo.workflowRead(["push", "./replacement.git", "HEAD:refs/heads/topic"])
+        _ = try await repo.workflowRead(["fetch", "team"])
+        let wrapper = url.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+          if [ "$arg" = ls-remote ]; then
+            /usr/bin/git "$@" || exit $?
+            exec /usr/bin/git config remote.team.pushurl replacement.git
+          fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let defaults = UserDefaults.standard, key = "auvgit.git.executablePath", previous = defaults.object(forKey: key)
+        defaults.set(wrapper.path, forKey: key)
+        defer { if let previous { defaults.set(previous, forKey: key) } else { defaults.removeObject(forKey: key) } }
+
+        do {
+            try await repo.deleteRemoteBranch(reference: "refs/remotes/team/topic")
+            XCTFail("Deletion must stop after the selected push URL changes")
+        } catch {
+            XCTAssertEqual(GitFailureSummary.key(for: error.localizedDescription),
+                           "Remote branch changed; fetch updates and confirm deletion again")
+        }
+        let expected = try await repo.workflowRevision("HEAD")
+        for path in ["original.git", "replacement.git"] {
+            let remaining = try await GitRepository(url: url.appendingPathComponent(path)).workflowRevision("refs/heads/topic")
+            XCTAssertEqual(remaining, expected)
+        }
+    }
 }

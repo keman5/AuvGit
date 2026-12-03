@@ -40,6 +40,43 @@ final class RepositoryWorkflowTests: XCTestCase {
 }
 
 extension RepositoryWorkflowTests {
+    func testCapturedStashRejectsReassignedReferenceBeforeApplyOrRename() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try await GitRepository.initialize(at: root)
+        _ = try await repo.workflowRead(["config", "user.name", "Tester"])
+        _ = try await repo.workflowRead(["config", "user.email", "test@example.invalid"])
+        let file = root.appendingPathComponent("a")
+        try Data("base".utf8).write(to: file)
+        try await repo.stage(paths: ["a"])
+        try await repo.commit(message: "base")
+        try Data("first".utf8).write(to: file)
+        try await repo.stash(message: "first")
+        let before = try await repo.stashes()
+        let selected = try XCTUnwrap(before.first)
+        try Data("second".utf8).write(to: file)
+        try await repo.stash(message: "second")
+        let reassigned = try await repo.stashes()
+        let replacement = try XCTUnwrap(reassigned.first)
+        XCTAssertEqual(replacement.ref, selected.ref)
+        XCTAssertNotEqual(replacement.hash, selected.hash)
+
+        do { try await repo.applyStash(selected); XCTFail("Applied a reassigned stash") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("Stash selection changed")) }
+        do { _ = try await repo.renameStash(selected, message: "wrong"); XCTFail("Renamed a reassigned stash") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("Stash selection changed")) }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "base")
+        let afterRejected = try await repo.stashes()
+        XCTAssertEqual(afterRejected, reassigned)
+
+        _ = try await repo.renameStash(replacement, message: "renamed")
+        try await repo.applyStash(replacement)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "second")
+        let afterSuccess = try await repo.stashes()
+        XCTAssertEqual(afterSuccess.first?.hash, replacement.hash)
+        XCTAssertEqual(afterSuccess.first?.subject, "renamed")
+    }
+
     func testStashRenamePreservesEveryObjectOrderAndTimestamp() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

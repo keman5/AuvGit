@@ -65,6 +65,13 @@ public struct RemoteEndpoint: Equatable, Hashable, Sendable {
         return RemoteEndpoint(transport: .ssh, host: host, port: 22, username: username, remoteURL: value)
     }
 
+    static func authenticated(_ value: String) throws -> RemoteEndpoint {
+        guard let endpoint = parse(value) else {
+            throw GitError("The configured remote does not use HTTPS or SSH authentication.")
+        }
+        return endpoint
+    }
+
     private static func validField(_ value: String) -> Bool {
         !value.isEmpty && !value.contains(where: { $0.isWhitespace || $0 == "\0" || $0 == "/" || $0 == "\\" })
     }
@@ -101,7 +108,7 @@ final class NetworkCredentialLease {
     let askpassURL: URL?
     private let httpsLease: HTTPSCredentialLease?
 
-    init(endpoint: RemoteEndpoint, credential: NetworkCredential) throws {
+    init(endpoint: RemoteEndpoint, credential: NetworkCredential, workingDirectory: URL) throws {
         switch credential {
         case let .https(username, password):
             guard endpoint.transport == .https else { throw GitError("HTTPS credentials require an HTTPS remote.") }
@@ -126,29 +133,47 @@ final class NetworkCredentialLease {
             command += " -o BatchMode=" + ((passphrase?.isEmpty == false) ? "no" : "yes")
             command += " -p " + String(endpoint.port) + " -l " + Self.shellQuote(username)
             gitArguments = []
-            if let passphrase, !passphrase.isEmpty {
-                guard Self.valid(passphrase) else { throw GitError("SSH key passphrase must be a single-line value.") }
-                let manager = FileManager.default
-                let directory = manager.temporaryDirectory.appendingPathComponent("auvgit-ssh-" + UUID().uuidString, isDirectory: true)
-                let secret = directory.appendingPathComponent("passphrase")
-                let helper = directory.appendingPathComponent("askpass.sh")
-                do {
-                    try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let passphrase = passphrase.flatMap { $0.isEmpty ? nil : $0 }
+            if let passphrase, !Self.valid(passphrase) { throw GitError("SSH key passphrase must be a single-line value.") }
+            let manager = FileManager.default
+            let directory = manager.temporaryDirectory.appendingPathComponent("auvgit-ssh-" + UUID().uuidString, isDirectory: true)
+            let secret = directory.appendingPathComponent("passphrase")
+            let helper = directory.appendingPathComponent("askpass.sh")
+            let launcher = directory.appendingPathComponent("ssh.sh")
+            do {
+                try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                var askpass = ""
+                if let passphrase {
                     guard manager.createFile(atPath: secret.path, contents: Data(passphrase.utf8), attributes: [.posixPermissions: 0o600]),
                           manager.createFile(atPath: helper.path, contents: Data(("#!/bin/sh\nexec /bin/cat " + Self.shellQuote(secret.path) + "\n").utf8), attributes: [.posixPermissions: 0o700]) else {
                         throw GitError("Cannot create temporary SSH authentication files.")
                     }
-                } catch {
-                    try? manager.removeItem(at: directory)
-                    throw error
+                    askpass = "export SSH_ASKPASS=" + Self.shellQuote(helper.path) + " SSH_ASKPASS_REQUIRE=force DISPLAY=auvgit\n"
                 }
-                directoryURL = directory; secretURL = secret; askpassURL = helper
-                environment = ["GIT_SSH_COMMAND": command, "SSH_ASKPASS": helper.path, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": "auvgit"]
-                privateValues = [passphrase]
-            } else {
-                directoryURL = nil; secretURL = nil; askpassURL = nil
-                environment = ["GIT_SSH_COMMAND": command]; privateValues = []
+                let cwd = workingDirectory.path
+                let configured = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
+                let fallback = configured["GIT_SSH_COMMAND"] ?? GitProcess.defaultSSHCommand
+                // Recursive Git commands invoke SSH from the child Git directory.
+                // Only the top-level command receives the explicitly selected identity.
+                let script = """
+                #!/bin/sh
+                if [ . -ef \(Self.shellQuote(cwd)) ]; then
+                  \(askpass)exec \(command) "$@"
+                fi
+                exec /bin/sh -c \(Self.shellQuote(fallback + " \"$@\"")) auvgit-ssh "$@"
+                """
+                guard manager.createFile(atPath: launcher.path, contents: Data(script.utf8), attributes: [.posixPermissions: 0o700]) else {
+                    throw GitError("Cannot create temporary SSH authentication files.")
+                }
+            } catch {
+                try? manager.removeItem(at: directory)
+                throw error
             }
+            directoryURL = directory
+            secretURL = passphrase == nil ? nil : secret
+            askpassURL = passphrase == nil ? nil : helper
+            environment = ["GIT_SSH_COMMAND": Self.shellQuote(launcher.path)]
+            privateValues = passphrase.map { [$0] } ?? []
         }
     }
 
@@ -190,9 +215,8 @@ public extension GitRepository {
         let remote = remoteName ?? preferred.compactMap { $0 }.first(where: { $0 != "." && names.contains($0) })
             ?? (names.contains("origin") ? "origin" : names.count == 1 ? names[0] : nil)
         guard let remote else { throw GitError("Cannot resolve a single configured remote for authentication.") }
-        let arguments = ["remote", "get-url"] + (push ? ["--push"] : []) + [remote]
-        let effectiveURL = try await GitProcess.run(at: url, arguments: arguments).text.trimmingCharacters(in: .newlines)
-        guard let endpoint = RemoteEndpoint.parse(effectiveURL) else { throw GitError("The configured remote does not use HTTPS or SSH authentication.") }
+        let effectiveURL = try await effectiveRemoteURL(remote, push: push)
+        let endpoint = try RemoteEndpoint.authenticated(effectiveURL)
         let usesPushURL: Bool
         if push {
             let configured = try await GitProcess.run(at: url, arguments: ["config", "--get-all", "remote." + remote + ".pushurl"], allowedCodes: [0, 1])
@@ -211,12 +235,10 @@ public extension GitRepository {
 
     func migrateRemoteToSSH(_ plan: RemoteSSHMigrationPlan, credential: NetworkCredential) async throws {
         try await migrateRemoteToSSH(plan, credential: credential) { endpoint, credential in
-            let lease = try NetworkCredentialLease(endpoint: endpoint, credential: credential)
-            defer { lease.remove() }
-            _ = try await GitCommandLog.$privateCredentials.withValue(lease.privateValues) {
+            _ = try await NetworkAuthentication.withCredential(credential, at: self.url, endpoint: { endpoint }) { authentication in
                 try await GitProcess.run(at: self.url,
-                                         arguments: lease.gitArguments + ["ls-remote", "--heads", endpoint.remoteURL],
-                                         environmentOverrides: lease.environment)
+                                         arguments: authentication.arguments + ["ls-remote", "--heads", endpoint.remoteURL],
+                                         environmentOverrides: authentication.environment)
             }
         }
     }
@@ -237,5 +259,13 @@ public extension GitRepository {
     private func remoteConfigurationValue(_ key: String) async throws -> String? {
         let output = try await GitProcess.run(at: url, arguments: ["config", "--get", key], allowedCodes: [0, 1])
         return output.code == 0 ? output.text.trimmingCharacters(in: .newlines) : nil
+    }
+}
+
+extension GitRepository {
+    func effectiveRemoteURL(_ remote: String, push: Bool = false, timeout: TimeInterval? = nil) async throws -> String {
+        let arguments = ["remote", "get-url"] + (push ? ["--push"] : []) + ["--", remote]
+        let result = try await GitProcess.run(at: url, arguments: arguments, timeout: timeout)
+        return result.text.trimmingCharacters(in: .newlines)
     }
 }

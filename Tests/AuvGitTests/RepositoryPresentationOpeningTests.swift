@@ -16,6 +16,71 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         try await checkFilesPublishBeforeMetadata(cached: false, cancelAfterPublication: true)
     }
 
+    func testBackgroundPreparationDoesNotReplaceCurrentTreeWithSavedTree() async throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await repository(root, "first"), second = try await repository(root, "second")
+        let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
+        let target = GitRepository(url: second)
+        let oldTree = try await target.workspaceTree()
+        try await cache.save(RepositoryPresentationSnapshot(tree: oldTree), for: second).value
+        try Data().write(to: second.appendingPathComponent("fresh.txt"))
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
+        defer { store.closeTransientSession() }
+        await store.open(first)
+        store.sidebarState.recentPaths = [first.path, second.path]
+        WorkspaceTreeCache.shared.store(try await target.workspaceTree(), for: second.path)
+
+        let preparation = try XCTUnwrap(store.prepareRecentProjects())
+        await preparation.value
+        XCTAssertEqual(WorkspaceTreeCache.shared.nodes(for: second.path)?.map(\.path), ["file.txt", "fresh.txt"])
+    }
+
+    func testBackgroundPreparationDoesNotPublishTreeAfterProjectRemoval() async throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await repository(root, "first"), second = try await repository(root, "second")
+        let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
+        try await cache.save(RepositoryPresentationSnapshot(diffText: "cached diff", diffIdentity: "cached"), for: second).value
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
+        defer { store.closeTransientSession() }
+        await store.open(first)
+        store.sidebarState.recentPaths = [first.path, second.path]
+        await store.cancelBackgroundRepositorySync()
+        let wrapper = root.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" ls-files --cached --others --exclude-standard -z "*)
+                touch .git/tree-started
+                while [ ! -f .git/release-tree ]; do sleep 0.01; done ;;
+        esac
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: "auvgit.git.executablePath")
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let release = second.appendingPathComponent(".git/release-tree")
+        defer {
+            try? Data().write(to: release)
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+
+        let preparation = try XCTUnwrap(store.prepareRecentProjects())
+        let started = second.appendingPathComponent(".git/tree-started").path
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: started), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        store.removeRecentRepository(second.path)
+        try Data().write(to: release)
+        await preparation.value
+        XCTAssertFalse(store.sidebarState.recentPaths.contains(second.path))
+        XCTAssertNil(WorkspaceTreeCache.shared.nodes(for: second.path))
+    }
+
     private func checkFilesPublishBeforeMetadata(cached: Bool, cancelAfterPublication: Bool = false) async throws {
         let directory = root()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -103,17 +168,32 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
     }
 
     func testFirstDiskCachedOpenPublishesBeforeBlockedStatusWithin100Milliseconds() async throws {
+        try await checkFirstDiskCachedOpen(diffPath: "file.txt")
+    }
+
+    func testFirstDiskCachedOpenHidesDiffForAnotherFileWithSameName() async throws {
+        try await checkFirstDiskCachedOpen(diffPath: "z/file.txt")
+    }
+
+    private func checkFirstDiskCachedOpen(diffPath: String) async throws {
         let root = root()
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try await repository(root, "first"), second = try await repository(root, "second")
         try "cached content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
+        if diffPath != "file.txt" {
+            let other = second.appendingPathComponent(diffPath)
+            try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("a different file\n".utf8).write(to: other)
+        }
         let repo = GitRepository(url: second), cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
         let files = try await repo.status(), branches = try await repo.branches(), commits = try await repo.log()
         let state = try await repo.changeState(files: files)
         let snapshot = RepositoryPresentationSnapshot(files: files, branches: branches, branch: "main", stashes: [.init(ref: "stash@{0}", subject: "Cached stash")],
             commits: commits, loadedCount: commits.count, observedState: state, historyState: state.history, mainHistoryHead: commits.first?.hash,
-            diffText: "cached comparison", diffIdentity: "cached", diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree")
-        try await cache.save(snapshot, for: second)
+            diffText: "cached comparison", diffIdentity: "\(second.path)|workspace|\(diffPath)|false|false",
+            diffFilename: "file.txt", diffLeft: "HEAD", diffRight: "Working Tree",
+            graphHeadCommitID: commits.first?.hash)
+        try await cache.save(snapshot, for: second).value
         try "fresh content\n".write(to: second.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
         try "new file\n".write(to: second.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
@@ -151,14 +231,16 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         XCTAssertEqual(store.repositoryURL?.path, second.path)
         XCTAssertLessThan(elapsed, 0.1, "Disk snapshot publication must not wait for Git status")
         XCTAssertEqual(store.files, files); XCTAssertEqual(store.branches, branches); XCTAssertEqual(store.commits, commits)
-        XCTAssertEqual(store.stashes, snapshot.stashes); XCTAssertEqual(store.diffText, "cached comparison")
+        XCTAssertEqual(store.graphHeadCommitID, commits.first?.hash)
+        let expectedPreview = diffPath == "file.txt" ? "cached comparison" : ""
+        XCTAssertEqual(store.stashes, snapshot.stashes); XCTAssertEqual(store.diffText, expectedPreview)
         XCTAssertEqual(store.selectedCommit, commits.first?.hash)
         XCTAssertEqual(store.selectedPaths, ["file.txt"])
         XCTAssertTrue(store.isBusy); XCTAssertFalse(store.canMutateDisplayedDiff)
         let blocked = second.appendingPathComponent(".git/status-blocked"), deadline = Date().addingTimeInterval(2)
         while !FileManager.default.fileExists(atPath: blocked.path), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: blocked.path))
-        XCTAssertTrue(store.isBusy); XCTAssertEqual(store.diffText, "cached comparison")
+        XCTAssertTrue(store.isBusy); XCTAssertEqual(store.diffText, expectedPreview)
         try Data().write(to: second.appendingPathComponent(".git/release-status"))
         await opening.value
         XCTAssertFalse(store.isBusy); XCTAssertNil(store.error)
@@ -173,7 +255,7 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let repo = try await repository(root, "repo"), directory = root.appendingPathComponent("cache")
         let cache = RepositoryPresentationCache(directory: directory)
-        try await cache.save(.init(diffText: "invalid"), for: repo)
+        try await cache.save(.init(diffText: "invalid"), for: repo).value
         let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).first)
         try Data("corrupt".utf8).write(to: file)
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
@@ -190,12 +272,12 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         _ = try await repository(root, "")
         let missing = try await repository(root, "missing"), valid = try await repository(root, "valid")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
-        try await cache.save(.init(branch: "stale"), for: missing)
+        try await cache.save(.init(branch: "stale"), for: missing).value
         try FileManager.default.removeItem(at: missing.appendingPathComponent(".git"))
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        store.recentPaths.append(missing.path)
+        store.sidebarState.recentPaths.append(missing.path)
         await store.open(missing)
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
         XCTAssertEqual(store.unavailableRepository?.path, missing.path)
@@ -207,11 +289,11 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let first = try await repository(root, "first"), valid = try await repository(root, "valid")
         let cache = RepositoryPresentationCache(directory: root.appendingPathComponent("cache"))
-        try await cache.save(.init(branch: "first"), for: first)
+        try await cache.save(.init(branch: "first"), for: first).value
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: cache)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        store.recentPaths.append(first.path)
+        store.sidebarState.recentPaths.append(first.path)
         store.removeRecentRepository(first.path)
         let deadline = Date().addingTimeInterval(2)
         var removed = false
@@ -220,8 +302,8 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
             await Task.yield()
         }
         XCTAssertTrue(removed)
-        XCTAssertFalse(store.recentPaths.contains(first.path))
-        XCTAssertTrue(store.recentPaths.contains(valid.path))
+        XCTAssertFalse(store.sidebarState.recentPaths.contains(first.path))
+        XCTAssertTrue(store.sidebarState.recentPaths.contains(valid.path))
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
         XCTAssertTrue(FileManager.default.fileExists(atPath: valid.appendingPathComponent(".git").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.appendingPathComponent(".git").path))
@@ -268,6 +350,66 @@ final class RepositoryPresentationOpeningTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: index), corrupted)
         try goodIndex.write(to: index)
         await store.refreshFileStatus()
+        XCTAssertNil(store.workspaceStatusFailure)
+        XCTAssertNil(store.error)
+    }
+
+    func testSupersededIndexDiagnosisCannotClearRecoveredWorkspace() async throws {
+        let directory = root()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = try await repository(directory, "repository")
+        let store = RepositoryStore(persistsSession: false)
+        store.setApplicationActive(false)
+        defer { store.closeTransientSession() }
+        await store.open(target)
+        await store.cancelBackgroundRepositorySync()
+        let location = try XCTUnwrap(store.repositoryURL)
+        let index = target.appendingPathComponent(".git/index")
+        let goodIndex = try Data(contentsOf: index)
+        var corrupted = goodIndex
+        corrupted.replaceSubrange(36..<40, with: [0xbd, 0xef, 0x00, 0x00])
+        try corrupted.write(to: index)
+
+        let wrapper = directory.appendingPathComponent("git-wrapper")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+            if [ "$arg" = for-each-ref ] && mkdir .git/diagnosis-started 2>/dev/null; then
+                attempts=0
+                while [ ! -f .git/diagnosis-release ] && [ "$attempts" -lt 500 ]; do
+                    sleep 0.01
+                    attempts=$((attempts + 1))
+                done
+            fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let started = target.appendingPathComponent(".git/diagnosis-started")
+        let release = target.appendingPathComponent(".git/diagnosis-release")
+        let diagnosis = Task { await store.refreshFileStatus() }
+        defer {
+            try? Data().write(to: release)
+            diagnosis.cancel()
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let timeout = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        try goodIndex.write(to: index)
+        try Data("new\n".utf8).write(to: target.appendingPathComponent("new.txt"))
+        await store.refreshAfterRepositoryChange(at: location)
+        XCTAssertEqual(store.files.map(\.path), ["new.txt"])
+
+        try Data().write(to: release)
+        await diagnosis.value
+
+        XCTAssertEqual(store.files.map(\.path), ["new.txt"])
         XCTAssertNil(store.workspaceStatusFailure)
         XCTAssertNil(store.error)
     }

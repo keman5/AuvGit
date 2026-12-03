@@ -21,7 +21,7 @@ final class RepositorySwitchLatencyTests: XCTestCase {
         }
         let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true)
         defer { store.closeTransientSession() }
-        store.recentPaths = [first.path, second.path]
+        store.sidebarState.recentPaths = [first.path, second.path]
         await store.open(first)
         await store.prepareRecentProjects()?.value
         let started = Date()

@@ -4,6 +4,24 @@ import GitCore
 
 @MainActor
 final class CommitMessageHistoryTests: XCTestCase {
+    func testRepositoryAliasUsesTheExistingPreferenceKeys() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = parent.appendingPathComponent("repository", isDirectory: true)
+        let alias = parent.appendingPathComponent("alias")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+
+        let defaults = try defaults()
+        let previousKey = root.resolvingSymlinksInPath().standardizedFileURL.path
+        defaults.set([previousKey: ["Existing message"]], forKey: "commitMessageHistory.v1")
+        defaults.set([previousKey: ["refs/heads/topic"]], forKey: HistoryBranchScope.preferenceKey)
+
+        XCTAssertTrue(RepositoryLocation.matches(root, alias))
+        XCTAssertEqual(CommitMessageHistory(defaults: defaults).messages(for: alias), ["Existing message"])
+        XCTAssertEqual(HistoryBranchScope.load(repository: alias, defaults: defaults), ["refs/heads/topic"])
+    }
+
     func testMenuTitleTruncatesGraphemesAndKeepsStoredMessageComplete() throws {
         let title = String(repeating: "👩🏽‍💻", count: 61)
         let message = "\n  " + title + "  \nFull body"

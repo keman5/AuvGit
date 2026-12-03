@@ -66,4 +66,13 @@ final class ComparisonUndoTests: XCTestCase {
         view.editingUndoManager.undo(); XCTAssertEqual(view.string, original)
         view.editingUndoManager.redo(); XCTAssertEqual(view.string, "前\na\n後")
     }
+    func testNormalizationReplacementIsAnUndoableEdit() {
+        let view = editor("caf\u{e9}")
+        view.replaceAsUndoableEdit("cafe\u{301}")
+        XCTAssertEqual(Array(view.string.utf16), Array("cafe\u{301}".utf16))
+        XCTAssertTrue(view.editingUndoManager.canUndo)
+        view.editingUndoManager.undo()
+        XCTAssertEqual(Array(view.string.utf16), Array("caf\u{e9}".utf16))
+    }
+
 }

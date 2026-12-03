@@ -1,0 +1,16 @@
+{
+  "porcelain": " M edit.txt\u0000MM both.txt\u0000A  staged.txt\u0000R  moved file\n.txt\u0000old file.txt\u0000 C copied.txt\u0000from.txt\u0000 D deleted.txt\u0000?? 新 [文件].txt\u0000!! ignored.txt\u0000UU conflict.txt\u0000AA both-added.txt\u0000DD both-deleted.txt\u0000",
+  "files": [
+    {"path":"edit.txt","index":" ","worktree":"M","staged":false,"unstaged":true,"untracked":false,"conflict":false},
+    {"path":"both.txt","index":"M","worktree":"M","staged":true,"unstaged":true,"untracked":false,"conflict":false},
+    {"path":"staged.txt","index":"A","worktree":" ","staged":true,"unstaged":false,"untracked":false,"conflict":false},
+    {"path":"moved file\n.txt","originalPath":"old file.txt","index":"R","worktree":" ","staged":true,"unstaged":false,"untracked":false,"conflict":false},
+    {"path":"copied.txt","originalPath":"from.txt","index":" ","worktree":"C","staged":false,"unstaged":true,"untracked":false,"conflict":false},
+    {"path":"deleted.txt","index":" ","worktree":"D","staged":false,"unstaged":true,"untracked":false,"conflict":false},
+    {"path":"新 [文件].txt","index":"?","worktree":"?","staged":false,"unstaged":true,"untracked":true,"conflict":false},
+    {"path":"ignored.txt","index":"!","worktree":"!","staged":false,"unstaged":false,"untracked":false,"conflict":false},
+    {"path":"conflict.txt","index":"U","worktree":"U","staged":true,"unstaged":true,"untracked":false,"conflict":true},
+    {"path":"both-added.txt","index":"A","worktree":"A","staged":true,"unstaged":true,"untracked":false,"conflict":true},
+    {"path":"both-deleted.txt","index":"D","worktree":"D","staged":true,"unstaged":true,"untracked":false,"conflict":true}
+  ]
+}

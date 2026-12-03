@@ -422,7 +422,7 @@ final class NativeCompactHistoryTableTests: XCTestCase {
         XCTAssertEqual(selected, "second")
         let menu = NSMenu()
         coordinator.menuNeedsUpdate(menu)
-        let copy = menu.items.first { ($0.representedObject as? (HistoryAction, GitCommit, UUID?))?.0 == .copyHash }
+        let copy = menu.items.first { ($0.representedObject as? NativeCompactHistoryTable.Coordinator.MenuCommand)?.action == .copyHash }
         XCTAssertNotNil(copy)
         if let copy { coordinator.performAction(copy) }
         XCTAssertEqual(performed, "second")
@@ -431,6 +431,44 @@ final class NativeCompactHistoryTableTests: XCTestCase {
         if let copy { coordinator.performAction(copy) }
         XCTAssertNil(performed, "A menu retained across repository changes cannot target the new repository")
     }
+    func testHistoryMenuCopyKeepsCapturedCommitsAndRejectsAnotherRepository() throws {
+        _ = NSApplication.shared
+        let commits = ["a", "b", "c"].map {
+            GitCommit(hash: $0, parents: [], author: "Test", date: .distantPast, subject: "Commit " + $0, body: "", refs: [])
+        }
+        func view(_ identity: UUID) -> NativeCompactHistoryTable {
+            NativeCompactHistoryTable(commits: commits, graph: CommitGraph(commits: commits),
+                styles: HistoryGraphStylePlan(commits: commits, remoteBranchNames: []),
+                selection: .constant(nil), navigationGeneration: nil, graphWidth: 24, nameWidth: 70, dateWidth: 65,
+                showAvatars: false, showNames: true, showRemoteLabels: true, showTagLabels: true,
+                isBusy: false, hasMore: false, isLoading: false, onLoadMore: {}, onAction: { _, _ in
+                    XCTFail("Batch copy should use the captured selection")
+                }, repositoryIdentity: identity)
+        }
+        let coordinator = view(UUID()).makeCoordinator()
+        let board = NSPasteboard.withUniqueName()
+        coordinator.pasteboard = board
+        let table = NSTableView()
+        table.allowsMultipleSelection = true
+        table.addTableColumn(NSTableColumn(identifier: .init("history")))
+        table.dataSource = coordinator
+        coordinator.table = table
+        table.reloadData()
+        table.selectRowIndexes(IndexSet([0, 1]), byExtendingSelection: false)
+        let menu = NSMenu()
+        coordinator.menuNeedsUpdate(menu)
+        let copy = try XCTUnwrap(menu.item(withTitle: historyActionText("copyHash")))
+        XCTAssertTrue(copy.isEnabled)
+        table.selectRowIndexes(IndexSet([1, 2]), byExtendingSelection: false)
+        coordinator.performAction(copy)
+        XCTAssertEqual(board.string(forType: .string), "a\nb")
+
+        board.clearContents()
+        coordinator.parent = view(UUID())
+        coordinator.performAction(copy)
+        XCTAssertNil(board.string(forType: .string))
+    }
+
     func testBusyMenuDisablesMutationsAndKeepsCopyAvailable() {
         var view = pane("first")
         // Supply the busy state via the memberwise initializer's existing immutable input.
@@ -448,8 +486,8 @@ final class NativeCompactHistoryTableTests: XCTestCase {
         let menu = NSMenu()
         coordinator.menuNeedsUpdate(menu)
         for item in menu.items {
-            guard let (action, _, _) = item.representedObject as? (HistoryAction, GitCommit, UUID?) else { continue }
-            XCTAssertEqual(item.isEnabled, !action.isMutation)
+            guard let command = item.representedObject as? NativeCompactHistoryTable.Coordinator.MenuCommand else { continue }
+            XCTAssertEqual(item.isEnabled, !command.action.isMutation)
         }
     }
     func testHostedCompactHistoryRetainsTableThroughEmptyRepositoryAndSelectionReload() async throws {

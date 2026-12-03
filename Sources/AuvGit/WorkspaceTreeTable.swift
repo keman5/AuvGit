@@ -133,7 +133,6 @@ struct WorkspaceTreeTable: NSViewRepresentable {
         private var generation = UUID()
         var mouseGeneration: UUID { generation }
         private var icons: [String: NSImage] = [:]
-        private var menuActions: [Int: (FileAction, Set<String>, UUID)] = [:]
         init(_ parent: WorkspaceTreeTable) { self.parent = parent }
         func update(_ value: WorkspaceTreeTable) {
             guard let table else { return }
@@ -249,40 +248,19 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             guard enabled, let table else { return nil }
             let row = table.row(at: point)
             guard rows.indices.contains(row) else { return nil }
-            let paths = table.selectedRowIndexes.contains(row) ? self.paths(table.selectedRowIndexes) : [rows[row].path]
-            let directories = Set(paths.filter { indices[$0].map { rows[$0].isDirectory } ?? false })
-            let existing = Set(paths.filter { FileManager.default.fileExists(atPath: parent.repository.url.appendingPathComponent($0).path) })
-            let eligibility = WorkspaceContextEligibility(paths: paths, files: parent.files, existing: existing, recreatableConflicts: parent.recreatableConflicts)
-            let menu = NSMenu(); menu.autoenablesItems = false
-            menuActions.removeAll()
-            func item(_ key: String, _ action: FileAction, _ allowed: Bool = true) {
-                let entry = NSMenuItem(title: fileContextText(key), action: #selector(performMenu(_:)), keyEquivalent: "")
-                entry.target = self; entry.tag = menuActions.count; entry.isEnabled = allowed && enabled
-                menuActions[entry.tag] = (action, paths, generation); menu.addItem(entry)
-            }
-            item("compare", .compare, paths.count == 1 && directories.isEmpty)
-            if eligibility.canResolveConflicts && directories.isEmpty {
-                let submenu = NSMenu(); submenu.autoenablesItems = false
-                for (key, action) in [("resolveOurs", FileAction.resolveOurs), ("resolveTheirs", .resolveTheirs), ("resolveBoth", .resolveBoth)] {
-                    item(key, action)
-                    let option = menu.items.last!; menu.removeItem(option); submenu.addItem(option)
-                }
-                let entry = NSMenuItem(title: fileContextText("resolveConflict"), action: nil, keyEquivalent: "")
-                entry.submenu = submenu; menu.addItem(entry)
-            }
-            if eligibility.canRecreateConflict { item("recreateConflict", .recreateConflict) }
-            item("history", .history, directories.isEmpty && eligibility.canHistory(allowCleanFile: true))
-            menu.addItem(.separator())
-            item("stage", .stage, eligibility.canGit(.stage)); item("unstage", .unstage, eligibility.canGit(.unstage)); item("discard", .discard, eligibility.canGit(.discard))
-            menu.addItem(.separator())
-            item("rename", .rename, paths.count == 1 && eligibility.allExisting); item("ignore", .ignore, eligibility.canIgnore); item("trash", .trash, eligibility.allExisting)
-            menu.addItem(.separator()); item("copyPath", .copyPath)
-            menu.addItem(.separator()); item("open", .open, eligibility.allExisting); item("reveal", .reveal)
-            return menu
+            let paths = self.paths(table.selectedRowIndexes.rowsForAction(at: row))
+            let directories = Set(paths.filter { path in
+                indices[path].map { rows[$0].isDirectory } ?? false
+            })
+            return WorkspaceContextMenu(paths: paths, files: parent.files, repository: parent.repository,
+                isBusy: parent.isBusy, generation: generation, recreatableConflicts: parent.recreatableConflicts,
+                directories: directories, allowsCleanHistory: true).make(target: self, selector: #selector(performMenu(_:)))
         }
         @objc private func performMenu(_ item: NSMenuItem) {
-            guard enabled, let (action, paths, id) = menuActions[item.tag], id == generation else { return }
-            parent.onAction(action, paths)
+            guard item.isEnabled, enabled,
+                  let command = item.representedObject as? WorkspaceContextMenu.Command,
+                  command.generation == generation else { return }
+            parent.onAction(command.action, command.paths)
         }
     }
 }

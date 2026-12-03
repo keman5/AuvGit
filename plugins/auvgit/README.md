@@ -87,13 +87,12 @@ const link = 'codex://plugins/auvgit@auvgit-local/app/auvgit_open?path=' + encod
 
 ```sh
 npm ci
-npm run build
-npm test
+./scripts/build.sh --test
 npm run preview
-npm run package
+./scripts/build.sh --package
 ```
 
-安装了 Codex CLI 时，测试还会调用真实的 `plugin/read` 加载器，验证服务配置可被发现，并覆盖旧配置被拒绝的回归案例；没有 CLI 时该项会明确跳过。
+安装了 Codex CLI 时，测试会在临时配置目录中调用真实的 `plugin/read` 加载器，验证服务配置可被发现。没有 CLI 时该项会明确跳过。发行版本在 `plugin.json` 中维护，兼容清单、MCP 握手和归档元数据从它取值。
 
 `preview` 启动开发验证宿主，仅允许操作自动生成的临时仓库。它使用真正的 MCP stdio 客户端和 MCP App bridge，不属于生产插件，不会打入发行包。`package` 输出到仓库的 `.artifacts/auvgit-plugin/`，同时生成 ZIP。生产包包含 node-pty 必需的运行时代码、N-API 原生组件与 spawn-helper；不包含开发服务器、测试数据和本机仓库路径。打包时校验平台并保留 helper 执行权限。Codex 自带 Node 的签名限制可能拒绝第三方原生模块，因此优先使用插件附带的官方 Node 运行时。
 

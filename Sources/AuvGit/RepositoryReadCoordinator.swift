@@ -7,7 +7,7 @@ final class RepositoryReadCoordinator {
     static let shared = RepositoryReadCoordinator()
     private let statuses = InFlightReadPool<String, [GitFile]>()
     private let changes = InFlightReadPool<ChangeKey, RepositoryChangeState>()
-    private let syncs = InFlightReadPool<String, String?>()
+    private let syncs = InFlightReadPool<String, BranchDivergence?>()
 
     private struct ChangeKey: Hashable {
         let repository: String
@@ -25,10 +25,10 @@ final class RepositoryReadCoordinator {
             try await GitCommandLog.$suppressRoutineReads.withValue(true) { try await repository.changeState(files: files) }
         }
     }
-    func syncCounts(repository: GitRepository) async -> String? {
+    func upstreamDivergence(repository: GitRepository) async -> BranchDivergence? {
         try? await syncs.value(for: key(repository.url)) {
             try await GitCommandLog.$suppressRoutineReads.withValue(true) {
-                try await repository.workflowRead(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+                try await repository.upstreamDivergence()
             }
         }
     }

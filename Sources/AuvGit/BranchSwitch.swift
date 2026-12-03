@@ -57,26 +57,47 @@ enum BranchSwitch {
 }
 
 extension RepositoryStore {
-    func switchBranch(to branch: String, isRemote: Bool = false, savedChanges: @escaping @MainActor (String) -> Void = { _ in }) {
-        guard let source = repository, !isBusy, pendingRepositoryPath == nil else { return }
-        Task {
+    func cancelBranchSwitchPreparation() {
+        branchSwitchPreparation?.cancel()
+        branchSwitchPreparation = nil
+    }
+
+    @discardableResult
+    func switchBranch(to branch: String, isRemote: Bool = false, savedChanges: @escaping @MainActor (String) -> Void = { _ in }) -> Task<Void, Never>? {
+        guard let source = repository, !isBusy, pendingRepositoryPath == nil else { return nil }
+        cancelBranchSwitchPreparation()
+        let task = Task {
+            defer { if !Task.isCancelled { self.branchSwitchPreparation = nil } }
+            @MainActor
+            func isCurrent() -> Bool {
+                !Task.isCancelled && self.repository === source && !self.isBusy && self.pendingRepositoryPath == nil
+            }
+            guard isCurrent() else { return }
             let destination: BranchSwitch.Destination
             do {
                 destination = isRemote ? try await BranchSwitch.remoteDestination(repository: source, branch: branch) : .init(branch: branch)
             } catch {
-                if self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil { self.report(error) }
+                if isCurrent() { self.report(error) }
                 return
             }
-            if let worktrees = try? await source.worktrees(),
-               let target = worktrees.first(where: {
-                   $0.branch == destination.branch && !$0.isBare && !$0.isPrunable && !Self.sameRepositoryLocation(URL(fileURLWithPath: $0.path), source.url)
-               }),
-               let linked = try? await GitRepository.open(URL(fileURLWithPath: target.path)),
-               self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil {
-                self.requestOpen(linked.url)
+            guard isCurrent() else { return }
+            let worktrees = (try? await source.worktrees()) ?? []
+            guard isCurrent() else { return }
+            let targets = worktrees.filter {
+                $0.branch == destination.branch && !$0.isBare && !RepositoryLocation.matches(URL(fileURLWithPath: $0.path), source.url)
+            }
+            for target in targets {
+                let linked = await source.openWorktreeIfAvailable(target)
+                guard isCurrent() else { return }
+                if let linked {
+                    self.requestOpen(linked.url)
+                    return
+                }
+            }
+            if let target = targets.first {
+                self.report(GitError("Worktree directory is unavailable: " + target.path))
                 return
             }
-            guard self.repository === source, !self.isBusy, self.pendingRepositoryPath == nil else { return }
             self.operation("切换分支") { repository in
                 if let stash = try await BranchSwitch.perform(repository: repository, branch: destination.branch, trackingRemote: destination.trackingRemote,
                                                isCurrentRepository: { self.repository === repository }) {
@@ -84,5 +105,7 @@ extension RepositoryStore {
                 }
             }
         }
+        branchSwitchPreparation = task
+        return task
     }
 }

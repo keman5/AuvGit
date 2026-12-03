@@ -4,6 +4,39 @@ import XCTest
 
 @MainActor
 final class WorkspaceKeyboardShortcutsTests: XCTestCase {
+    func testMenuShortcutFollowsWorkspaceAcrossWindows() {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let first = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let second = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        first.isReleasedWhenClosed = false
+        second.isReleasedWhenClosed = false
+        defer { first.close(); second.close() }
+        let region = WorkspaceKeyboardRegion.RegionView(frame: frame)
+        var commands: [ShortcutCommand] = []
+        region.menuAction = { commands.append($0); return true }
+        func send(to window: NSWindow) {
+            NotificationCenter.default.post(name: .auvGitWorkspaceShortcut,
+                object: ShortcutCommand.commit.rawValue, userInfo: ["window": window])
+        }
+
+        first.contentView?.addSubview(region)
+        send(to: first)
+        send(to: second)
+        XCTAssertEqual(commands, [.commit])
+
+        region.removeFromSuperview()
+        send(to: first)
+        XCTAssertEqual(commands, [.commit])
+
+        second.contentView?.addSubview(region)
+        send(to: first)
+        send(to: second)
+        XCTAssertEqual(commands, [.commit, .commit])
+        XCTAssertFalse(first.isVisible)
+        XCTAssertFalse(second.isVisible)
+    }
+
     func testInactiveProjectEditorDoesNotBlockDefaultFileCommands() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -26,7 +59,7 @@ final class WorkspaceKeyboardShortcutsTests: XCTestCase {
     }
 
     func testWindowCommandsWorkOutsideHistoryAndWhileEditing() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = ShortcutTestWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let region = WorkspaceKeyboardRegion.RegionView(frame: window.contentView!.bounds)
@@ -72,11 +105,12 @@ final class WorkspaceKeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(commands.count, count)
         window.makeFirstResponder(editor)
         let sheet = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.beginSheet(sheet)
+        window.simulatedSheet = sheet
         XCTAssertNotNil(region.handle(try key(.resetAdvanced)))
         XCTAssertNotNil(region.handle(try key(.refresh)))
         XCTAssertEqual(commands.count, count)
-        window.endSheet(sheet)
+        window.simulatedSheet = nil
+        XCTAssertFalse(window.isVisible)
     }
 
     func testFinderShortcutsStayInFileScopeAndPreserveTextEditing() throws {

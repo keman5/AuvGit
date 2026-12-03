@@ -2,6 +2,22 @@ import XCTest
 @testable import GitCore
 
 final class FileComparisonTests: XCTestCase {
+    func testStoredRevisionIdentityIgnoresDisplayAndChecksEachStorageField() {
+        let bytes = Data("original".utf8)
+        func revision(exists: Bool = true, data: Data? = nil, mode: String = "100644", oid: String = "blob") -> FileRevisionContent {
+            FileRevisionContent(data: data ?? bytes, text: "different display", exists: exists,
+                isBinary: false, unavailableReason: "display only", gitMode: mode, objectID: oid)
+        }
+        let stored = FileRevisionContent(data: bytes, text: "original", exists: true, isBinary: false,
+            unavailableReason: nil, gitMode: "100644", objectID: "blob")
+        XCTAssertTrue(stored.matchesStoredRevision(revision()))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(exists: false)))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(data: Data("changed".utf8))))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(mode: "100755")))
+        XCTAssertFalse(stored.matchesStoredRevision(revision(oid: "other blob")))
+        XCTAssertFalse(stored.matchesStoredRevision(nil))
+    }
+
     private func fixture() async throws -> (URL, GitRepository) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -28,6 +44,48 @@ final class FileComparisonTests: XCTestCase {
         do { _ = try await repo.saveWorktree(path: path, text: "overwrite", expected: saved); XCTFail("Must detect external writes") } catch { }
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external")
     }
+    func testWorktreeWritesRequireReloadAfterAnExternalExecutableBitChange() async throws {
+        let (root, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = "script"
+        let file = root.appendingPathComponent(path)
+        let original = Data("#!/bin/sh\n".utf8)
+        try original.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try await repo.stage(paths: [path])
+        try await repo.commit(message: "Initial")
+        let expected = try await repo.fileComparison(path: path)
+        let format = ComparisonTextFormat(encoding: .utf8BOM, lineEnding: .crlf)
+        let draft = "#!/bin/sh\ntrue\n"
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        do {
+            _ = try await repo.saveWorktree(path: path, text: draft, expected: expected.worktree)
+            XCTFail("Saving should reject the outdated file mode")
+        } catch is GitError {}
+        XCTAssertEqual(try Data(contentsOf: file), original)
+
+        try original.write(to: file)
+        do {
+            _ = try await repo.convertWorktree(path: path, text: draft, format: format, expected: expected.worktree)
+            XCTFail("Converting should reject the outdated file mode")
+        } catch is GitError {}
+        XCTAssertEqual(try Data(contentsOf: file), original)
+
+        try original.write(to: file)
+        do {
+            try await repo.markResolved(path: path, expected: expected.worktree)
+            XCTFail("Staging should reject the outdated file mode")
+        } catch is GitError {}
+        let unchanged = try await repo.fileComparison(path: path)
+        XCTAssertEqual(unchanged.index.gitMode, expected.index.gitMode)
+        XCTAssertEqual(unchanged.worktree.gitMode, "100755")
+
+        let saved = try await repo.saveWorktree(path: path, text: draft, expected: unchanged.worktree)
+        XCTAssertEqual(saved.gitMode, "100755")
+        XCTAssertEqual(saved.data, Data(draft.utf8))
+    }
+
     func testUnbornDeletedBinarySymlinkAndEncoding() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -66,6 +124,14 @@ final class FileComparisonTests: XCTestCase {
         try await repo.stage(paths: ["old", "new"])
         let snapshot = try await repo.fileComparison(path: "new")
         XCTAssertEqual(snapshot.head.text, "original\n")
+        let staged = try await repo.comparisonPreview(target: .staged(path: "new"))
+        let headStream = try await repo.streamingContent(path: "new", revision: .head)
+        let indexStream = try await repo.streamingContent(path: "new", revision: .index)
+        let headPage = try await headStream.page()
+        let indexPage = try await indexStream.page()
+        XCTAssertEqual(snapshot.head.data, staged.head.data)
+        XCTAssertEqual(headPage.text, staged.head.text)
+        XCTAssertEqual(indexPage.text, staged.worktree.text)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: renamed.path)
         let executable = try await repo.fileComparison(path: "new")
         _ = try await repo.saveWorktree(path: "new", text: "edited\n", expected: executable.worktree)

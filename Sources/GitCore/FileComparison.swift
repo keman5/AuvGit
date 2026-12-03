@@ -13,6 +13,20 @@ public struct FileRevisionContent: Sendable {
     public var characterCount: Int? { text?.count }
     public var exceedsPreviewLimit: Bool { exists && data == nil && (byteCount ?? 0) > FileComparisonLimits.previewBytes }
     public var isEditable: Bool { exists && text != nil && unavailableReason == nil }
+
+    /// Compares the saved revision, independent of display encoding and preview metadata.
+    public func matchesStoredRevision(_ expected: FileRevisionContent?) -> Bool {
+        guard let expected else { return false }
+        return exists == expected.exists && data == expected.data
+            && gitMode == expected.gitMode && objectID == expected.objectID
+    }
+}
+
+/// The worktree changed, but Git did not finish staging the resolution.
+public struct ComparisonResolutionStagingError: LocalizedError {
+    public let worktree: FileRevisionContent
+    public let cause: Error
+    public var errorDescription: String? { cause.localizedDescription }
 }
 
 public struct FileComparisonSnapshot: Sendable {
@@ -21,7 +35,38 @@ public struct FileComparisonSnapshot: Sendable {
     public let base, ours, theirs: FileRevisionContent?
     public var status: GitFile? = nil
     public var previewTarget: DiffTarget? = nil
+    /// Keeps the verified source versions while recording the result of a completed write.
+    public func replacing(index: FileRevisionContent? = nil, worktree: FileRevisionContent? = nil) -> Self {
+        Self(path: path, head: head, index: index ?? self.index, worktree: worktree ?? self.worktree,
+             base: base, ours: ours, theirs: theirs, status: status, previewTarget: previewTarget)
+    }
+
     public var isConflict: Bool { status?.isConflict == true || base != nil || ours != nil || theirs != nil }
+    public func hasSameSourceRevisions(as expected: FileComparisonSnapshot) -> Bool {
+        head.matchesStoredRevision(expected.head) && index.matchesStoredRevision(expected.index)
+            && hasSameConflictStages(as: expected)
+    }
+
+    public func hasSameConflictStages(as expected: FileComparisonSnapshot) -> Bool {
+        func matches(_ revision: FileRevisionContent?, _ expected: FileRevisionContent?) -> Bool {
+            revision?.matchesStoredRevision(expected) ?? (expected == nil)
+        }
+        return matches(base, expected.base) && matches(ours, expected.ours) && matches(theirs, expected.theirs)
+    }
+
+    /// When the result is missing, use the first editable conflict stage for its format and mode.
+    public func mergeResultTextSource(
+        workingCopy: FileRevisionContent? = nil, encoding: ComparisonEncoding? = nil
+    ) -> FileRevisionContent? {
+        let workingCopy = workingCopy ?? worktree
+        if workingCopy.exists { return workingCopy.isEditable ? workingCopy : nil }
+        for stage in [ours, theirs, base].compactMap({ $0 }) {
+            let source = encoding.map { stage.reinterpreting(as: $0) } ?? stage
+            if source.isEditable { return source }
+        }
+        return nil
+    }
+
     public var requiresStaticPreview: Bool { ["svg", "pdf"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) || [head, index, worktree, base, ours, theirs].compactMap { $0 }.contains { $0.isBinary || $0.exceedsPreviewLimit || ($0.data != nil && $0.text == nil) } }
 }
 
@@ -59,7 +104,7 @@ private let comparisonLimit = 2 * 1024 * 1024
 private func missingContent() -> FileRevisionContent {
     FileRevisionContent(data: nil, text: nil, exists: false, isBinary: false, unavailableReason: nil)
 }
-private func decodeContent(_ data: Data, reason: String? = nil) -> FileRevisionContent {
+func decodeComparisonContent(_ data: Data, reason: String? = nil) -> FileRevisionContent {
     let decoded = ComparisonTextDecoder.decode(data)
     let binary = decoded.isBinary
     let text = decoded.text
@@ -79,16 +124,11 @@ private func decodeContent(_ data: Data, reason: String? = nil) -> FileRevisionC
 }
 
 extension GitRepository {
-    private func validateComparisonPath(_ path: String) throws {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !parts.contains(".."), !parts.contains("."), !parts.contains(""), !parts.contains(where: { $0.lowercased() == ".git" }), !path.contains("\0") else { throw GitError("Invalid repository file path.") }
-    }
     private func comparisonURL(_ path: String) throws -> URL {
-        try validateComparisonPath(path)
-        let parts = path.split(separator: "/")
+        let parts = try RepositoryFilePath.components(path)
         var current = url
         for part in parts.dropLast() {
-            current.appendPathComponent(String(part))
+            current.appendPathComponent(part)
             if let attrs = try? FileManager.default.attributesOfItem(atPath: current.path), attrs[.type] as? FileAttributeType == .typeSymbolicLink { throw GitError("Paths through symbolic links cannot be compared or edited.") }
         }
         return url.appendingPathComponent(path)
@@ -119,7 +159,7 @@ extension GitRepository {
         guard data.count <= FileComparisonLimits.previewBytes else {
             return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !hasUTF8TextPrefix(Data(data.prefix(4096))), unavailableReason: "File exceeds preview limit.", byteCount: max(byteCount, data.count), canStreamText: hasUTF8TextPrefix(Data(data.prefix(4096))))
         }
-        var content = decodeContent(data, reason: permissions & 0o222 == 0 ? "The file is read-only." : nil)
+        var content = decodeComparisonContent(data, reason: permissions & 0o222 == 0 ? "The file is read-only." : nil)
         content.gitMode = permissions & 0o111 != 0 ? "100755" : "100644"
         return content
     }
@@ -132,7 +172,7 @@ extension GitRepository {
             let streamable = hasUTF8TextPrefix(sample)
             return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !streamable, unavailableReason: "File exceeds preview limit.", gitMode: mode, objectID: oid, byteCount: byteCount, canStreamText: streamable)
         }
-        var content = decodeContent(try await GitProcess.run(at: url, arguments: ["cat-file", "blob", oid]).data, reason: mode == "120000" ? "Symbolic links are read-only." : mode == "160000" ? "Submodules are read-only." : nil)
+        var content = decodeComparisonContent(try await GitProcess.run(at: url, arguments: ["cat-file", "blob", oid]).data, reason: mode == "120000" ? "Symbolic links are read-only." : mode == "160000" ? "Submodules are read-only." : nil)
         content.gitMode = mode; content.objectID = oid
         return content
     }
@@ -143,36 +183,24 @@ extension GitRepository {
     }
     public func fileComparison(path: String) async throws -> FileComparisonSnapshot {
         let file = try comparisonURL(path)
-        async let statusRead = status()
-        async let headRead = GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-        async let indexRead = GitProcess.run(at: url, arguments: ["ls-files", "--stage", "-z", "--", path])
-        let fileStatus = try await statusRead.first(where: { $0.path == path })
-        let original = fileStatus?.originalPath ?? path
-        let headCheck = try await headRead
-        var versions: [Int: (oid: String, mode: String)] = [:]
-        if headCheck.code == 0 {
-            let tree = try await GitProcess.run(at: url, arguments: ["ls-tree", "-z", headCheck.text.trimmingCharacters(in: .whitespacesAndNewlines), "--", original])
-            if let entry = tree.data.split(separator: 0).first, let tab = entry.firstIndex(of: 9) {
-                let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-                if fields.count == 3 { versions[-1] = (String(fields[2]), String(fields[0])) }
-            }
-        }
-        let listing = try await indexRead
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9), String(decoding: entry[entry.index(after: tab)...], as: UTF8.self) == path else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            if fields.count == 3, let stage = Int(fields[2]) { versions[stage] = (String(fields[1]), String(fields[0])) }
-        }
+        let sources = try await comparisonSources(path: path)
         // HEAD and index commonly point at the same immutable blob. Read/decode it once.
-        let unique = Dictionary(versions.values.map { ($0.mode + ":" + $0.oid, $0) }, uniquingKeysWith: { first, _ in first })
-        let content = try await withThrowingTaskGroup(of: (String, FileRevisionContent).self) { group in
-            for (key, version) in unique { group.addTask { (key, try await self.blobContent(version.oid, mode: version.mode)) } }
-            var result: [String: FileRevisionContent] = [:]
-            for try await (key, value) in group { result[key] = value }
+        var objects = Set(sources.index.values)
+        if let head = sources.head { objects.insert(head) }
+        let content = try await withThrowingTaskGroup(of: (RepositoryFileObject, FileRevisionContent).self) { group in
+            for object in objects {
+                group.addTask { (object, try await self.blobContent(object.oid, mode: object.mode)) }
+            }
+            var result: [RepositoryFileObject: FileRevisionContent] = [:]
+            for try await (object, value) in group { result[object] = value }
             return result
         }
-        func revision(_ stage: Int) -> FileRevisionContent? { versions[stage].flatMap { content[$0.mode + ":" + $0.oid] } }
-        return FileComparisonSnapshot(path: path, head: revision(-1) ?? missingContent(), index: revision(0) ?? missingContent(), worktree: try diskContent(file), base: revision(1), ours: revision(2), theirs: revision(3), status: fileStatus)
+        func revision(_ stage: RepositoryIndexStage) -> FileRevisionContent? {
+            sources.index[stage].flatMap { content[$0] }
+        }
+        return FileComparisonSnapshot(path: path, head: sources.head.flatMap { content[$0] } ?? missingContent(),
+            index: revision(.index) ?? missingContent(), worktree: try diskContent(file),
+            base: revision(.base), ours: revision(.ours), theirs: revision(.theirs), status: sources.status)
     }
 
     /// Ordinary working-tree text needs only Git's patch; decoded/media previews retain their revisions.
@@ -181,7 +209,7 @@ extension GitRepository {
         switch target {
         case let .worktree(value, _), let .staged(value), let .commit(_, value), let .between(_, _, value, _): path = value
         }
-        try validateComparisonPath(path)
+        try RepositoryFilePath.components(path)
         let file = url.appendingPathComponent(path)
         var raw: String?
         if case .worktree = target,
@@ -220,20 +248,20 @@ extension GitRepository {
             return FileComparisonSnapshot(path: path, head: original, index: original, worktree: try diskContent(file), base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .staged(path):
             _ = try comparisonURL(path)
-            let original = try await status().first(where: { $0.path == path })?.originalPath ?? path
-            let headCheck = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-            let left = headCheck.code == 0 ? try await treeComparisonContent(revision: "HEAD", path: original) : missingContent()
-            let right = try await indexComparisonContent(path: path)
+            let sources = try await comparisonSources(path: path)
+            async let head = comparisonContent(sources.head)
+            async let index = comparisonContent(sources.index[.index])
+            let (left, right) = try await (head, index)
             return FileComparisonSnapshot(path: path, head: left, index: left, worktree: right, base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .between(from, to, path, originalPath):
-            try validateComparisonPath(path)
-            if let originalPath { try validateComparisonPath(originalPath) }
+            try RepositoryFilePath.components(path)
+            if let originalPath { try RepositoryFilePath.components(originalPath) }
             let left = try await historyComparisonContent(endpoint: from, path: originalPath ?? path)
             let right = try await historyComparisonContent(endpoint: to, path: path)
             return FileComparisonSnapshot(path: path, head: left, index: left, worktree: right, base: nil, ours: nil, theirs: nil, previewTarget: target)
         case let .commit(hash, path):
             // Git object reads do not traverse the current filesystem path.
-            try validateComparisonPath(path)
+            try RepositoryFilePath.components(path)
             let revision = try await workflowRevision(hash)
             let parent = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", revision + "^"], allowedCodes: [0, 128])
             let original = try await commitFiles(hash: revision).first(where: { $0.path == path })?.originalPath ?? path
@@ -243,7 +271,7 @@ extension GitRepository {
         }
     }
     public func historyComparisonContent(endpoint: HistoryEndpoint, path: String) async throws -> FileRevisionContent {
-        try validateComparisonPath(path)
+        try RepositoryFilePath.components(path)
         switch endpoint {
         case let .commit(hash): return try await treeComparisonContent(revision: try await workflowRevision(hash), path: path)
         case .index: return try await indexComparisonContent(path: path)
@@ -251,34 +279,34 @@ extension GitRepository {
         }
     }
     private func indexComparisonContent(path: String) async throws -> FileRevisionContent {
-        let listing = try await GitProcess.run(at: url, arguments: ["ls-files", "--stage", "-z", "--", path])
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9) else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            if fields.count == 3, fields[2] == "0" { return try await blobContent(String(fields[1]), mode: String(fields[0])) }
-        }
-        return missingContent()
+        try await comparisonContent(indexFileObjects(path: path)[.index])
     }
     private func treeComparisonContent(revision: String, path: String) async throws -> FileRevisionContent {
-        let tree = try await GitProcess.run(at: url, arguments: ["ls-tree", "-z", revision, "--", path])
-        guard let entry = tree.data.split(separator: 0).first, let tab = entry.firstIndex(of: 9) else { return missingContent() }
-        let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-        guard fields.count == 3 else { return missingContent() }
-        return try await blobContent(String(fields[2]), mode: String(fields[0]))
+        try await comparisonContent(treeFileObject(commit: revision, path: path))
+    }
+    private func comparisonContent(_ object: RepositoryFileObject?) async throws -> FileRevisionContent {
+        guard let object else { return missingContent() }
+        return try await blobContent(object.oid, mode: object.mode)
     }
     private func checkedWorktree(_ path: String, expected: FileRevisionContent, encoding: ComparisonEncoding? = nil, allowMissing: Bool = false) throws -> (URL, FileRevisionContent) {
         let file = try comparisonURL(path), current = try diskContent(file)
         let explicitlyDecoded = encoding.flatMap { selected in current.data.flatMap { ComparisonTextDecoder.decode($0, as: selected) } }
         guard (allowMissing && !current.exists && !expected.exists) || (current.isEditable && expected.isEditable) || (encoding != nil && explicitlyDecoded != nil && current.data != nil && !current.isBinary && current.gitMode?.hasPrefix("100") == true && current.unavailableReason != "The file is read-only." && current.data!.count <= comparisonLimit) else { throw GitError(current.unavailableReason ?? "Only existing regular UTF-8 files can be edited.") }
-        guard current.data == expected.data else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
+        guard current.matchesStoredRevision(expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
         return (file, current)
     }
     public func saveWorktree(path: String, text: String, expected: FileRevisionContent, format: ComparisonTextFormat? = nil, newFileMode: String? = nil) async throws -> FileRevisionContent {
         let (file, current) = try checkedWorktree(path, expected: expected, encoding: format?.encoding, allowMissing: true)
-        guard !text.contains("\0") else { throw GitError("Binary content cannot be saved by the text editor.") }
-        let data = try ComparisonTextDecoder.encode(text, format: format ?? ComparisonTextDecoder.format(of: current.data ?? Data()))
+        let saved = try writeWorktreeText(text, to: file, exists: current.exists,
+            format: format ?? ComparisonTextDecoder.format(of: current.data ?? Data()), newFileMode: newFileMode)
+        return format.map { saved.reinterpreting(as: $0.encoding) } ?? saved
+    }
+
+    private func writeWorktreeText(_ text: String, to file: URL, exists: Bool,
+                                   format: ComparisonTextFormat, newFileMode: String? = nil) throws -> FileRevisionContent {
+        let data = try ComparisonTextDecoder.encode(text, format: format)
         guard data.count <= comparisonLimit else { throw GitError("Files larger than 2 MB cannot be saved by the text editor.") }
-        if current.exists {
+        if exists {
             let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
             try data.write(to: file, options: .atomic)
             if let mode = attrs[.posixPermissions] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path) }
@@ -291,9 +319,9 @@ extension GitRepository {
                 try FileManager.default.setAttributes([.posixPermissions: permissions | 0o100], ofItemAtPath: file.path)
             }
         }
-        let saved = try diskContent(file)
-        return format.map { saved.reinterpreting(as: $0.encoding) } ?? saved
+        return try diskContent(file)
     }
+
     public func markResolved(path: String, expected: FileRevisionContent, encoding: ComparisonEncoding? = nil) async throws {
         let (_, raw) = try checkedWorktree(path, expected: expected, encoding: encoding)
         let current = encoding.map { raw.reinterpreting(as: $0) } ?? raw
@@ -331,11 +359,13 @@ extension GitRepository {
             }
             guard !ConflictDraft.hasConflictMarkers(in: text) else { throw GitError("Remove the conflict markers before marking this file resolved.") }
             let current = try await fileComparison(path: path)
-            guard comparisonIdentity(current.worktree, snapshot.worktree), comparisonIdentity(current.ours, snapshot.ours), comparisonIdentity(current.theirs, snapshot.theirs), comparisonIdentity(current.base, snapshot.base) else {
+            guard current.worktree.matchesStoredRevision(snapshot.worktree), current.hasSameConflictStages(as: snapshot) else {
                 throw GitError("The file or conflict changed. Reload before continuing.")
             }
+            let source = snapshot.mergeResultTextSource()
+            let format = ComparisonTextDecoder.format(of: source?.data ?? snapshot.worktree.data ?? ours.data ?? Data())
             let saved = try await saveWorktree(path: path, text: text, expected: snapshot.worktree,
-                format: ComparisonTextDecoder.format(of: snapshot.worktree.data ?? ours.data ?? Data()))
+                format: format, newFileMode: source?.gitMode)
             try await markResolved(path: path, expected: saved)
         case .base:
             guard let source = snapshot.base else { throw GitError("No file loaded") }
@@ -350,7 +380,7 @@ extension GitRepository {
         guard try await recreatableConflictPaths().contains(path), !(try await status()).contains(where: { $0.path == path && $0.isConflict }) else {
             throw GitError("No saved conflict is available for this file.")
         }
-        guard comparisonIdentity(try diskContent(file), expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
+        guard try diskContent(file).matchesStoredRevision(expected) else { throw GitError("The file changed outside this comparison. Reload before saving or resolving.") }
         _ = try await GitProcess.run(at: url, arguments: ["update-index", "--unresolve", "--", path])
         let restored = try await fileComparison(path: path)
         guard restored.isConflict else { throw GitError("No saved conflict is available for this file.") }
@@ -363,40 +393,50 @@ extension GitRepository {
 
     public func convertWorktree(path: String, text: String, format: ComparisonTextFormat, expected: FileRevisionContent) async throws -> FileRevisionContent {
         let file = try comparisonURL(path), current = try diskContent(file)
-        guard current.exists, !current.isBinary, current.data == expected.data, current.data != nil, current.unavailableReason != "The file is read-only." else { throw GitError("The file changed or cannot be converted. Reload before continuing.") }
-        let data = try ComparisonTextDecoder.encode(text, format: format)
-        guard data.count <= comparisonLimit else { throw GitError("Files larger than 2 MB cannot be saved by the text editor.") }
-        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-        try data.write(to: file, options: .atomic)
-        if let mode = attributes[.posixPermissions] { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path) }
-        return try diskContent(file).reinterpreting(as: format.encoding)
+        guard current.exists, !current.isBinary, current.matchesStoredRevision(expected),
+              current.data != nil, current.unavailableReason != "The file is read-only." else {
+            throw GitError("The file changed or cannot be converted. Reload before continuing.")
+        }
+        return try writeWorktreeText(text, to: file, exists: true, format: format).reinterpreting(as: format.encoding)
     }
     /// Restores a missing regular file or chooses a conflict revision, after validating every snapshot stage.
-    public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws {
+    @discardableResult
+    public func restoreComparedVersion(path: String, source: FileRevisionContent, expected: FileComparisonSnapshot, resolve: Bool) async throws -> FileRevisionContent {
         let current = try await fileComparison(path: path)
-        guard comparisonIdentity(current.worktree, expected.worktree), comparisonIdentity(current.head, expected.head), comparisonIdentity(current.index, expected.index), comparisonIdentity(current.base, expected.base), comparisonIdentity(current.ours, expected.ours), comparisonIdentity(current.theirs, expected.theirs) else { throw GitError("The file or conflict changed. Reload before continuing.") }
+        guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
+            throw GitError("The file or conflict changed. Reload before continuing.")
+        }
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil, source.exists, let data = source.data, source.gitMode?.hasPrefix("100") == true else { throw GitError("Only a regular file revision can be restored.") }
         if resolve, let text = source.text, ConflictDraft.hasConflictMarkers(in: text) { throw GitError("Remove the conflict markers before marking this file resolved.") }
         let mode = source.gitMode == "100755" ? 0o755 : 0o644
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
-        if resolve { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+        var restored = decodeComparisonContent(data)
+        restored.gitMode = mode == 0o755 ? "100755" : "100644"
+        return try await finishComparedWorktreeWrite(restored, path: path, resolve: resolve)
     }
-    public func deleteComparedFile(path: String, expected: FileComparisonSnapshot, resolve: Bool) async throws {
+    @discardableResult
+    public func deleteComparedFile(path: String, expected: FileComparisonSnapshot, resolve: Bool) async throws -> FileRevisionContent {
         let current = try await fileComparison(path: path)
-        guard comparisonIdentity(current.worktree, expected.worktree), comparisonIdentity(current.head, expected.head), comparisonIdentity(current.index, expected.index), comparisonIdentity(current.base, expected.base), comparisonIdentity(current.ours, expected.ours), comparisonIdentity(current.theirs, expected.theirs) else { throw GitError("The file or conflict changed. Reload before continuing.") }
+        guard current.worktree.matchesStoredRevision(expected.worktree), current.hasSameSourceRevisions(as: expected) else {
+            throw GitError("The file or conflict changed. Reload before continuing.")
+        }
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil else { throw GitError("Only regular files can be removed by this comparison.") }
         if current.worktree.exists { try FileManager.default.removeItem(at: file) }
-        if resolve { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+        return try await finishComparedWorktreeWrite(missingContent(), path: path, resolve: resolve)
+    }
+
+    private func finishComparedWorktreeWrite(_ written: FileRevisionContent, path: String, resolve: Bool) async throws -> FileRevisionContent {
+        if resolve {
+            do { _ = try await GitProcess.run(at: url, arguments: ["add", "--", path]) }
+            catch { throw ComparisonResolutionStagingError(worktree: written, cause: error) }
+        }
+        return written
     }
 }
 
-private func comparisonIdentity(_ a: FileRevisionContent?, _ b: FileRevisionContent?) -> Bool {
-    guard let a, let b else { return a == nil && b == nil }
-    return a.exists == b.exists && a.data == b.data && a.gitMode == b.gitMode && a.objectID == b.objectID
-}
 extension FileRevisionContent {
     public func reinterpreting(as encoding: ComparisonEncoding) -> FileRevisionContent {
         guard let data, !isBinary, let text = ComparisonTextDecoder.decode(data, as: encoding) else { return self }

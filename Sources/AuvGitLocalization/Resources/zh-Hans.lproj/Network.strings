@@ -66,3 +66,4 @@
 "fetchNoTrackingCandidates" = "没有可供跟踪的现有远端分支。请检查远程仓库后重新获取。";
 "fetchChooseTracking" = "选择远端跟踪分支";
 "fetchTrackingOnly" = "只修改上游关联，不会拉取、推送、变基或改动本地文件。";
+"authenticationTargetChanged" = "远端配置已变更。请关闭此对话框，然后重新发起操作。";

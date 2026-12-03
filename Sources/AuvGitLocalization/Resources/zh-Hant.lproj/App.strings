@@ -36,3 +36,5 @@
 
 "%@ cancelled" = "%@ 已取消";
 "%@ failed" = "%@ 失敗";
+
+"Choose a project folder" = "選擇專案資料夾";

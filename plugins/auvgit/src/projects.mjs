@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { readFile, writeFile, mkdir, rename, access } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { readFile, access } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { configFile, writeConfig } from './config.mjs';
 import { repository, exclusive } from './git.mjs';
 
-const workspaceFile = () => path.join(process.env.AUVGIT_CONFIG_DIR || path.join(homedir(), '.config/auvgit'), 'workspace.json');
+const workspaceFile = () => configFile('workspace.json');
 async function readWorkspace() {
   try {
     let contents;
@@ -24,9 +24,7 @@ async function saveWorkspace(update) {
   const file = workspaceFile();
   return exclusive(file, async () => {
     const data = await update(await readWorkspace());
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temp = file + '.' + randomUUID();
-    await writeFile(temp, JSON.stringify(data) + '\n', { mode: 0o600 }); await rename(temp, file);
+    await writeConfig(file, JSON.stringify(data) + '\n');
     return data;
   });
 }
@@ -41,7 +39,7 @@ export async function codexProjects(executable) {
       }
     }
   }
-  const child = spawn(executable || 'codex', ['app-server', '--stdio'], {
+  const child = spawn(executable || 'codex', ['app-server'], {
     cwd: homedir(), stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + (process.env.PATH || ''), RUST_LOG: 'error' },
   });

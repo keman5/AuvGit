@@ -2,6 +2,15 @@ import XCTest
 @testable import GitCore
 
 final class FileManagementTests: XCTestCase {
+    func testConcretePathAcceptsLiteralNamesAndRejectsNonFileComponents() throws {
+        XCTAssertEqual(try RepositoryFilePath.components("nested/[x] \\literal\n.txt"), ["nested", "[x] \\literal\n.txt"])
+        for path in ["", "/file", "./file", "nested//file", "nested/file/", "nested/../file", "nested/.GiT/config", "nul\0byte"] {
+            XCTAssertThrowsError(try RepositoryFilePath.components(path)) { error in
+                XCTAssertEqual(error.localizedDescription, "Invalid repository file path.")
+            }
+        }
+    }
+
     func testLargeWorkspaceTreeIndexesEachPathAndPreservesHierarchyAndOrder() {
         let flat = (0..<6_000).map { String(format: "file%04d", $0) }
         let paths = Set(flat + ["nested/b/deep.txt", "nested/a.txt", "nested/b/z.txt", "nested-prefix/file", "unicode/你好.txt", "literal name\n.txt"])

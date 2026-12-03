@@ -36,3 +36,7 @@
 "All remote branches have already been fetched." = "All remote branches have already been fetched.";
 "Reload Remote Branches" = "Reload Remote Branches";
 "Fetch Selected Branches" = "Fetch Selected Branches";
+
+"Initialize Git repository?" = "Initialize Git repository?";
+"Initialize Git" = "Initialize Git";
+"Initialize existing folder message" = "The folder is in the project list. Initialize an empty Git repository here?\n\n%@";

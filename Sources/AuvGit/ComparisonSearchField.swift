@@ -40,22 +40,24 @@ struct ComparisonSearchField: NSViewRepresentable {
         }
     }
     static func isEditingQuery(in window: NSWindow) -> Bool {
+        guard window.attachedSheet == nil else { return false }
+        if (window.childWindows ?? []).contains(where: { $0.isVisible && isEditingQuery(in: $0) }) { return true }
         guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-              let query = editor.delegate as? ClickableSearchTextField else { return false }
-        return query.isQuery
+              let field = window.contentView.flatMap({ query(in: $0) }) else { return false }
+        return field.currentEditor() === editor
     }
     static func focusQuery(in window: NSWindow) -> Bool {
         guard window.attachedSheet == nil else { return false }
         for child in window.childWindows ?? [] where child.isVisible {
             if focusQuery(in: child) { return true }
         }
-        func query(in view: NSView) -> ClickableSearchTextField? {
-            guard !view.isHiddenOrHasHiddenAncestor else { return nil }
-            if let field = view as? ClickableSearchTextField, field.isQuery { return field }
-            return view.subviews.lazy.compactMap { query(in: $0) }.first
-        }
         guard let field = window.contentView.flatMap({ query(in: $0) }) else { return false }
         return field.focusAndSelect()
+    }
+    private static func query(in view: NSView) -> ClickableSearchTextField? {
+        guard !view.isHiddenOrHasHiddenAncestor else { return nil }
+        if let field = view as? ClickableSearchTextField, field.isQuery { return field }
+        return view.subviews.lazy.compactMap { query(in: $0) }.first
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NSTextField {

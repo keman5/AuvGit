@@ -172,7 +172,7 @@ private final class CompactProjectionCache: ObservableObject {
     private var rules = ComparisonRules()
     func value(columns: [ComparisonEditorColumn], conflict: Bool, rules: ComparisonRules) -> CompactComparisonProjection {
         let newTexts = columns.map(\.text), newIdentity = columns.map { $0.id + ":" + String($0.firstLine) + ":" + $0.lineEnding.rawValue }
-        if projection == nil || texts != newTexts || identity != newIdentity || self.conflict != conflict || self.rules != rules {
+        if projection == nil || !FileText.matches(texts, newTexts) || identity != newIdentity || self.conflict != conflict || self.rules != rules {
             texts = newTexts; identity = newIdentity; self.conflict = conflict; self.rules = rules
             projection = CompactComparisonProjection(columns: columns, conflict: conflict, rules: rules)
         }

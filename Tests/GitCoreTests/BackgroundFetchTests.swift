@@ -2,6 +2,47 @@ import XCTest
 @testable import GitCore
 
 final class BackgroundFetchTests: XCTestCase {
+    func testBackgroundFetchRejectsChangedRemoteAfterAdvertisement() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = GitRepository(url: root)
+        _ = try await repository.workflowRead(["init", "-b", "main"])
+        _ = try await repository.workflowRead(["remote", "add", "origin", "ssh://git@original.example.invalid/repo"])
+        let keyFile = root.appendingPathComponent("fixture-key")
+        try Data("fixture".utf8).write(to: keyFile)
+        let wrapper = root.appendingPathComponent(".git/test-git"), fetch = root.appendingPathComponent(".git/fetch-started")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+          case "$arg" in
+            ls-remote)
+              /usr/bin/git remote set-url origin ssh://git@replacement.example.invalid/repo || exit $?
+              printf '%s\\t%s\\n' 1234567890123456789012345678901234567890 refs/heads/dev
+              exit 0 ;;
+            fetch)
+              touch .git/fetch-started
+              exit 0 ;;
+          esac
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let preference = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(wrapper.path, forKey: preference)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+            else { UserDefaults.standard.removeObject(forKey: preference) }
+        }
+        do {
+            try await repository.backgroundFetch(credentialsByRemote: ["origin": .ssh(username: "git", privateKey: keyFile, passphrase: nil)])
+            XCTFail("A changed remote must be checked again before fetching")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("remote changed"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fetch.path))
+    }
+
     func testPollingFetchesOnlyChangedOrUnseenHeads() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

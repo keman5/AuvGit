@@ -13,7 +13,7 @@ final class WorkspaceTextPreviewDocument {
     private var savedData: Data
     private var savedText: String
     var text: String
-    var isDirty: Bool { text != savedText }
+    var isDirty: Bool { !FileText.matches(text, savedText) }
 
     private init(url: URL, data: Data, text: String) {
         self.url = url
@@ -262,7 +262,7 @@ final class WorkspaceTextPreviewController: NSWindowController, NSWindowDelegate
         highlightTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             let tokens = await Task.detached(priority: .userInitiated) { SyntaxHighlighter.tokens(in: text, path: path) }.value
-            guard !Task.isCancelled, let self, self.editor.string == text, let storage = self.editor.textStorage else { return }
+            guard !Task.isCancelled, let self, FileText.matches(self.editor.string, text), let storage = self.editor.textStorage else { return }
             MonokaiPreviewTheme.apply(tokens, to: storage)
             self.editor.typingAttributes = [.font: self.editor.font!, .foregroundColor: MonokaiPreviewTheme.foreground]
         }
@@ -284,8 +284,7 @@ final class WorkspaceTextPreviewController: NSWindowController, NSWindowDelegate
     func approveClose() -> Bool {
         guard previewDocument.isDirty else { return true }
         window?.makeKeyAndOrderFront(nil)
-        switch DialogAppearance.confirmClose(title: compareText("Save changes before closing?"), message: previewDocument.url.path,
-            save: compareText("Save"), discard: compareText("Discard Draft"), cancel: compareText("Cancel")) {
+        switch DialogAppearance.confirmClose(message: previewDocument.url.path) {
         case .alertFirstButtonReturn: return save()
         case .alertSecondButtonReturn: return true
         default: return false

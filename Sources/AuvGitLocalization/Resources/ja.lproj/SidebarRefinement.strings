@@ -36,3 +36,7 @@
 "All remote branches have already been fetched." = "すべてのリモートブランチを取得済みです。";
 "Reload Remote Branches" = "リモートブランチを再読み込み";
 "Fetch Selected Branches" = "選択したブランチを取得";
+
+"Initialize Git repository?" = "Git リポジトリを初期化しますか？";
+"Initialize Git" = "Git を初期化";
+"Initialize existing folder message" = "このフォルダをプロジェクト一覧に追加しました。ここに空の Git リポジトリを作成しますか？\n\n%@";

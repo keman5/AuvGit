@@ -3,6 +3,7 @@ import { lstat, open, rename, unlink, realpath, mkdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { git, filePath, status, exclusive } from './git.mjs';
+import { headFileObject, indexFileObjects } from './file-objects.mjs';
 
 const MAX_TEXT = 2 * 1024 * 1024;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -56,34 +57,36 @@ async function working(repo, file) {
   } finally { await handle.close(); }
 }
 
-async function blob(repo, spec, mode) {
-  const result = await git(repo, ['rev-parse', '--verify', spec], { allowFailure: true });
-  if (result.code !== 0) return { exists: false, text: '', token: 'missing', editable: true, bom: false, eol: 'LF', bytes: 0, mode: mode || '100644' };
-  const oid = result.stdout.trim();
-  const type = (await git(repo, ['cat-file', '-t', oid])).stdout.trim();
-  if (type !== 'blob') return { exists: true, editable: false, reason: '此版本不是普通文件。', oid };
+async function blob(repo, object) {
+  if (!object) return { exists: false, text: '', token: 'missing', editable: true, bom: false, eol: 'LF', bytes: 0, mode: '100644' };
+  const { oid, mode, type } = object;
+  if (!['100644', '100755'].includes(mode) || (type && type !== 'blob')) {
+    return { exists: true, editable: false, reason: '此版本不是普通文件。', oid, mode };
+  }
   const size = Number((await git(repo, ['cat-file', '-s', oid])).stdout.trim());
-  if (size > MAX_TEXT) return { exists: true, bytes: size, editable: false, reason: '超过 2 MiB，保留只读文件信息。', oid };
+  if (size > MAX_TEXT) return { exists: true, bytes: size, editable: false, reason: '超过 2 MiB，保留只读文件信息。', oid, mode };
   const bytes = (await git(repo, ['cat-file', 'blob', oid], { binary: true })).stdout;
-  return decode(bytes, { oid, mode: mode || '100644' });
+  return decode(bytes, { oid, mode });
 }
 
 export async function comparison(repo, file) {
   filePath(file);
-  const state = await status(repo);
+  const [state, entries] = await Promise.all([status(repo), indexFileObjects(repo, file)]);
   const headPath = state.files.find(item => item.path === file)?.originalPath || file;
-  const entries = (await git(repo, ['ls-files', '--stage', '-z', '--', file])).stdout.split('\0').filter(Boolean).map(entry => {
-    const tab = entry.indexOf('\t'); const [mode, oid, stage] = entry.slice(0, tab).split(' ');
-    return { mode, oid, stage, path: entry.slice(tab + 1) };
-  });
-  if (entries.some(entry => ['120000', '160000'].includes(entry.mode))) throw new Error('符号链接和子模块不支持文本编辑。');
-  const conflicts = entries.some(entry => entry.stage !== '0');
-  const versions = {};
-  const definitions = [['head', 'HEAD:' + headPath], ['index', ':' + file], ...(conflicts ? [['base', ':1:' + file], ['ours', ':2:' + file], ['theirs', ':3:' + file]] : [])];
-  await Promise.all(definitions.map(async ([name, spec]) => { versions[name] = await blob(repo, spec, entries.find(entry => entry.stage === ({ index: '0', base: '1', ours: '2', theirs: '3' }[name]))?.mode); }));
+  if ([...entries.values()].some(entry => ['120000', '160000'].includes(entry.mode))) throw new Error('符号链接和子模块不支持文本编辑。');
+  const conflicts = [...entries.keys()].filter(stage => stage !== '0');
+  const definitions = [['head', await headFileObject(repo, headPath)], ['index', entries.get('0')]];
+  if (conflicts.length) {
+    definitions.push(['base', entries.get('1')], ['ours', entries.get('2')], ['theirs', entries.get('3')]);
+  }
+  const versions = Object.fromEntries(await Promise.all(definitions.map(async ([name, object]) => [name, await blob(repo, object)])));
   versions.worktree = await working(repo, file);
-  return { repo, file, versions, conflict: conflicts, snapshot: state.snapshot,
-    token: hash(JSON.stringify({ head: versions.head.oid, index: versions.index.oid, indexMode: versions.index.mode, conflict: entries.filter(entry => entry.stage !== '0'), worktree: versions.worktree.token, mode: versions.worktree.mode })) };
+  const conflict = conflicts.map(stage => [stage, entries.get(stage)]);
+  const token = hash(JSON.stringify({
+    head: versions.head.oid, headMode: versions.head.mode, index: versions.index.oid, indexMode: versions.index.mode,
+    conflict, worktree: versions.worktree.token, mode: versions.worktree.mode,
+  }));
+  return { repo, file, versions, conflict: conflicts.length > 0, snapshot: state.snapshot, token };
 }
 
 function encode(text, original) {
@@ -104,10 +107,13 @@ export async function saveComparison(repo, { file, token, target = 'worktree', t
     if (target === 'index' && current.conflict) throw new Error('请编辑工作区合并结果，保存后显式标记解决。');
     if (stage && /^(<<<<<<< |=======|>>>>>>> )/m.test(text)) throw new Error('仍有冲突标记，尚未保存或暂存。');
     const bytes = encode(text, original);
+    const write = { target, staged: false };
+    let written;
     if (target === 'index') {
       const blobId = (await git(repo, ['hash-object', '-w', '--stdin'], { input: bytes })).stdout.trim();
       const mode = original.exists ? original.mode : ((current.versions.worktree.mode & 0o111) ? '100755' : '100644');
       await git(repo, ['update-index', '-z', '--index-info'], { input: `${mode} ${blobId}\t${file}\0` });
+      written = decode(bytes, { oid: blobId, mode });
     } else {
       const absolute = await safePath(repo, file);
       await mkdir(path.dirname(absolute), { recursive: true });
@@ -118,14 +124,37 @@ export async function saveComparison(repo, { file, token, target = 'worktree', t
         await handle.writeFile(bytes); await handle.chmod(original.mode || 0o644); await handle.sync(); await handle.close();
         // Recheck immediately before replacing; never write through a symlink.
         await safePath(repo, file);
-        if ((await working(repo, file)).token !== original.token) throw new Error('保存前文件已变化，草稿保留。');
+        const live = await working(repo, file);
+        if (live.token !== original.token || live.mode !== original.mode) throw new Error('保存前文件已变化，草稿保留。');
         await rename(temporary, absolute);
       } catch (error) { await handle.close().catch(() => {}); throw error; }
       finally { await unlink(temporary).catch(() => {}); }
+      written = decode(bytes, { mode: original.mode || 0o644 });
       if (stage) {
-        await git(repo, ['add', '--', file]);
+        try {
+          await git(repo, ['add', '--', file]);
+          write.staged = true;
+        } catch (error) {
+          write.stagingError = error.message;
+        }
       }
     }
-    return { ...(await comparison(repo, file)), notice: target === 'index' ? '已保存到索引，工作区未改变。' : stage ? '已保存并暂存。' : '已保存工作区，索引未改变。' };
+
+    const notice = target === 'index' ? '已保存到索引，工作区未改变。'
+      : write.staged ? '已保存并暂存。'
+      : write.stagingError ? '已保存工作区，无法确认暂存结果。' : '已保存工作区，索引未改变。';
+    let refreshed;
+    try {
+      refreshed = await comparison(repo, file);
+    } catch (error) {
+      const versions = { ...current.versions, [target]: written };
+      return { ...current, versions, token: null, snapshot: null, notice, write, refreshError: error.message };
+    }
+    const observed = refreshed.versions[target];
+    if (observed.token !== written.token || observed.mode !== written.mode || observed.oid !== written.oid) {
+      write.superseded = true;
+      return { ...refreshed, token: null, notice, write, refreshError: '刚保存的版本已发生变化。请重新加载文件。' };
+    }
+    return { ...refreshed, notice, write };
   });
 }

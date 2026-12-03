@@ -9,7 +9,7 @@ final class LogBranchSelectionTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer {
             var saved = UserDefaults.standard.dictionary(forKey: HistoryBranchScope.preferenceKey) ?? [:]
-            saved.removeValue(forKey: HistoryBranchScope.repositoryKey(root))
+            saved.removeValue(forKey: RepositoryLocation.key(for: root))
             UserDefaults.standard.set(saved, forKey: HistoryBranchScope.preferenceKey)
             try? FileManager.default.removeItem(at: root)
         }

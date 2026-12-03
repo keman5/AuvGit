@@ -5,31 +5,35 @@ import AuvGitLocalization
 @MainActor
 final class WorkspaceConflictEdits: ObservableObject {
     private struct Draft {
+        let repository: GitRepository
         let snapshot: FileComparisonSnapshot
         var text: String
+        var revision = UUID()
     }
 
     @Published private var drafts: [URL: Draft] = [:]
     @Published private var saving: Set<URL> = []
     @Published private var errors: [URL: String] = [:]
 
-    static func editableSource(in snapshot: FileComparisonSnapshot) -> FileRevisionContent? {
-        if snapshot.worktree.exists { return snapshot.worktree.isEditable ? snapshot.worktree : nil }
-        return [snapshot.ours, snapshot.theirs, snapshot.base].compactMap { $0 }.first { $0.isEditable }
-    }
-
     func text(for file: URL, snapshot: FileComparisonSnapshot) -> String {
         drafts[file]?.text ?? snapshot.worktree.text ?? ""
     }
+
+    var pendingDrafts: [URL: UUID] { drafts.mapValues(\.revision) }
+    var hasPendingChanges: Bool { !drafts.isEmpty || !saving.isEmpty }
+    var hasSaveInProgress: Bool { !saving.isEmpty }
 
     func isDirty(_ file: URL) -> Bool { drafts[file] != nil }
     func isSaving(_ file: URL) -> Bool { saving.contains(file) }
     func error(for file: URL) -> String? { errors[file] }
 
-    func edit(_ text: String, file: URL, snapshot: FileComparisonSnapshot) {
-        guard Self.editableSource(in: snapshot) != nil, !isSaving(file) else { return }
-        let baseline = drafts[file]?.snapshot ?? snapshot
-        drafts[file] = text == (baseline.worktree.text ?? "") ? nil : Draft(snapshot: baseline, text: text)
+    func edit(_ text: String, snapshot: FileComparisonSnapshot, repository: GitRepository) {
+        let file = repository.url.appendingPathComponent(snapshot.path)
+        guard snapshot.mergeResultTextSource() != nil, !isSaving(file) else { return }
+        var draft = drafts[file] ?? Draft(repository: repository, snapshot: snapshot, text: text)
+        draft.text = text
+        draft.revision = UUID()
+        drafts[file] = draft.snapshot.worktree.exists && FileText.matches(text, draft.snapshot.worktree.text) ? nil : draft
         errors[file] = nil
     }
 
@@ -39,30 +43,30 @@ final class WorkspaceConflictEdits: ObservableObject {
         errors[file] = nil
     }
 
-    func save(_ snapshot: FileComparisonSnapshot, repository: GitRepository, reload: () async -> Void) async {
-        let file = repository.url.appendingPathComponent(snapshot.path)
-        guard let draft = drafts[file], !isSaving(file) else { return }
+    @discardableResult
+    func save(_ file: URL, didSave: (GitRepository, FileComparisonSnapshot) async -> Void) async -> Bool {
+        guard let draft = drafts[file], !isSaving(file) else { return false }
+        let repository = draft.repository
+        let original = draft.snapshot
         saving.insert(file)
         errors[file] = nil
         defer { saving.remove(file) }
         do {
-            let current = try await repository.fileComparison(path: snapshot.path)
-            let original = draft.snapshot
-            guard current.isConflict, current.status == original.status,
-                  zip([current.base, current.ours, current.theirs], [original.base, original.ours, original.theirs]).allSatisfy({ pair in
-                      pair.0?.objectID == pair.1?.objectID && pair.0?.gitMode == pair.1?.gitMode
-                  }) else {
+            let current = try await repository.fileComparison(path: original.path)
+            guard current.isConflict, current.status == original.status, current.hasSameConflictStages(as: original),
+                  current.worktree.matchesStoredRevision(original.worktree) else {
                 throw GitError("The file or conflict changed. Reload before continuing.")
             }
-            let source = Self.editableSource(in: original)
+            let source = original.mergeResultTextSource()
             let format = source?.data.map { ComparisonTextDecoder.format(of: $0) }
-            _ = try await repository.saveWorktree(path: snapshot.path, text: draft.text, expected: original.worktree,
+            let written = try await repository.saveWorktree(path: original.path, text: draft.text, expected: original.worktree,
                 format: format, newFileMode: source?.gitMode)
-            await reload()
+            await didSave(repository, current.replacing(worktree: written))
             drafts[file] = nil
-            NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url)
+            return true
         } catch {
             errors[file] = compareText(OperationFailure.message(error, repository: repository.url))
+            return false
         }
     }
 }
@@ -72,7 +76,7 @@ struct WorkspaceConflictPreview: View {
     let repository: GitRepository
     @ObservedObject var edits: WorkspaceConflictEdits
     let permitsEditing: Bool
-    let reload: () async -> Void
+    let saveDraft: (URL) async -> Void
     var onOpenEditorSearch: ((ComparisonSearchOptions, String) -> Void)? = nil
     var onOpenEditorLine: ((String, Int) -> Void)? = nil
     @StateObject private var blockCache = WorkspaceConflictBlockCache()
@@ -91,9 +95,9 @@ struct WorkspaceConflictPreview: View {
 
     private var file: URL { repository.url.appendingPathComponent(snapshot.path) }
     private var resultText: String { edits.text(for: file, snapshot: snapshot) }
-    private var editableSource: FileRevisionContent? { WorkspaceConflictEdits.editableSource(in: snapshot) }
+    private var editableSource: FileRevisionContent? { snapshot.mergeResultTextSource() }
     private var canEdit: Bool { permitsEditing && editableSource != nil && !edits.isSaving(file) }
-    private var canSave: Bool { canEdit && edits.isDirty(file) }
+    private var canSave: Bool { canEdit && (edits.isDirty(file) || !snapshot.worktree.exists) }
     private var blocks: [ConflictDraft.Block] { blockCache.blocks(in: resultText) }
     private func column(_ id: String, _ title: String, _ content: FileRevisionContent?) -> ComparisonEditorColumn {
         ComparisonEditorColumn(id: id, title: URL(fileURLWithPath: snapshot.path).lastPathComponent + " — " + compareText(title), text: content?.text ?? "", isEditable: false,
@@ -112,7 +116,8 @@ struct WorkspaceConflictPreview: View {
 
     private func save() {
         guard canSave else { return }
-        Task { await edits.save(snapshot, repository: repository, reload: reload) }
+        if !edits.isDirty(file) { edits.edit(resultText, snapshot: snapshot, repository: repository) }
+        Task { await saveDraft(file) }
     }
     private var searchError: String? {
         if case .failure = ComparisonSearch.matches(in: "", options: searchOptions) { return comparisonSearchText("Invalid regular expression") }
@@ -187,7 +192,7 @@ struct WorkspaceConflictPreview: View {
             Divider()
             ZStack {
                 ComparisonEditor(columns: columns, wrapLines: wraps, showLineNumbers: numbers, synchronizeScroll: synchronized, search: searchOptions.query, navigation: navigation, changeNavigation: changeNavigation, onEdit: { id, text in
-                    if id == "worktree", canEdit { edits.edit(text, file: file, snapshot: snapshot) }
+                    if id == "worktree", canEdit { edits.edit(text, snapshot: snapshot, repository: repository) }
                 }, languagePath: snapshot.path, resolver: resolver, editingCommands: navigationCommands, scrollsToFirstChangeOnOpen: true, searchOptions: searchOptions,
                 readOnlyDocumentIdentity: editableSource != nil ? nil : file.path)
                     .opacity(compact ? 0 : 1).allowsHitTesting(!compact).accessibilityHidden(compact)
@@ -208,7 +213,7 @@ private final class WorkspaceConflictBlockCache: ObservableObject {
     private var text: String?
     private var cached: [ConflictDraft.Block] = []
     func blocks(in value: String) -> [ConflictDraft.Block] {
-        if text != value { text = value; cached = ConflictDraft.blocks(in: value) }
+        if !FileText.matches(text, value) { text = value; cached = ConflictDraft.blocks(in: value) }
         return cached
     }
 }

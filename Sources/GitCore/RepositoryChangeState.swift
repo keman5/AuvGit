@@ -61,8 +61,7 @@ public extension GitRepository {
     func changeState(files: [GitFile]) async throws -> RepositoryChangeState {
         // show-ref exits 1 for an unborn repository. Other failures must not look
         // like a ref deletion, so retain the allowed exit code explicitly.
-        async let refs = GitProcess.run(at: url, arguments: ["--no-optional-locks", "show-ref", "--head"], allowedCodes: [0, 1]).text
-        async let head = GitProcess.run(at: url, arguments: ["--no-optional-locks", "symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1]).text
+        async let references = historyReferences()
         async let index = workflowRead(["--no-optional-locks", "ls-files", "--stage", "-z"])
         async let tracking = GitProcess.run(at: url, arguments: ["--no-optional-locks", "config", "--local", "--null", "--get-regexp", "^(branch\\..*\\.(remote|merge)|remote\\..*\\.(url|fetch))$"], allowedCodes: [0, 1]).text
         async let stashLogPath = workflowRead(["rev-parse", "--git-path", "logs/refs/stash"])
@@ -78,6 +77,7 @@ public extension GitRepository {
             let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970.bitPattern
             return "\0stash:\(modified.map(String.init) ?? "missing"):\(String(describing: attributes[.size])):\(String(describing: attributes[.systemFileNumber]))"
         } ?? ""
+        let (head, refs) = try await references
         return try await RepositoryChangeState(history: head + refs + configurationIdentity + stashIdentity, index: index, files: files, root: url, operation: operation, recreatableConflicts: undo)
     }
 

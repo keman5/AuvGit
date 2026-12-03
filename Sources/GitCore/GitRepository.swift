@@ -1,5 +1,17 @@
 import Foundation
 
+public struct HistoryReferenceState: Equatable, Sendable {
+    let symbolicHead: String
+    let refs: String
+    let shallowBoundary: String
+    let recyclableCommits: [String]?
+
+    public var head: String? {
+        refs.split(separator: "\n").first { $0.hasSuffix(" HEAD") }?.split(separator: " ").first.map(String.init)
+    }
+    var identity: String { symbolicHead + refs + "\0" + shallowBoundary }
+}
+
 public actor GitRepository {
     public nonisolated let url: URL
     private var fileHistoryCache: [String: [GitCommit]] = [:]
@@ -14,16 +26,23 @@ public actor GitRepository {
     private(set) var publicationTraversalCount = 0
 
     /// References, detached HEAD and shallow boundaries determine reachability.
-    private func historyReferenceIdentity() async throws -> String {
-        async let refs = run(["show-ref", "--head"], allowedCodes: [0, 1]).text
-        async let head = run(["symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1]).text
-        let referenceState = try await head + refs
+    /// Recyclable history also depends on commits retained only by reflogs.
+    public func historyReferenceState(includeRecyclable: Bool = false) async throws -> HistoryReferenceState {
+        let (head, refs) = try await historyReferences()
         if shallowFile == nil {
             let path = try await run(["rev-parse", "--git-path", "shallow"]).text.trimmingCharacters(in: .newlines)
             shallowFile = URL(fileURLWithPath: path, relativeTo: url.appendingPathComponent("", isDirectory: true)).standardizedFileURL
         }
         let shallow = shallowFile.flatMap { try? Data(contentsOf: $0) } ?? Data()
-        return referenceState + "\0" + String(decoding: shallow, as: UTF8.self)
+        let recyclable = includeRecyclable ? try await recyclableCommitHashes().sorted() : nil
+        return HistoryReferenceState(symbolicHead: head, refs: refs,
+                                     shallowBoundary: String(decoding: shallow, as: UTF8.self), recyclableCommits: recyclable)
+    }
+
+    func historyReferences() async throws -> (head: String, refs: String) {
+        async let refs = run(["--no-optional-locks", "show-ref", "--head"], allowedCodes: [0, 1]).text
+        async let head = run(["--no-optional-locks", "symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1]).text
+        return try await (head, refs)
     }
     public init(url: URL) { self.url = url.standardizedFileURL }
     public static func open(_ url: URL) async throws -> GitRepository {
@@ -34,16 +53,8 @@ public actor GitRepository {
     private func fields(_ data: Data) -> [String] { data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) } }
     public func status(paths: [String]? = nil) async throws -> [GitFile] {
         if let paths, paths.isEmpty { return [] }
-        let tokens = fields(try await run(["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"] + (paths.map { ["--"] + $0 } ?? [])).data)
-        var result: [GitFile] = [], i = 0
-        while i < tokens.count {
-            let token = tokens[i]; i += 1
-            guard token.utf8.count >= 3 else { continue }
-            let status = Array(token.prefix(2)), path = String(token.dropFirst(3))
-            var original: String?
-            if status.contains("R") || status.contains("C") { if i < tokens.count { original = tokens[i]; i += 1 } }
-            result.append(GitFile(path: path, originalPath: original, indexStatus: String(status[0]), worktreeStatus: String(status[1])))
-        }
+        let args = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"] + (paths.map { ["--"] + $0 } ?? [])
+        let result = GitFile.parseStatus(try await run(args).data)
         if let paths, result.contains(where: { $0.indexStatus == "A" || $0.indexStatus == "D" }) {
             // Restricting porcelain to one end of a rename disguises R as A/D.
             // Discover crossing pairs from HEAD/index, then include both ends in
@@ -88,7 +99,7 @@ public actor GitRepository {
     /// size. Remote-tracking refs reflect the most recent fetch or push.
     public func unpublishedCommitHashes(in commits: [GitCommit]) async throws -> Set<String> {
         guard !commits.isEmpty else { return [] }
-        let identity = try await historyReferenceIdentity()
+        let identity = try await historyReferenceState().identity
         if let cached = publicationCache, cached.identity == identity {
             return cached.hashes.intersection(commits.map(\.hash))
         }
@@ -105,20 +116,47 @@ public actor GitRepository {
     public func worktrees() async throws -> [GitWorktree] {
         GitWorktree.parsePorcelain(try await run(["worktree", "list", "--porcelain", "-z"]).data)
     }
-    public func log(limit: Int = 200, skip: Int = 0, search: String = "", path: String? = nil, ref: String? = nil, author: String = "", firstParent: Bool = false, refs: [String]? = nil, stashHashes: [String] = [], includeRecyclable: Bool = false, incomingOnly: Bool = false) async throws -> [GitCommit] {
+
+    public func commonGitDirectory() async throws -> URL {
+        let output = try await run(["rev-parse", "--git-common-dir"]).text
+        // Strip the record terminator while preserving any newline in the path.
+        let path = output.utf8.last == 10 ? String(decoding: output.utf8.dropLast(), as: UTF8.self) : output
+        if path.hasPrefix("/") { return URL(fileURLWithPath: path, isDirectory: true) }
+        return url.appendingPathComponent(path, isDirectory: true).standardizedFileURL
+    }
+
+    public func openWorktreeIfAvailable(_ worktree: GitWorktree) async -> GitRepository? {
+        guard !worktree.isBare, !worktree.isPrunable else { return nil }
+        let location = URL(fileURLWithPath: worktree.path)
+        if RepositoryLocation.matches(location, url) { return self }
+        guard let repository = try? await Self.open(location),
+              RepositoryLocation.matches(location, repository.url) else { return nil }
+        async let sourceDirectory = commonGitDirectory()
+        async let candidateDirectory = repository.commonGitDirectory()
+        guard let (source, candidate) = try? await (sourceDirectory, candidateDirectory),
+              RepositoryLocation.matches(source, candidate) else { return nil }
+        return repository
+    }
+
+    public func log(limit: Int = 200, skip: Int = 0, search: String = "", path: String? = nil, ref: String? = nil, author: String = "", firstParent: Bool = false, refs: [String]? = nil, stashHashes: [String] = [], includeRecyclable: Bool = false, incomingOnly: Bool = false, capturedReferences: HistoryReferenceState? = nil) async throws -> [GitCommit] {
+        let recyclable: [String]?
+        if includeRecyclable && !incomingOnly {
+            if let captured = capturedReferences?.recyclableCommits { recyclable = captured }
+            else { recyclable = try await recyclableCommitHashes().sorted() }
+        } else { recyclable = nil }
         guard let path else {
             let rows = try await readLog(limit: limit, skip: skip, search: search, path: nil, ref: ref, author: author,
-                firstParent: firstParent, refs: refs, stashHashes: stashHashes, includeRecyclable: includeRecyclable, incomingOnly: incomingOnly)
+                firstParent: firstParent, refs: refs, stashHashes: stashHashes, recyclable: recyclable, incomingOnly: incomingOnly)
             return search.isEmpty && author.isEmpty ? rows : try await projectedHistory(rows)
         }
         try validatePath(path)
-        var identity = try await historyReferenceIdentity()
+        var identity = try await historyReferenceState().identity
         // Reflog selectors and the recyclable scope may change while every
         // ordinary ref returns to its previous hash. Resolve those dependencies.
         for revision in (refs ?? []) + (ref.map { [$0] } ?? []) where revision.contains("@{") {
             identity += "\0" + (try await validatedCommit(revision))
         }
-        if includeRecyclable { identity += "\0" + (try await recyclableCommitHashes()).sorted().joined(separator: "\n") }
+        if let recyclable { identity += "\0" + recyclable.joined(separator: "\n") }
         if fileHistoryIdentity != identity {
             fileHistoryCache = [:]; fileHistoryCosts = [:]; fileHistoryOrder = []; fileHistoryIdentity = identity
         }
@@ -131,7 +169,7 @@ public actor GitRepository {
             rows = cached
         } else {
             rows = try await readLog(limit: limit, skip: 0, search: "", path: path, ref: ref, author: "",
-                firstParent: firstParent, refs: refs, stashHashes: stashHashes, includeRecyclable: includeRecyclable, incomingOnly: incomingOnly)
+                firstParent: firstParent, refs: refs, stashHashes: stashHashes, recyclable: recyclable, incomingOnly: incomingOnly)
             try Task.checkCancellation()
             fileHistoryTraversalCount += 1
             fileHistoryCache[key] = rows
@@ -149,16 +187,16 @@ public actor GitRepository {
         return try await projectedHistory(Array(matching.dropFirst(max(0, skip)).prefix(max(0, limit))))
     }
     private func readLog(limit: Int, skip: Int, search: String, path: String?, ref: String?, author: String,
-                         firstParent: Bool, refs: [String]?, stashHashes: [String], includeRecyclable: Bool, incomingOnly: Bool) async throws -> [GitCommit] {
-        if let refs, refs.isEmpty, stashHashes.isEmpty, !includeRecyclable { return [] }
+                         firstParent: Bool, refs: [String]?, stashHashes: [String], recyclable: [String]?, incomingOnly: Bool) async throws -> [GitCommit] {
+        if let refs, refs.isEmpty, stashHashes.isEmpty, recyclable == nil { return [] }
         var args = ["log", "--topo-order", "--decorate=full", "-z", "--format=%H%x00%P%x00%an%x00%at%x00%s%x00%B%x00%D%x00%ae%x00%cn%x00%ce%x00%ct"]
         if firstParent { args.append("--first-parent") }
         if path == nil { args += ["--max-count=\(max(0,limit))", "--skip=\(max(0,skip))"] }
         if path == nil && !author.isEmpty { args += ["--fixed-strings", "--regexp-ignore-case", "--author=" + author] }
         if path == nil && !search.isEmpty { args += ["--fixed-strings", "--regexp-ignore-case", "--grep=" + search] }
         let head = try await run(["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-        if refs == ["HEAD"], head.code != 0, stashHashes.isEmpty { return [] }
-        if ref == "HEAD", refs == nil, head.code != 0, stashHashes.isEmpty { return [] }
+        if refs == ["HEAD"], head.code != 0, stashHashes.isEmpty, recyclable == nil { return [] }
+        if ref == "HEAD", refs == nil, head.code != 0, stashHashes.isEmpty, recyclable == nil { return [] }
         var revisionInput: URL?
         defer { if let revisionInput { try? FileManager.default.removeItem(at: revisionInput) } }
         if incomingOnly {
@@ -166,10 +204,10 @@ public actor GitRepository {
             else { args.append("--remotes") }
             args += ["--not", "--branches"]
             if head.code == 0 { args.append("HEAD") }
-        } else if includeRecyclable || !stashHashes.isEmpty {
+        } else if recyclable != nil || !stashHashes.isEmpty {
             // Enumerate normal history independently so stash index/untracked parents
             // do not enter the log, and first-parent applies only to branch commits.
-            var selected = Set(includeRecyclable ? try await recyclableCommitHashes() : [])
+            var selected = Set(recyclable ?? [])
             for hash in Set(stashHashes) { selected.insert(try await validatedCommit(hash)) }
             let normalRefs = refs ?? (ref.map { [$0] } ?? [])
             var revisions: [String] = []
@@ -440,6 +478,12 @@ public actor GitRepository {
         _ = try await GitProcess.run(at: url, arguments: ["stash", "push", "--include-untracked", "-m", message], literalPathspecs: false)
     }
     public func applyStash(ref: String) async throws { _ = try await run(["stash", "apply", ref]) }
+    public func applyStash(_ selected: GitStash) async throws {
+        guard let current = try await stashes().first(where: { $0.ref == selected.ref && $0.hash == selected.hash }) else {
+            throw GitError("Stash selection changed. Refresh and select the stashes again.")
+        }
+        try await applyStash(ref: current.hash)
+    }
 }
 
 extension GitRepository {
@@ -483,7 +527,7 @@ extension GitRepository {
     /// from hidden tips to visible ancestors. Actual Git parent identity stays intact.
     public func projectedHistory(_ commits: [GitCommit]) async throws -> [GitCommit] {
         guard !commits.isEmpty else { return [] }
-        let identity = try await historyReferenceIdentity()
+        let identity = try await historyReferenceState().identity
         let parents: [String: [String]], refs: [String: [String]]
         if let cache = historyProjectionCache, cache.identity == identity {
             parents = cache.parents; refs = cache.refs

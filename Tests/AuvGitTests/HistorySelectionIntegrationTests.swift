@@ -5,6 +5,64 @@ import Combine
 
 @MainActor
 final class HistorySelectionIntegrationTests: XCTestCase {
+    func testHistoryFileRefreshKeepsLatestSelectionWhileGitIsBlocked() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for args in [["init", "-b", "main"], ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Base"]] {
+            _ = try await GitProcess.run(at: root, arguments: args)
+        }
+        let repository = GitRepository(url: root)
+        for path in ["first.txt", "second.txt"] {
+            try Data("content of \(path)\n".utf8).write(to: root.appendingPathComponent(path))
+        }
+        try await repository.stage(paths: ["first.txt", "second.txt"])
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: false)
+        defer { store.closeTransientSession() }
+        store.repository = repository
+        store.repositoryURL = root
+        store.mode = "history"
+        store.selectedCommit = HistoryEndpoint.index.id
+        await store.loadCommitFiles()
+        XCTAssertEqual(store.selectedCommitPath, "first.txt")
+
+        let wrapper = root.appendingPathComponent(".git/git-wrapper")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" status "*)
+                touch .git/status-started
+                while [ ! -f .git/release-status ]; do sleep 0.01; done ;;
+        esac
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath"
+        let defaults = UserDefaults.standard, previous = defaults.object(forKey: key)
+        defaults.set(wrapper.path, forKey: key)
+        let release = root.appendingPathComponent(".git/release-status")
+        defer {
+            try? Data().write(to: release)
+            defaults.set(previous, forKey: key)
+        }
+        let refresh = Task { await store.loadCommitFiles() }
+        let started = root.appendingPathComponent(".git/status-started").path
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: started), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        XCTAssertEqual(store.commitFiles.map(\.path), ["first.txt", "second.txt"])
+        XCTAssertEqual(store.selectedCommitPath, "first.txt")
+        store.selectedCommitPath = "second.txt"
+        try Data().write(to: release)
+        await refresh.value
+
+        XCTAssertEqual(store.selectedCommitPath, "second.txt")
+        XCTAssertTrue(store.diffText.contains("+content of second.txt"))
+    }
+
     func testFullLogTwoCommitAndVirtualSelectionRetainsComparisonAcrossRefresh() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("journal-range-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -38,10 +38,9 @@ public extension GitRepository {
         if operation == .pull {
             let upstream = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "@{upstream}"], allowedCodes: [0, 128])
             guard upstream.code == 0 else { return nil }
-            let counts = try await GitProcess.run(at: url, arguments: ["rev-list", "--left-right", "--count", "HEAD..." + upstream.text.trimmingCharacters(in: .newlines)])
-            let values = counts.text.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-            guard values.count == 2, values[0] > 0, values[1] > 0 else { return nil }
-            return .pullDiverged(remoteOnlyCount: values[1], localOnlyCount: values[0])
+            let output = try await divergenceOutput(comparedTo: upstream.text.trimmingCharacters(in: .newlines))
+            guard let divergence = BranchDivergence(gitOutput: output), divergence.ahead > 0, divergence.behind > 0 else { return nil }
+            return .pullDiverged(remoteOnlyCount: divergence.behind, localOnlyCount: divergence.ahead)
         }
         guard operation == .push || operation == .pushPreview,
               let preview = try await cachedForcePushPreview() else { return nil }
@@ -125,7 +124,7 @@ public extension GitRepository {
         let forcedIntent = configuredForce || rows.contains { $0[0] == "+" || $0[0] == "-" }
         let rejected = rows.contains { $0[0] == "!" && ForcePushRejection.matches($0[2]) }
         guard forcedIntent || rejected else {
-            guard dryRun.code == 0 else { throw ForcePushPreparationError.unsupportedForce(GitProgressParser.redact(dryRun.error.isEmpty ? dryRun.text : dryRun.error)) }
+            guard dryRun.code == 0 else { throw ForcePushPreparationError.unsupportedForce(GitCommandLog.redact(dryRun.error.isEmpty ? dryRun.text : dryRun.error)) }
             return nil
         }
         guard rows.count == 1, rows[0][0] != "-", !rows[0][2].contains("[remote rejected]"),
@@ -171,18 +170,20 @@ public extension GitRepository {
             let value = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", ref], allowedCodes: [0, 128])
             previousTracking = value.code == 0 ? value.text.trimmingCharacters(in: .newlines) : ""
         }
+        let lines = ProgressLines(progress)
+        defer { lines.finish() }
         let result = try await authenticatedGit(arguments: [
             "push", "--porcelain", "--progress", "--no-follow-tags", "--recurse-submodules=no",
             "--force-with-lease=" + preview.remoteBranch + ":" + preview.remoteCommit,
             preview.endpoint, preview.localCommit + ":" + preview.remoteBranch
         ], endpoint: preview.endpoint, credential: credential,
-            progress: { chunk in if let value = GitProgressParser.parse(chunk) { progress(value) } })
+            progress: { lines.accept($0) })
         if let ref = preview.trackingRef, let previousTracking {
             // URL-pinned pushes do not update tracking refs themselves. Compare-and-swap
             // preserves any concurrent fetch update while reflecting this successful push.
             _ = try? await GitProcess.run(at: url, arguments: ["update-ref", ref, preview.localCommit, previousTracking], allowedCodes: [0, 1, 128])
         }
-        return NetworkOperationResult(output: GitProgressParser.redact(result.text + "\n" + result.error))
+        return NetworkOperationResult(output: GitCommandLog.redact(result.text + "\n" + result.error))
     }
 }
 private extension GitRepository {
@@ -251,17 +252,12 @@ private extension GitRepository {
     func authenticatedGit(arguments: [String], operation: NetworkOperation = .push, endpoint: String? = nil,
                           credential: NetworkCredential?, allowedCodes: Set<Int32> = [0],
                           progress: (@Sendable (String) -> Void)? = nil) async throws -> GitOutput {
-        let lease: NetworkCredentialLease?
-        if let credential {
-            let resolved: RemoteEndpoint
-            if let endpoint, let parsed = RemoteEndpoint.parse(endpoint) { resolved = parsed }
-            else { resolved = try await remoteAuthenticationTarget(for: operation).endpoint }
-            lease = try NetworkCredentialLease(endpoint: resolved, credential: credential)
-        } else { lease = nil }
-        defer { lease?.remove() }
-        return try await GitCommandLog.$privateCredentials.withValue(lease?.privateValues ?? []) {
-            try await GitProcess.run(at: url, arguments: (lease?.gitArguments ?? NetworkAuthentication.arguments) + arguments,
-                                     allowedCodes: allowedCodes, progress: progress, environmentOverrides: lease?.environment ?? [:])
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
+            if let endpoint { return try RemoteEndpoint.authenticated(endpoint) }
+            return try await remoteAuthenticationTarget(for: operation).endpoint
+        }) { authentication in
+            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
+                                     allowedCodes: allowedCodes, progress: progress, environmentOverrides: authentication.environment)
         }
     }
     func forcePushConfigurationIdentity() async throws -> String {

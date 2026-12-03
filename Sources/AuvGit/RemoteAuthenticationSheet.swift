@@ -46,7 +46,7 @@ struct RemoteAuthenticationSubmission {
 
 struct RemoteAuthenticationRetryContext {
     let credential: NetworkCredential
-    let saveCredential: Bool
+    let credentialSaveTarget: RemoteAuthenticationTarget?
     let remoteChanged: Bool
 
     var acceptsMigratedPushIdentity: Bool { remoteChanged }
@@ -104,7 +104,8 @@ struct RemoteAuthenticationRequest: Identifiable {
     let repository: GitRepository
     let operation: NetworkOperation
     let remoteName: String?
-    let endpoint: RemoteEndpoint
+    let target: RemoteAuthenticationTarget
+    var endpoint: RemoteEndpoint { target.endpoint }
     let preferredUsername: String?
     let preferredSSHUsername: String?
     let privateKey: URL?
@@ -117,12 +118,15 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
     @Published private(set) var submissionError: String?
     @Published private(set) var isSubmitting = false
     private let credentials: RemoteCredentialStore
+    private var presentationGeneration = UUID()
     // Retain only the account name between retries, never the rejected secret.
     private var lastHTTPSAttempt: (repository: URL, endpoint: RemoteEndpoint, username: String)?
 
     init(credentials: RemoteCredentialStore = .shared) { self.credentials = credentials }
 
-    func savedCredential(for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async -> NetworkCredential? {
+    func credential(for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil,
+                    preferring supplied: NetworkCredential? = nil) async -> NetworkCredential? {
+        if let supplied { return supplied }
         guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName) else { return nil }
         let username = credentials.preferredUsername(for: target.endpoint) ?? target.endpoint.username
         guard let username else { return nil }
@@ -131,8 +135,13 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
 
     @discardableResult
     func presentIfNeeded(error: Error, repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil,
+                         isCurrent: () -> Bool,
                          retry: @escaping @MainActor (RemoteAuthenticationRetryContext) -> Void) async -> Bool {
+        guard !Task.isCancelled, !isSubmitting, isCurrent() else { return false }
+        let generation = UUID()
+        presentationGeneration = generation
         guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName),
+              !Task.isCancelled, !isSubmitting, presentationGeneration == generation, isCurrent(),
               NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) != nil else { return false }
         let attempted = lastHTTPSAttempt.flatMap {
             $0.repository == repository.url && $0.endpoint == target.endpoint ? $0.username : nil
@@ -150,59 +159,84 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         }
         submissionError = target.endpoint.transport == .https && NetworkAuthenticationPolicy.credentialWasRejected(error)
             ? networkText("httpsCredentialRejected") : nil
-        request = RemoteAuthenticationRequest(repository: repository, operation: operation, remoteName: remoteName, endpoint: target.endpoint,
+        request = RemoteAuthenticationRequest(repository: repository, operation: operation, remoteName: remoteName, target: target,
                                               preferredUsername: preferred, preferredSSHUsername: preferredSSHUsername,
                                               privateKey: privateKey, retry: retry)
         return true
     }
 
-    func submit(_ submission: RemoteAuthenticationSubmission) {
-        guard let request, !isSubmitting else { return }
-        if case let .https(username, password) = submission.credential {
+    func submit(_ submission: RemoteAuthenticationSubmission, requestID: UUID, isCurrent: () -> Bool) async {
+        guard let request, request.id == requestID, !isSubmitting, !Task.isCancelled, isCurrent() else { return }
+        if case let .https(_, password) = submission.credential {
             if let key = NetworkAuthenticationPolicy.tokenValidationMessageKey(password, endpoint: request.endpoint) {
                 submissionError = networkText(key)
                 return
             }
-            lastHTTPSAttempt = (request.repository.url, request.endpoint, username)
         }
-        if request.endpoint.transport == .https,
-           case let .ssh(username, key, _) = submission.credential,
-           let port = submission.sshPort {
-            isSubmitting = true; submissionError = nil
-            Task { @MainActor in
-                do {
-                    let plan = try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username, port: port, remoteName: request.remoteName)
-                    let accessed = key.startAccessingSecurityScopedResource()
-                    defer { if accessed { key.stopAccessingSecurityScopedResource() } }
+        let generation = presentationGeneration
+        func canContinue() -> Bool {
+            !Task.isCancelled && presentationGeneration == generation && self.request?.id == request.id && isCurrent()
+        }
+        isSubmitting = true
+        submissionError = nil
+        defer {
+            isSubmitting = false
+            if self.request?.id == request.id, !canContinue() {
+                self.request = nil
+                submissionError = nil
+            }
+        }
+        do {
+            let remoteChanged: Bool
+            if request.endpoint.transport == .https, case let .ssh(username, _, _) = submission.credential,
+               let port = submission.sshPort {
+                let plan = try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username,
+                                                                                port: port, remoteName: request.remoteName)
+                guard canContinue() else { return }
+                guard plan.source == request.target else {
+                    submissionError = networkText("authenticationTargetChanged")
+                    return
+                }
+                try await perform(with: submission.credential) {
                     try await request.repository.migrateRemoteToSSH(plan, credential: submission.credential)
                     try credentials.save(submission.credential, for: plan.replacement)
-                    self.request = nil; isSubmitting = false
-                    request.retry(RemoteAuthenticationRetryContext(credential: submission.credential,
-                                                                   saveCredential: false,
-                                                                   remoteChanged: true))
-                } catch {
-                    submissionError = OperationFailure.message(error, repository: request.repository.url)
-                    isSubmitting = false
                 }
+                remoteChanged = true
+            } else {
+                let current = try? await request.repository.remoteAuthenticationTarget(for: request.operation, remoteName: request.remoteName)
+                guard canContinue() else { return }
+                guard current == request.target else {
+                    submissionError = networkText("authenticationTargetChanged")
+                    return
+                }
+                if case let .https(username, _) = submission.credential {
+                    lastHTTPSAttempt = (request.repository.url, request.endpoint, username)
+                }
+                remoteChanged = false
             }
-            return
+            guard canContinue() else { return }
+            self.request = nil
+            request.retry(.init(credential: submission.credential, credentialSaveTarget: remoteChanged ? nil : request.target, remoteChanged: remoteChanged))
+        } catch {
+            guard canContinue() else { return }
+            submissionError = OperationFailure.message(error, repository: request.repository.url)
         }
-        self.request = nil; submissionError = nil
-        request.retry(RemoteAuthenticationRetryContext(credential: submission.credential,
-                                                       saveCredential: true,
-                                                       remoteChanged: false))
     }
 
     func cancel() {
+        presentationGeneration = UUID()
         guard !isSubmitting else { return }
         lastHTTPSAttempt = nil
         if request != nil { request = nil }
         if submissionError != nil { submissionError = nil }
     }
 
-    func save(_ credential: NetworkCredential, for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil) async throws {
-        let target = try await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
-        try credentials.save(credential, for: target.endpoint)
+    func save(_ credential: NetworkCredential, for repository: GitRepository, operation: NetworkOperation,
+              remoteName: String? = nil, expected: RemoteAuthenticationTarget) async throws {
+        let current = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
+        try Task.checkCancellation()
+        guard current == expected else { throw GitError(networkText("authenticationTargetChanged")) }
+        try credentials.save(credential, for: expected.endpoint)
     }
 
     func perform<T>(with credential: NetworkCredential?, _ operation: () async throws -> T) async throws -> T {
@@ -210,6 +244,12 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         let accessed = key.startAccessingSecurityScopedResource()
         defer { if accessed { key.stopAccessingSecurityScopedResource() } }
         return try await operation()
+    }
+}
+
+extension RepositoryStore {
+    func canPresentAuthentication(for repository: GitRepository) -> Bool {
+        self.repository === repository && pendingRepositoryPath == nil
     }
 }
 

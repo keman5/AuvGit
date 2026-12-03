@@ -1,4 +1,3 @@
-import SwiftUI
 import AppKit
 import GitCore
 import AuvGitLocalization
@@ -26,47 +25,72 @@ struct WorkspaceContextEligibility {
     }
 }
 
-struct WorkspaceContextMenu: View {
+@MainActor
+struct WorkspaceContextMenu {
+    struct Command {
+        let action: FileAction
+        let paths: Set<String>
+        let generation: UUID
+    }
+
     let paths: Set<String>
     let files: [GitFile]
     let repository: GitRepository?
     let isBusy: Bool
+    let generation: UUID
     var recreatableConflicts: Set<String> = []
     var directories: Set<String> = []
     var readOnlyPaths: Set<String> = []
     var allowsCleanHistory = false
-    let onAction: (FileAction, Set<String>) -> Void
-    private var eligibility: WorkspaceContextEligibility {
-        WorkspaceContextEligibility(paths: paths, files: files, existing: Set(paths.filter { path in repository.map { FileManager.default.fileExists(atPath: $0.url.appendingPathComponent(path).path) } ?? false }), recreatableConflicts: recreatableConflicts)
-    }
-    var body: some View {
-        if !paths.isEmpty {
-            button("compare", .compare, enabled: paths.count == 1 && directories.isDisjoint(with: paths) && readOnlyPaths.isDisjoint(with: paths))
-            if eligibility.canResolveConflicts {
-                Menu(fileContextText("resolveConflict")) {
-                    button("resolveOurs", .resolveOurs)
-                    button("resolveTheirs", .resolveTheirs)
-                    button("resolveBoth", .resolveBoth)
-                }.disabled(isBusy || repository == nil)
-            }
-            if eligibility.canRecreateConflict { button("recreateConflict", .recreateConflict) }
-            button("history", .history, enabled: directories.isDisjoint(with: paths) && readOnlyPaths.isDisjoint(with: paths) && eligibility.canHistory(allowCleanFile: allowsCleanHistory))
-            Divider()
-            button("stage", .stage, enabled: eligibility.canGit(.stage))
-            button("unstage", .unstage, enabled: eligibility.canGit(.unstage))
-            button("discard", .discard, enabled: eligibility.canGit(.discard))
-            Divider()
-            button("rename", .rename, enabled: paths.count == 1 && eligibility.allExisting && readOnlyPaths.isDisjoint(with: paths))
-            button("ignore", .ignore, enabled: eligibility.canIgnore)
-            button("trash", .trash, enabled: eligibility.allExisting && readOnlyPaths.isDisjoint(with: paths))
-            Divider()
-            button("copyPath", .copyPath)
-            Divider()
-            button("open", .open, enabled: eligibility.allExisting)
-            button("reveal", .reveal)
+
+    func make(target: NSObject, selector: Selector) -> NSMenu {
+        let existing = Set(paths.filter { path in
+            guard let repository else { return false }
+            return FileManager.default.fileExists(atPath: repository.url.appendingPathComponent(path).path)
+        })
+        let eligibility = WorkspaceContextEligibility(paths: paths, files: files, existing: existing,
+            recreatableConflicts: recreatableConflicts)
+        let containsDirectory = !directories.isDisjoint(with: paths)
+        let isWritable = readOnlyPaths.isDisjoint(with: paths)
+        let enabled = !isBusy && repository != nil
+
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func item(_ key: String, _ action: FileAction, allowed: Bool = true) -> NSMenuItem {
+            let entry = NSMenuItem(title: fileContextText(key), action: selector, keyEquivalent: "")
+            entry.target = target
+            entry.isEnabled = enabled && allowed
+            entry.representedObject = Command(action: action, paths: paths, generation: generation)
+            return entry
         }
-    }
-    private func button(_ key: String, _ action: FileAction, enabled: Bool = true) -> some View {
-        Button(fileContextText(key)) { onAction(action, paths) }.disabled(isBusy || repository == nil || !enabled)
+
+        menu.addItem(item("compare", .compare, allowed: paths.count == 1 && !containsDirectory && isWritable))
+        if eligibility.canResolveConflicts && !containsDirectory && isWritable {
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            submenu.addItem(item("resolveOurs", .resolveOurs))
+            submenu.addItem(item("resolveTheirs", .resolveTheirs))
+            submenu.addItem(item("resolveBoth", .resolveBoth))
+            let entry = NSMenuItem(title: fileContextText("resolveConflict"), action: nil, keyEquivalent: "")
+            entry.submenu = submenu
+            menu.addItem(entry)
+        }
+        if eligibility.canRecreateConflict && isWritable { menu.addItem(item("recreateConflict", .recreateConflict)) }
+        menu.addItem(item("history", .history,
+            allowed: !containsDirectory && isWritable && eligibility.canHistory(allowCleanFile: allowsCleanHistory)))
+        menu.addItem(.separator())
+        menu.addItem(item("stage", .stage, allowed: eligibility.canGit(.stage)))
+        menu.addItem(item("unstage", .unstage, allowed: eligibility.canGit(.unstage)))
+        menu.addItem(item("discard", .discard, allowed: eligibility.canGit(.discard)))
+        menu.addItem(.separator())
+        menu.addItem(item("rename", .rename, allowed: paths.count == 1 && eligibility.allExisting && isWritable))
+        menu.addItem(item("ignore", .ignore, allowed: eligibility.canIgnore))
+        menu.addItem(item("trash", .trash, allowed: eligibility.allExisting && isWritable))
+        menu.addItem(.separator())
+        menu.addItem(item("copyPath", .copyPath))
+        menu.addItem(.separator())
+        menu.addItem(item("open", .open, allowed: eligibility.allExisting))
+        menu.addItem(item("reveal", .reveal))
+        return menu
     }
 }

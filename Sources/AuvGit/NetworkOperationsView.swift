@@ -28,7 +28,7 @@ struct NetworkOperationsView: View {
     @State private var preflightPrompt: NetworkPreflightPrompt?
     @State private var remoteNames: [String] = []
     @State private var upstream = ""
-    @State private var divergence: (ahead: Int, behind: Int)?
+    @State private var divergence: BranchDivergence?
     @State private var outgoing: [OutgoingCommit] = []
     private struct OutgoingCommit: Identifiable {
         let hash: String
@@ -176,7 +176,7 @@ struct NetworkOperationsView: View {
         .onDisappear { task?.cancel(); authentication.cancel() }
         .auvGitSheet(item: $authentication.request) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
-                authentication.submit(submission)
+                Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
             }, cancel: { authentication.cancel() })
         }
         .auvGitAlert(item: $preflightPrompt) { prompt in
@@ -238,8 +238,7 @@ struct NetworkOperationsView: View {
             upstream = tracked?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             divergence = nil; outgoing = []
             if !upstream.isEmpty {
-                let counts = try await repository.workflowRead(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-                let values = counts.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) }
+                let currentDivergence = try await repository.upstreamDivergence()
                 let commitText = try await repository.workflowRead(["log", "-8", "--format=%H%x00%an%x00%at%x00%s", "@{upstream}..HEAD", "--"])
                 let commits: [OutgoingCommit] = commitText.split(separator: "\n").compactMap { line in
                     let fields = line.split(separator: "\0", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
@@ -247,10 +246,10 @@ struct NetworkOperationsView: View {
                     return OutgoingCommit(hash: fields[0], author: fields[1], date: Date(timeIntervalSince1970: timestamp), subject: fields[3])
                 }
                 guard store.repositoryURL == repository.url else { return }
-                if values.count == 2 { divergence = (values[0], values[1]) }
+                divergence = currentDivergence
                 outgoing = commits
             }
-        } catch { output = GitProgressParser.redact(OperationFailure.message(error, repository: store.repositoryURL)) }
+        } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }
     }
     private func progressHandler(for repository: GitRepository, operationID: UUID) -> @Sendable (NetworkProgress) -> Void {
         let footerProgress = store.progressHandler(for: repository, operationID: operationID)
@@ -287,7 +286,7 @@ struct NetworkOperationsView: View {
         }
     }
     private func runVerified(_ operation: NetworkOperation, credential suppliedCredential: NetworkCredential? = nil,
-                             saveCredential: Bool = false, acceptsMigratedPushIdentity: Bool = false) {
+                             credentialSaveTarget: RemoteAuthenticationTarget? = nil, acceptsMigratedPushIdentity: Bool = false) {
         guard let repository = store.repository, !store.isBusy, task == nil else { return }
         let expected = previewReady ? previewIdentity : nil, expectedRepository = previewRepository
         let name = operation == .fetch ? "Fetch" : operation == .pull ? "Pull" : operation == .push ? "Push" : "Push preview"
@@ -297,9 +296,8 @@ struct NetworkOperationsView: View {
         store.isBusy = true; events = []; output = ""; previewReady = false
         task = Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else { credential = await authentication.savedCredential(for: repository, operation: operation) }
+            let credential = await authentication.credential(for: repository, operation: operation,
+                                                             preferring: suppliedCredential)
             var repositoryChanged = false
             do { try await authentication.perform(with: credential) { try await GitCommandLog.$operationID.withValue(operationID) { try await GitCommandLog.$userInitiated.withValue(true) { try await GitCommandLog.$progress.withValue(progress) {
                 let identity = try await repository.networkPreviewIdentity()
@@ -307,12 +305,12 @@ struct NetworkOperationsView: View {
                 if operation == .push || operation == .pushPreview {
                     let forcePreview = try await repository.preparePush(credential: credential, verifyRemote: operation == .pushPreview || acceptsMigratedPushIdentity)
                     if let forcePreview {
-                        await saveCredentialAfterSuccess(credential, requested: saveCredential, repository: repository, operation: operation)
+                        await saveCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: repository, operation: operation)
                         store.finishUserOperation(name, repository: repository, failure: CancellationError())
                         store.isBusy = false; task = nil
                         if store.repository === repository {
                             forcePushPrompt = ForcePushPrompt(repository: repository, preview: forcePreview,
-                                                              credential: credential, saveCredential: saveCredential)
+                                                              credential: credential, credentialSaveTarget: credentialSaveTarget)
                         }
                         return
                     }
@@ -322,7 +320,7 @@ struct NetworkOperationsView: View {
                     previewReady = after == identity
                     previewIdentity = previewReady ? identity : nil; previewRepository = repository.url
                     output = networkText(previewReady ? "completed" : "previewExpired")
-                    await saveCredentialAfterSuccess(credential, requested: saveCredential, repository: repository, operation: operation)
+                    await saveCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: repository, operation: operation)
                     store.completeNetworkOperation(name, repository: repository)
                     return
                 }
@@ -338,23 +336,24 @@ struct NetworkOperationsView: View {
                 if let outcome = result.pullOutcome, outcome.needsNotice, store.repository === repository {
                     pullResultNotice = PullResultNotice(outcome: outcome)
                 }
-                await saveCredentialAfterSuccess(credential, requested: saveCredential, repository: repository, operation: operation)
+                await saveCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: repository, operation: operation)
                 store.completeNetworkOperation(name, repository: repository)
             } } } } } catch is CancellationError {
                 output = networkText("cancelled")
                 store.finishUserOperation(name, repository: repository, failure: CancellationError())
             }
             catch {
-                output = GitProgressParser.redact(OperationFailure.message(error, repository: repository.url))
+                output = OperationFailure.message(error, repository: repository.url)
                 if (operation == .push || operation == .pushPreview), ForcePushRejection.isNonFastForward(error),
                    let preview = try? await GitCommandLog.$progress.withValue(progress, operation: { try await repository.prepareForcePush(credential: credential) }), store.repository === repository {
-                    await saveCredentialAfterSuccess(credential, requested: saveCredential, repository: repository, operation: operation)
+                    await saveCredentialAfterSuccess(credential, target: credentialSaveTarget, repository: repository, operation: operation)
                     forcePushPrompt = ForcePushPrompt(repository: repository, preview: preview,
-                                                      credential: credential, saveCredential: saveCredential)
+                                                      credential: credential, credentialSaveTarget: credentialSaveTarget)
                 } else {
-                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation) { retry in
+                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
                         guard store.repository === repository else { return }
-                        runVerified(operation, credential: retry.credential, saveCredential: retry.saveCredential,
+                        runVerified(operation, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget,
                                     acceptsMigratedPushIdentity: retry.acceptsMigratedPushIdentity)
                     }
                     if operation == .pull, !prompted, store.repository === repository {
@@ -369,7 +368,7 @@ struct NetworkOperationsView: View {
             await loadRepositoryContext()
         }
     }
-    private func runForcePush(_ prompt: ForcePushPrompt, credential suppliedCredential: NetworkCredential? = nil, saveCredential: Bool = false) {
+    private func runForcePush(_ prompt: ForcePushPrompt, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard store.repository === prompt.repository, !store.isBusy, task == nil else { return }
         if let submitForcePush { submitForcePush(prompt); return }
         let name = forcePushText("action")
@@ -379,32 +378,31 @@ struct NetworkOperationsView: View {
         store.isBusy = true; store.error = nil; events = []
         task = Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
-            let credential: NetworkCredential?
-            if let suppliedCredential { credential = suppliedCredential }
-            else if let promptCredential = prompt.credential { credential = promptCredential }
-            else { credential = await authentication.savedCredential(for: prompt.repository, operation: .push) }
-            let shouldSaveCredential = suppliedCredential == nil ? prompt.saveCredential : saveCredential
+            let credential = await authentication.credential(for: prompt.repository, operation: .push,
+                                                             preferring: suppliedCredential ?? prompt.credential)
+            let saveTarget = suppliedCredential == nil ? prompt.credentialSaveTarget : credentialSaveTarget
             var repositoryChanged = false
             do {
                 let result = try await authentication.perform(with: credential) { try await GitCommandLog.$operationID.withValue(operationID) { try await GitCommandLog.$userInitiated.withValue(true) { try await GitCommandLog.$progress.withValue(progress) { try await prompt.repository.forcePush(prompt.preview, credential: credential, progress: { _ in })
                 } } } }
                 repositoryChanged = true
                 output += "\n" + result.output + "\n" + networkText("completed")
-                await saveCredentialAfterSuccess(credential, requested: shouldSaveCredential, repository: prompt.repository, operation: .push)
+                await saveCredentialAfterSuccess(credential, target: saveTarget, repository: prompt.repository, operation: .push)
                 store.completeNetworkOperation(forcePushText("action"), repository: prompt.repository)
             } catch is CancellationError {
                 output += "\n" + networkText("cancelled")
                 store.finishUserOperation(name, repository: prompt.repository, failure: CancellationError())
             }
             catch {
-                output += "\n" + GitProgressParser.redact(OperationFailure.message(error, repository: prompt.repository.url))
-                _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push) { retry in
+                output += "\n" + OperationFailure.message(error, repository: prompt.repository.url)
+                _ = await authentication.presentIfNeeded(error: error, repository: prompt.repository, operation: .push,
+                    isCurrent: { store.canPresentAuthentication(for: prompt.repository) }) { retry in
                     guard store.repository === prompt.repository else { return }
                     if retry.requiresFreshForcePushPreparation {
-                        runVerified(.push, credential: retry.credential, saveCredential: retry.saveCredential,
+                        runVerified(.push, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget,
                                     acceptsMigratedPushIdentity: retry.acceptsMigratedPushIdentity)
                     } else {
-                        runForcePush(prompt, credential: retry.credential, saveCredential: retry.saveCredential)
+                        runForcePush(prompt, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
                     }
                 }
                 store.finishUserOperation(name, repository: prompt.repository, failure: error)
@@ -415,9 +413,9 @@ struct NetworkOperationsView: View {
             await loadRepositoryContext()
         }
     }
-    private func saveCredentialAfterSuccess(_ credential: NetworkCredential?, requested: Bool, repository: GitRepository, operation: NetworkOperation) async {
-        guard requested, let credential else { return }
-        do { try await authentication.save(credential, for: repository, operation: operation) }
+    private func saveCredentialAfterSuccess(_ credential: NetworkCredential?, target: RemoteAuthenticationTarget?, repository: GitRepository, operation: NetworkOperation) async {
+        guard let target, let credential else { return }
+        do { try await authentication.save(credential, for: repository, operation: operation, expected: target) }
         catch { output += "\n" + OperationFailure.message(error, repository: repository.url) }
     }
     private func configureKeychain() {

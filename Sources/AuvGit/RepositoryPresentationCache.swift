@@ -27,14 +27,24 @@ struct RepositoryPresentationSnapshot: Codable, Sendable {
     var diffTitle = ""
     var diffArguments: [String] = []
     var workspaceStatusFailure: String? = nil
+    var graphHeadCommitID: String? = nil
 }
 
-actor RepositoryPresentationCache {
+final class RepositoryPresentationCache: @unchecked Sendable {
     static let shared = RepositoryPresentationCache()
     private let directory: URL
     private let maximumEntries: Int
     private let maximumBytes: Int
-    private(set) var pendingSaves: [String: UUID] = [:]
+    // Register saves and removals in call order. Encoding and decoding run off the queue.
+    private let mutations = DispatchQueue(label: "AuvGit.RepositoryPresentationCache")
+    private var pendingSaves: [String: UUID] = [:]
+    var hasPendingSaves: Bool {
+        get async {
+            await withCheckedContinuation { continuation in
+                mutations.async { continuation.resume(returning: !self.pendingSaves.isEmpty) }
+            }
+        }
+    }
     private struct Entry: Codable, Sendable {
         let version: Int
         let repository: String
@@ -52,7 +62,10 @@ actor RepositoryPresentationCache {
     }
     func load(repository: URL) async -> RepositoryPresentationSnapshot? {
         let file = file(for: repository), byteLimit = maximumBytes
-        // A background project decode must not queue foreground reads on this actor.
+        // A read requested after removal observes the deletion. Encoding never holds up reads.
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            mutations.async { ready.resume() }
+        }
         return await Task.detached(priority: .userInitiated) {
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
                   let size = attributes[.size] as? Int, size <= byteLimit,
@@ -63,16 +76,47 @@ actor RepositoryPresentationCache {
             return entry.snapshot
         }.value
     }
-    func save(_ snapshot: RepositoryPresentationSnapshot, for repository: URL) async throws {
-        let file = file(for: repository), version = UUID()
-        pendingSaves[file.path] = version
-        defer { if pendingSaves[file.path] == version { pendingSaves.removeValue(forKey: file.path) } }
-        let entry = Entry(version: 1, repository: repository.standardizedFileURL.path, snapshot: snapshot)
-        // Encoding cannot hold up a project read; removals invalidate writes still being encoded.
-        let data = try await Task.detached(priority: .utility) { try JSONEncoder().encode(entry) }.value
-        guard pendingSaves[file.path] == version else { return }
+    @discardableResult
+    func save(_ snapshot: RepositoryPresentationSnapshot, for repository: URL) -> Task<Void, Error> {
+        submit { completion in
+            let file = self.file(for: repository), version = UUID()
+            self.pendingSaves[file.path] = version
+            let entry = Entry(version: 1, repository: repository.standardizedFileURL.path, snapshot: snapshot)
+            Task.detached(priority: .utility) {
+                let encoded = Result { try JSONEncoder().encode(entry) }
+                self.mutations.async {
+                    guard self.pendingSaves[file.path] == version else { completion.finish(); return }
+                    self.pendingSaves.removeValue(forKey: file.path)
+                    do {
+                        try self.write(encoded.get(), to: file)
+                        completion.finish()
+                    } catch { completion.finish(throwing: error) }
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func remove(repository: URL) -> Task<Void, Error> {
+        submit { completion in
+            let file = self.file(for: repository)
+            self.pendingSaves.removeValue(forKey: file.path)
+            do {
+                try self.removeFile(file)
+                completion.finish()
+            } catch { completion.finish(throwing: error) }
+        }
+    }
+
+    private func submit(_ mutation: @escaping @Sendable (AsyncThrowingStream<Never, Error>.Continuation) -> Void) -> Task<Void, Error> {
+        let (completion, continuation) = AsyncThrowingStream<Never, Error>.makeStream()
+        mutations.async { mutation(continuation) }
+        return Task { for try await _ in completion {} }
+    }
+
+    private func write(_ data: Data, to file: URL) throws {
         guard maximumEntries > 0, data.count <= maximumBytes else {
-            try remove(repository: repository)
+            try removeFile(file)
             return
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -88,9 +132,7 @@ actor RepositoryPresentationCache {
             count -= 1; bytes -= values.fileSize ?? 0
         }
     }
-    func remove(repository: URL) throws {
-        let file = file(for: repository)
-        pendingSaves.removeValue(forKey: file.path)
+    private func removeFile(_ file: URL) throws {
         do { try FileManager.default.removeItem(at: file) }
         catch {
             let error = error as NSError

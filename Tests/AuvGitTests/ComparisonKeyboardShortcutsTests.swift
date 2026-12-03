@@ -5,15 +5,16 @@ import XCTest
 @MainActor
 final class ComparisonKeyboardShortcutsTests: XCTestCase {
     func testRoutingUsesAssignedComparisonBindingsAndPreservesNativeEditing() throws {
+        _ = NSApplication.shared
         let name = "ComparisonKeyboardShortcutsTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let shortcuts = KeyboardShortcuts(defaults: defaults)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         let region = ComparisonKeyboardRegion.RegionView()
         window.contentView = region; region.shortcuts = shortcuts; region.standalone = true
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
         var invoked: [ShortcutCommand] = []
         region.action = { invoked.append($0); return true }
         func event(_ value: ShortcutBinding) throws -> NSEvent {
@@ -46,6 +47,7 @@ final class ComparisonKeyboardShortcutsTests: XCTestCase {
         XCTAssertNotNil(region.handle(try event(shortcuts.binding(.compareReload))))
         region.standalone = true; region.action = { _ in false }
         XCTAssertNil(region.handle(try event(shortcuts.binding(.compareReload))), "Owned but disabled comparison commands must not reach app actions")
+        XCTAssertFalse(window.isVisible)
     }
     func testTakeBlockUsesVisualSourceDirectionAndRemainsUndoable() throws {
         _ = NSApplication.shared

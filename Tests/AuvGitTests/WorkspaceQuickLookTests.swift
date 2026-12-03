@@ -281,4 +281,16 @@ final class WorkspaceQuickLookTests: XCTestCase {
             XCTAssertTrue(table is QLPreviewPanelDelegate)
         }
     }
+    func testTextPreviewWritesUnicodeNormalizationChanges() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("caf\u{e9}\n".utf8).write(to: file)
+        let document = try XCTUnwrap(WorkspaceTextPreviewDocument.open(file))
+        document.text = "cafe\u{301}\n"
+        XCTAssertTrue(document.isDirty)
+        try document.save()
+        XCTAssertEqual(try Data(contentsOf: file), Data(document.text.utf8))
+        XCTAssertFalse(document.isDirty)
+    }
+
 }

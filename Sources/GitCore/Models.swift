@@ -11,6 +11,26 @@ public struct GitFile: Identifiable, Hashable, Sendable, Codable {
     public var isUnstaged: Bool { ![" ", "!"].contains(worktreeStatus) }
     public var isConflict: Bool { indexStatus == "U" || worktreeStatus == "U" || ["AA", "DD"].contains(indexStatus + worktreeStatus) }
     public init(path: String, originalPath: String? = nil, indexStatus: String, worktreeStatus: String) { self.path = path; self.originalPath = originalPath; self.indexStatus = indexStatus; self.worktreeStatus = worktreeStatus }
+
+    static func parseStatus(_ data: Data) -> [GitFile] {
+        let records = data.split(separator: 0, omittingEmptySubsequences: false)
+        var files: [GitFile] = []
+        var index = records.startIndex
+        while index < records.endIndex {
+            let record = String(decoding: records[index], as: UTF8.self)
+            index += 1
+            guard record.utf8.count >= 3 else { continue }
+            let status = Array(record.prefix(2))
+            let path = String(record.dropFirst(3))
+            var originalPath: String?
+            if status.contains("R") || status.contains("C"), index < records.endIndex {
+                originalPath = String(decoding: records[index], as: UTF8.self)
+                index += 1
+            }
+            files.append(GitFile(path: path, originalPath: originalPath, indexStatus: String(status[0]), worktreeStatus: String(status[1])))
+        }
+        return files
+    }
 }
 public struct GitBranch: Identifiable, Hashable, Sendable, Codable {
     public var id: String { name }

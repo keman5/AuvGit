@@ -170,11 +170,10 @@ extension GitRepository {
         }
     }
     public func streamingWorktree(path: String) throws -> StreamingTextFile {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git" }) else { throw GitError("Invalid repository file path.") }
+        let parts = try RepositoryFilePath.components(path)
         var file = url
         for part in parts {
-            file.appendPathComponent(String(part))
+            file.appendPathComponent(part)
             let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
             guard attrs[.type] as? FileAttributeType != .typeSymbolicLink else { throw GitError("Paths through symbolic links cannot be streamed.") }
         }
@@ -182,42 +181,50 @@ extension GitRepository {
     }
 }
 
-public enum StreamingRevision: String, CaseIterable, Sendable { case worktree, head, index, base, ours, theirs }
-extension GitRepository {
-    private func streamingBlob(path: String, revision: StreamingRevision) async throws -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.lowercased() == ".git" }) else { throw GitError("Invalid repository file path.") }
-        let listing: GitOutput
-        if revision == .head {
-            let head = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])
-            if head.code != 0 { return nil }
-            let original = try await status().first(where: { $0.path == path })?.originalPath ?? path
-            listing = try await GitProcess.run(at: url, arguments: ["ls-tree", "-z", "HEAD", "--", original])
-        } else { listing = try await GitProcess.run(at: url, arguments: ["ls-files", "--stage", "-z", "--", path]) }
-        let stage = revision == .base ? "1" : revision == .ours ? "2" : revision == .theirs ? "3" : "0"
-        for entry in listing.data.split(separator: 0) {
-            guard let tab = entry.firstIndex(of: 9) else { continue }
-            let fields = String(decoding: entry[..<tab], as: UTF8.self).split(separator: " ")
-            guard fields.count == 3 else { continue }
-            if revision != .head && fields[2] != stage { continue }
-            guard fields[0] == "100644" || fields[0] == "100755" else { throw GitError("Only regular text blobs can be streamed.") }
-            let oid = String(revision == .head ? fields[2] : fields[1])
-            guard [40, 64].contains(oid.count), oid.allSatisfy({ $0.isHexDigit }) else { throw GitError("Invalid blob identifier.") }
-            return oid
+public enum StreamingRevision: String, CaseIterable, Sendable {
+    case worktree, head, index, base, ours, theirs
+
+    fileprivate var indexStage: RepositoryIndexStage? {
+        switch self {
+        case .index: return .index
+        case .base: return .base
+        case .ours: return .ours
+        case .theirs: return .theirs
+        case .worktree, .head: return nil
         }
-        return nil
     }
+}
+extension GitRepository {
+    private func streamableObject(_ object: RepositoryFileObject?) throws -> String? {
+        guard let object else { return nil }
+        guard object.isRegularFile else { throw GitError("Only regular text blobs can be streamed.") }
+        guard [40, 64].contains(object.oid.count), object.oid.allSatisfy(\.isHexDigit) else {
+            throw GitError("Invalid blob identifier.")
+        }
+        return object.oid
+    }
+
     public func availableStreamingRevisions(path: String) async throws -> [StreamingRevision] {
+        try RepositoryFilePath.components(path)
+        let sources = try await comparisonSources(path: path)
         var revisions: [StreamingRevision] = []
         if (try? streamingWorktree(path: path)) != nil { revisions.append(.worktree) }
-        for revision in [StreamingRevision.head, .index, .base, .ours, .theirs] {
-            if try await streamingBlob(path: path, revision: revision) != nil { revisions.append(revision) }
+        if try streamableObject(sources.head) != nil { revisions.append(.head) }
+        for revision in StreamingRevision.allCases {
+            if let stage = revision.indexStage, try streamableObject(sources.index[stage]) != nil { revisions.append(revision) }
         }
         return revisions
     }
     public func streamingContent(path: String, revision: StreamingRevision) async throws -> StreamingTextFile {
         if revision == .worktree { return try streamingWorktree(path: path) }
-        guard let oid = try await streamingBlob(path: path, revision: revision) else { throw GitError("This revision has no file content.") }
+        try RepositoryFilePath.components(path)
+        let object: RepositoryFileObject?
+        if let stage = revision.indexStage {
+            object = try await indexFileObjects(path: path)[stage]
+        } else {
+            object = try await headFileObject(path: path).object
+        }
+        guard let oid = try streamableObject(object) else { throw GitError("This revision has no file content.") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-stream-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {

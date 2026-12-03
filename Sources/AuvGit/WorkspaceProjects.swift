@@ -61,6 +61,7 @@ final class WorkspaceProjects: ObservableObject {
         let shouldActivate = active === source
         source.flushSession()
         if shouldActivate {
+            if target !== source { source.cancelBranchSwitchPreparation() }
             residentOrder.removeAll { $0 == target.sessionIdentity }; residentOrder.append(target.sessionIdentity)
             residentOrder = Array(residentOrder.suffix(3))
             residentSessionIDs = Set(residentOrder)
@@ -69,8 +70,7 @@ final class WorkspaceProjects: ObservableObject {
         // An operation owns this session until completion; selecting it must not
         // refresh, cancel, or replace the repository captured by that operation.
         if target.isBusy { return Task {} }
-        target.recentPaths = source.recentPaths
-        target.openRepositories = Array(Set(source.openRepositories + [path])).sorted()
+        if target !== source { target.openRepositories = Array(Set(target.openRepositories + source.openRepositories)).sorted() }
         return target.requestOpenInSession(url, promptsIfUnavailable: promptsIfUnavailable)
     }
 
@@ -78,14 +78,6 @@ final class WorkspaceProjects: ObservableObject {
         sessions.contains { $0.repositoryURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path && $0.isBusy }
     }
 
-    func synchronizeProjectList(from source: RepositoryStore) {
-        for store in sessions where store !== source {
-            if store.recentPaths != source.recentPaths { store.recentPaths = source.recentPaths }
-        }
-        if sessions.first?.persistsWorkspaceSession == true {
-            UserDefaults.standard.set(source.recentPaths, forKey: "recentRepositories")
-        }
-    }
 }
 
 /// Keep background views alive too: authentication and task controllers belong

@@ -18,7 +18,8 @@ public enum L10n {
     public static let resourceBundle: Bundle = {
         Bundle.main.url(forResource: "AuvGit_AuvGitLocalization", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? Bundle.module
     }()
-    private static let localizedBundles: [String: Bundle] = Dictionary(uniqueKeysWithValues: ["en", "zh-Hans", "zh-Hant", "ja"].compactMap { code in
+    private static let localizedBundles: [String: Bundle] = Dictionary(uniqueKeysWithValues: AppLanguage.allCases.filter { $0 != .system }.compactMap { language in
+        let code = language.rawValue
         let path = resourceBundle.path(forResource: code, ofType: "lproj")
             ?? resourceBundle.path(forResource: code.lowercased(), ofType: "lproj")
         guard let path, let bundle = Bundle(path: path) else { return nil }

@@ -1,5 +1,7 @@
 # 开发约定
 
+跨模块改动先查阅 [架构地图](architecture/README.md)。运行 `scripts/build.sh --check-architecture` 检查 SwiftPM 目标依赖、GitCore 与本地化的框架导入、插件前后端的显式相对导入，以及构建测试预设的分发。CI 使用同一个入口，并通过 `scripts/build.sh --test-core-contracts` 运行 GitCore 和本地化测试。
+
 ## 组件测试必须在后台运行
 
 组件测试默认在后台执行，不得干扰用户正在使用的前台应用。此约定适用于开发者、AI agent、测试脚本和原生 AppKit／SwiftUI 组件测试。

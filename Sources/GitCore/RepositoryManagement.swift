@@ -119,8 +119,8 @@ final class HTTPSCredentialLease {
 }
 
 public extension GitRepository {
-    static func initialize(at directory: URL) async throws -> GitRepository {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    static func initialize(at directory: URL, createDirectory: Bool = true) async throws -> GitRepository {
+        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         _ = try await GitProcess.run(at: directory, arguments: ["init"])
         return try await open(directory)
     }
@@ -141,7 +141,7 @@ public extension GitRepository {
                   let endpoint = RemoteEndpoint.parse(source), endpoint.transport == .ssh else {
                 throw GitError("SSH credentials require an SSH clone URL.")
             }
-            sshLease = try NetworkCredentialLease(endpoint: endpoint, credential: sshCredential)
+            sshLease = try NetworkCredentialLease(endpoint: endpoint, credential: sshCredential, workingDirectory: destination.deletingLastPathComponent())
         } else { sshLease = nil }
         defer { sshLease?.remove() }
         let authentication = sshLease?.gitArguments ?? lease?.gitArguments ?? NetworkAuthentication.arguments
@@ -201,6 +201,12 @@ public extension GitRepository {
         if !FileManager.default.fileExists(atPath: active.path), let directory = try? await rebaseToolsDirectory() { try? FileManager.default.removeItem(at: directory) }
     }
     func renameStash(reference: String, message: String) async throws -> String {
+        try await renameStash(reference: reference, expectedHash: nil, message: message)
+    }
+    func renameStash(_ selected: GitStash, message: String) async throws -> String {
+        try await renameStash(reference: selected.ref, expectedHash: selected.hash, message: message)
+    }
+    private func renameStash(reference: String, expectedHash: String?, message: String) async throws -> String {
         guard !message.isEmpty, !message.contains("\0"), !message.contains("\n"), !message.contains("\r"), reference.hasPrefix("stash@{"), reference.hasSuffix("}"), let index = Int(reference.dropFirst(7).dropLast()), index >= 0 else { throw GitError("Invalid stash reference or message") }
         let refPath = try await workflowRead(["rev-parse", "--git-path", "refs/stash"]).trimmingCharacters(in: .newlines)
         let logPath = try await workflowRead(["rev-parse", "--git-path", "logs/refs/stash"]).trimmingCharacters(in: .newlines)
@@ -213,9 +219,14 @@ public extension GitRepository {
         let data = try Data(contentsOf: log)
         guard let text = String(data: data, encoding: .utf8) else { throw GitError("Stash reflog is not UTF-8") }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        guard index < lines.count else { throw GitError("Unknown stash reference") }
+        let changed = "Stash selection changed. Refresh and select the stashes again."
+        guard index < lines.count else { throw GitError(expectedHash == nil ? "Unknown stash reference" : changed) }
         let position = lines.count - 1 - index
         guard let tab = lines[position].firstIndex(of: "\t") else { throw GitError("Invalid stash reflog") }
+        if let expectedHash {
+            let fields = lines[position][..<tab].split(separator: " ", maxSplits: 2)
+            guard fields.count == 3, fields[1] == expectedHash else { throw GitError(changed) }
+        }
         guard String(lines[position][lines[position].index(after: tab)...]) != message else { return "" }
         lines[position] = String(lines[position][...tab]) + message
         // Only a reflog message changes: OIDs, order, identity and timestamps stay intact.
@@ -253,7 +264,7 @@ public extension GitRepository {
         case .tags: args = ["tag", "-n99"]
         case .tagDelete: try name(first); args = ["tag", "-d", "--", first]
         case .annotatedTag: try name(first); args = ["tag", "-a", first, "-m", second]
-        case .aheadBehind: args = ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]
+        case .aheadBehind: return try await upstreamDivergenceOutput()
         case .pushPreview: args = ["push", "--dry-run", "--porcelain"]
         case .forcePush: args = ["push", "--force-with-lease"]
         case .merge: args = ["merge", "--no-edit", try await workflowRevision(first)]

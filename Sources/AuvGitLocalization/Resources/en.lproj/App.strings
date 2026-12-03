@@ -36,3 +36,5 @@
 
 "%@ cancelled" = "%@ cancelled";
 "%@ failed" = "%@ failed";
+
+"Choose a project folder" = "Choose a project folder";

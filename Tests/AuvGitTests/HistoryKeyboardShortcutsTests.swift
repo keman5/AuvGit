@@ -6,6 +6,7 @@ import GitCore
 @MainActor
 final class HistoryKeyboardShortcutsTests: XCTestCase {
     func testEmbeddedHistoryLeavesFileShortcutsToTheFocusedTable() throws {
+        _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -17,7 +18,6 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         let scroll = NSScrollView(frame: NSRect(x: 250, y: 0, width: 200, height: 300))
         scroll.documentView = files
         window.contentView!.addSubview(scroll)
-        window.orderFront(nil)
         XCTAssertTrue(window.makeFirstResponder(files))
         var calls = 0
         region.action = { _ in calls += 1 }; region.find = { calls += 1 }; region.showChanges = { calls += 1 }
@@ -33,6 +33,7 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
             XCTAssertNil(region.handle(event))
         }
         XCTAssertEqual(calls, 3)
+        XCTAssertFalse(window.isVisible)
     }
     func testGraphNavigationUsesRelationshipsRatherThanAdjacentRows() {
         func commit(_ hash: String, _ parents: [String]) -> GitCommit {
@@ -46,7 +47,10 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         XCTAssertNil(HistoryCommitNavigation.target(commits: commits, selection: nil, child: true))
     }
     func testWindowCommandsPreserveNativeEditingAndModalScope() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        _ = NSApplication.shared
+        let window = ShortcutTestWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         let content = try XCTUnwrap(window.contentView)
         let region = HistoryKeyboardRegion.RegionView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
         let table = NSTableView(frame: region.frame)
@@ -67,8 +71,6 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         func key(_ value: String, _ modifiers: NSEvent.ModifierFlags = .command) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false, keyCode: 0))
         }
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
         XCTAssertTrue(window.makeFirstResponder(table))
         XCTAssertTrue(window.firstResponder === table)
         XCTAssertFalse(table.visibleRect.isEmpty)
@@ -139,11 +141,10 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         XCTAssertNotNil(region.handle(try key("\r", [])))
         XCTAssertTrue(window.makeFirstResponder(table))
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        window.beginSheet(sheet)
-        XCTAssertNotNil(window.attachedSheet)
+        window.simulatedSheet = sheet
         XCTAssertNotNil(region.handle(try key(String(UnicodeScalar(NSF8FunctionKey)!), [.shift, .option])))
         XCTAssertEqual(actions.count, 14)
-        window.endSheet(sheet)
+        window.simulatedSheet = nil
         let comparison = ReadOnlyDiffTextView(frame: region.frame)
         content.addSubview(comparison)
         XCTAssertTrue(window.makeFirstResponder(comparison))
@@ -187,5 +188,6 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(editor))
         XCTAssertNotNil(region.handle(try key("c")))
         XCTAssertEqual(actions.count, count + 2)
+        XCTAssertFalse(window.isVisible)
     }
 }

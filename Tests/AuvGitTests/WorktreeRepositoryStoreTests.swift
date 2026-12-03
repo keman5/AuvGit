@@ -19,17 +19,24 @@ final class WorktreeRepositoryStoreTests: XCTestCase {
         _ = try await GitProcess.run(at: main, arguments: ["worktree", "add", "-b", "feature/topic", linked.path])
         let store = RepositoryStore(persistsSession: false)
         store.openRepositories = []
-        store.recentPaths = []
+        store.sidebarState.recentPaths = []
         defer { store.closeTransientSession() }
 
         await store.open(main)
 
         XCTAssertTrue(try XCTUnwrap(store.repositoryURL).path.hasSuffix("/main repository"))
         XCTAssertEqual(store.openRepositories.count, 2)
-        XCTAssertEqual(store.recentPaths.count, 2)
+        XCTAssertEqual(store.sidebarState.recentPaths.count, 2)
         for expected in [main, linked] {
-            XCTAssertTrue(store.openRepositories.contains { RepositoryStore.sameRepositoryLocation(URL(fileURLWithPath: $0), expected) })
-            XCTAssertTrue(store.recentPaths.contains { RepositoryStore.sameRepositoryLocation(URL(fileURLWithPath: $0), expected) })
+            XCTAssertTrue(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
+            XCTAssertTrue(store.sidebarState.recentPaths.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), expected) })
         }
+
+        let newer = parent.appendingPathComponent("new worktree")
+        _ = try await GitProcess.run(at: main, arguments: ["worktree", "add", "-b", "feature/new", newer.path])
+        await store.open(main)
+        XCTAssertEqual(store.openRepositories.count, 3)
+        XCTAssertTrue(store.openRepositories.contains { RepositoryLocation.matches(URL(fileURLWithPath: $0), newer) })
+        XCTAssertTrue(RepositoryLocation.matches(try XCTUnwrap(store.repositoryURL), main))
     }
 }

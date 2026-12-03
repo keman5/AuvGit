@@ -6,7 +6,7 @@ func sidebarRefinementText(_ key: String, _ arguments: CVarArg...) -> String {
     L10n.text(key, table: "SidebarRefinement", arguments: arguments)
 }
 
-enum SidebarAction { case openRepository, revealRepository, removeRecent, checkout, checkoutRemote, createLocalBranch, createBranchFromLocal, history, rename, delete, deleteRemote, fetchRemoteBranches, pullRemote, copy, stashShow, stashApply, stashApplyImmediately, stashDrop, merge, stopTracking, setTracking }
+enum SidebarAction { case openRepository, revealRepository, removeRecent, checkout, checkoutRemote, createLocalBranch, createBranchFromLocal, history, rename, delete, deleteRemote, fetchRemoteBranches, pullRemote, copy, stashShow, stashApply, stashDrop, merge, stopTracking, setTracking }
 
 /// A retained project's outgoing row selection must not survive reactivation.
 /// Ordinary refreshes keep modifier selections and their range anchor intact.
@@ -79,12 +79,13 @@ private struct RepositoryRowButtonStyle: ButtonStyle {
 
 struct RepositorySidebar: View {
     @ObservedObject var store: RepositoryStore
+    @ObservedObject private var sidebarState: RepositorySidebarState
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
-    @State private var renameStash: String?
+    @State private var renameStash: (repository: GitRepository, stash: GitStash)?
     @State private var stashName = ""
-    @State private var originalStashName = ""
     @State private var rebaseReference: String?
     let onAction: (SidebarAction, String) -> Void
+    let onApplyStash: (GitStash, Bool) -> Void
     var onDropStashes: (([GitStash]) -> Void)? = nil
     var repositoryFocusRequest: UUID? = nil
     var branchFocus: WorkspaceFileFocus? = nil
@@ -95,6 +96,21 @@ struct RepositorySidebar: View {
     @State private var contextTarget: RepositoryContextTarget?
     @AppStorage("sidebar.localBranchesExpanded") private var localBranchesExpanded = true
     @AppStorage("sidebar.stashesExpanded") private var stashesExpanded = true
+
+    init(store: RepositoryStore, onAction: @escaping (SidebarAction, String) -> Void,
+         onApplyStash: @escaping (GitStash, Bool) -> Void = { _, _ in },
+         onDropStashes: (([GitStash]) -> Void)? = nil, repositoryFocusRequest: UUID? = nil,
+         branchFocus: WorkspaceFileFocus? = nil, isActiveProject: Bool = true) {
+        self.store = store
+        sidebarState = store.sidebarState
+        self.onAction = onAction
+        self.onApplyStash = onApplyStash
+        self.onDropStashes = onDropStashes
+        self.repositoryFocusRequest = repositoryFocusRequest
+        self.branchFocus = branchFocus
+        self.isActiveProject = isActiveProject
+    }
+
     var body: some View {
         RepositorySidebarSplit(repositories: repositoryPane, branches: branchPane,
                                repositoryViewport: store.workspaceProjects?.repositoryListViewport,
@@ -113,9 +129,11 @@ struct RepositorySidebar: View {
                 HStack {
                     DialogButton(workflowText("Cancel"), role: .cancel) { renameStash = nil }
                     DialogButton(shortcutText("Rename Stash"), prominent: true) {
-                        guard let reference = renameStash else { return }; let name = stashName; renameStash = nil
-                        guard name != originalStashName else { return }
-                        store.operation(shortcutText("Rename Stash")) { _ = try await $0.renameStash(reference: reference, message: name) }
+                        guard let target = renameStash else { return }
+                        renameStash = nil
+                        let name = stashName
+                        guard store.repository === target.repository, name != target.stash.subject else { return }
+                        store.operation(shortcutText("Rename Stash")) { _ = try await $0.renameStash(target.stash, message: name) }
                     }.disabled(stashName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
             }.padding(24).frame(width: 360)
@@ -134,11 +152,11 @@ struct RepositorySidebar: View {
                 ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(store.recentPaths, id: \.self) { path in repositoryRow(path) }
+                        ForEach(sidebarState.recentPaths, id: \.self) { path in repositoryRow(path) }
                     }.padding(.horizontal, 6)
                 }.font(.system(size: 12))
                     .onChange(of: repositoryFocusRequest) { _, _ in
-                        guard let path = store.highlightedRepositoryPath ?? store.recentPaths.first else { return }
+                        guard let path = store.highlightedRepositoryPath ?? sidebarState.recentPaths.first else { return }
                         proxy.scrollTo(path)
                         DispatchQueue.main.async { focusedRepository = path }
                     }
@@ -152,12 +170,12 @@ struct RepositorySidebar: View {
                 }
             }.frame(minHeight: 130, idealHeight: 300)
             .onChange(of: store.highlightedRepositoryPath) { _, path in
-                repositorySelection.synchronize(primary: path, orderedIDs: store.recentPaths, reactivating: false)
+                repositorySelection.synchronize(primary: path, orderedIDs: sidebarState.recentPaths, reactivating: false)
             }
             .onChange(of: isActiveProject, initial: true) { _, active in
                 guard active else { return }
                 repositorySelection.synchronize(primary: store.highlightedRepositoryPath,
-                                                orderedIDs: store.recentPaths, reactivating: true)
+                                                orderedIDs: sidebarState.recentPaths, reactivating: true)
             }
     }
     private var branchPane: some View {
@@ -170,16 +188,16 @@ struct RepositorySidebar: View {
                 NativeBranchTable(branches: store.branches, remoteNames: store.remoteNames, stashes: store.stashes,
                     repositoryPath: store.repositoryURL?.path, repositoryIdentity: store.repository.map { ObjectIdentifier($0) }, currentBranch: store.branch, isBusy: store.isBusy,
                     localExpanded: $localBranchesExpanded, stashesExpanded: $stashesExpanded, selection: $branchSelection,
-                    onAction: onAction, onRenameStash: prepareStashRename, onShortcut: handleShortcut, onDropStashes: onDropStashes)
+                    onAction: onAction, onRenameStash: prepareStashRename, onShortcut: handleShortcut, onApplyStash: onApplyStash, onDropStashes: onDropStashes)
                     .background { if let branchFocus { WorkspaceFileFocusRegion(focus: branchFocus).allowsHitTesting(false).accessibilityHidden(true) } }
             }.frame(minHeight: 170)
                 .overlay(alignment: .top) { Rectangle().fill(AuvGitStyle.border).frame(height: 0.5) }
     }
 
-    private func prepareStashRename(_ reference: String) {
-        stashName = store.stashes.first { $0.ref == reference }?.subject ?? ""
-        originalStashName = stashName
-        renameStash = reference
+    private func prepareStashRename(_ stash: GitStash) {
+        guard let repository = store.repository else { return }
+        stashName = stash.subject
+        renameStash = (repository, stash)
     }
     private func handleShortcut(_ event: NSEvent) -> Bool {
         guard let item = branchSelection, let separator = item.firstIndex(of: ":") else { return false }
@@ -191,8 +209,9 @@ struct RepositorySidebar: View {
         guard !store.isBusy else { return false }
         func matches(_ command: ShortcutCommand) -> Bool { shortcuts.binding(command).matches(event) }
         if item.hasPrefix("stash:") {
-            if matches(.renameStash) { prepareStashRename(target); return true }
-            if matches(.applyStash) { onAction(.stashApply, target); return true }
+            guard let stash = store.stashes.first(where: { $0.ref == target }) else { return false }
+            if matches(.renameStash) { prepareStashRename(stash); return true }
+            if matches(.applyStash) { onApplyStash(stash, true); return true }
             if matches(.viewLog) || matches(.showChanges) { onAction(.stashShow, target); return true }
         } else {
             let reference = (item.hasPrefix("remote:") ? "refs/remotes/" : "refs/heads/") + target
@@ -211,8 +230,8 @@ struct RepositorySidebar: View {
             .fixedSize().help(help).accessibilityLabel(help)
     }
     private func repositoryRow(_ path: String) -> some View {
-        let active = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: store.recentPaths).contains(path)
-        let sync = store.repositorySyncStates[path]
+        let active = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: sidebarState.recentPaths).contains(path)
+        let sync = sidebarState.syncStates[path]
         let ahead = sync?.ahead ?? 0, behind = sync?.behind ?? 0, conflicts = sync?.conflicts ?? 0
         let hasPush = ahead > 0, hasPull = behind > 0, hasConflict = conflicts > 0
         let symbol = hasConflict ? "exclamationmark.triangle.fill" : hasPush && hasPull ? "arrow.up.arrow.down.circle" : hasPull ? "arrow.down.circle" : hasPush ? "arrow.up.circle" : "folder"
@@ -220,7 +239,7 @@ struct RepositorySidebar: View {
         return Button {
             let flags = NSEvent.modifierFlags
             repositorySelection.click(path, current: store.highlightedRepositoryPath,
-                                      shift: flags.contains(.shift), command: flags.contains(.command), orderedIDs: store.recentPaths)
+                                      shift: flags.contains(.shift), command: flags.contains(.command), orderedIDs: sidebarState.recentPaths)
             if !flags.contains(.shift), !flags.contains(.command), store.canOpenRepository { onAction(.openRepository, path) }
         } label: {
             HStack(spacing: 6) {
@@ -238,7 +257,7 @@ struct RepositorySidebar: View {
                 if hasPush {
                     syncBadge("↑", count: ahead, help: sidebarRefinementText("push", ahead))
                 }
-                if let count = store.repositoryChangeCounts[path], count > 0 {
+                if let count = sidebarState.changeCounts[path], count > 0 {
                     Text(String(count)).font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background((active ? Color.white : Color.secondary).opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
@@ -250,8 +269,8 @@ struct RepositorySidebar: View {
             .focusable().focused($focusedRepository, equals: path).id(path)
             .onKeyPress("c", phases: .down) { press in
                 guard press.modifiers == .command else { return .ignored }
-                let selected = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: store.recentPaths)
-                let paths = store.recentPaths.filter { selected.contains($0) }
+                let selected = repositorySelection.selected(primary: store.highlightedRepositoryPath, orderedIDs: sidebarState.recentPaths)
+                let paths = sidebarState.recentPaths.filter { selected.contains($0) }
                 onAction(.copy, paths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n"))
                 return .handled
             }

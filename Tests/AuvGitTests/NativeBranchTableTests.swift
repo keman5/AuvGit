@@ -151,6 +151,38 @@ final class NativeBranchTableTests: XCTestCase {
         coordinator.performMenuAction(batch)
         XCTAssertEqual(received.count, 2)
     }
+    func testBranchMenuCopyKeepsCapturedNamesAndRejectsAnotherRepository() throws {
+        let app = NSApplication.shared
+        let view = pane()
+        let coordinator = view.makeCoordinator()
+        let board = NSPasteboard.withUniqueName()
+        coordinator.pasteboard = board
+        let table = NSTableView()
+        table.allowsMultipleSelection = true
+        table.addTableColumn(NSTableColumn(identifier: .init("branch")))
+        table.dataSource = coordinator
+        coordinator.table = table
+        coordinator.update(view)
+        let branch = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "branch:main" })
+        let stash = try XCTUnwrap(coordinator.rows.firstIndex { $0.id.hasPrefix("stash:") })
+        let expected = [branch, stash].sorted().map { index in
+            index == branch ? "main" : coordinator.rows[index].title
+        }.joined(separator: "\n")
+        table.selectRowIndexes(IndexSet([branch, stash]), byExtendingSelection: false)
+        let menu = try XCTUnwrap(coordinator.menu(row: branch))
+        let copy = try XCTUnwrap(menu.item(withTitle: interactionText("Copy Name")))
+        let action = try XCTUnwrap(copy.action)
+        table.selectRowIndexes(IndexSet(integer: branch), byExtendingSelection: false)
+        XCTAssertTrue(app.sendAction(action, to: copy.target, from: copy))
+        XCTAssertEqual(board.string(forType: .string), expected)
+
+        board.clearContents()
+        coordinator.update(pane(path: "/another"))
+        table.selectRowIndexes(IndexSet([branch, stash]), byExtendingSelection: false)
+        XCTAssertTrue(app.sendAction(action, to: copy.target, from: copy))
+        XCTAssertNil(board.string(forType: .string))
+    }
+
     func testSelectedStashKeepsWhiteTextWhenAppKitRemovesEmphasis() throws {
         let parent = pane()
         let coordinator = parent.makeCoordinator()
@@ -232,17 +264,55 @@ final class NativeBranchTableTests: XCTestCase {
     }
 
     func testDoubleClickAppliesClickedStashImmediatelyAndDoesNothingWhileBusy() throws {
-        var received: [(SidebarAction, String)] = []
-        let view = pane(action: { received.append(($0, $1)) })
+        var received: [(GitStash, Bool)] = []
+        var view = pane()
+        view.onApplyStash = { received.append(($0, $1)) }
         let coordinator = view.makeCoordinator(); coordinator.update(view)
         let index = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "stash:stash@{0}" })
         coordinator.activate(row: index)
         XCTAssertEqual(received.count, 1)
-        XCTAssertEqual(received.first?.0, .stashApplyImmediately)
-        XCTAssertEqual(received.first?.1, "stash@{0}")
-        coordinator.update(pane(busy: true, action: { received.append(($0, $1)) }))
+        XCTAssertEqual(received.first?.0, view.stashes.first)
+        XCTAssertEqual(received.first?.1, false)
+        var busy = pane(busy: true)
+        busy.onApplyStash = view.onApplyStash
+        coordinator.update(busy)
         coordinator.activate(row: index)
         XCTAssertEqual(received.count, 1)
+    }
+
+    func testStashMenuRejectsAnotherObjectAtTheCapturedReference() throws {
+        let original = GitStash(ref: "stash@{0}", subject: "Original", hash: "first")
+        let replacement = GitStash(ref: original.ref, subject: "Replacement", hash: "second")
+        var applied: [(GitStash, Bool)] = []
+        var renamed: [GitStash] = []
+        func view(_ stash: GitStash) -> NativeBranchTable {
+            NativeBranchTable(branches: [], stashes: [stash], repositoryPath: "/fixture",
+                currentBranch: "main", isBusy: false, localExpanded: .constant(true),
+                stashesExpanded: .constant(true), selection: .constant(nil), onAction: { _, _ in },
+                onRenameStash: { renamed.append($0) }, onShortcut: { _ in false },
+                onApplyStash: { applied.append(($0, $1)) })
+        }
+        let coordinator = view(original).makeCoordinator()
+        coordinator.update(view(original))
+        let row = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "stash:stash@{0}" })
+        let items = try XCTUnwrap(coordinator.menu(row: row)).items
+        let apply = try XCTUnwrap(items.first {
+            ($0.representedObject as? NativeBranchTable.Coordinator.MenuAction)?.action == .stashApply
+        })
+        let rename = try XCTUnwrap(items.first {
+            ($0.representedObject as? NativeBranchTable.Coordinator.MenuAction)?.renameStash == true
+        })
+        coordinator.performMenuAction(apply)
+        coordinator.performMenuAction(rename)
+        XCTAssertEqual(applied.map { $0.0 }, [original])
+        XCTAssertEqual(applied.first?.1, true)
+        XCTAssertEqual(renamed, [original])
+
+        coordinator.update(view(replacement))
+        coordinator.performMenuAction(apply)
+        coordinator.performMenuAction(rename)
+        XCTAssertEqual(applied.count, 1)
+        XCTAssertEqual(renamed.count, 1)
     }
     func testLocalBranchCreationTargetsClickedBranchAndIsDisabledWhileBusy() throws {
         var received: String?

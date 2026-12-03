@@ -5,6 +5,7 @@ export async function projectFixture(directory, projects) {
   const file = path.join(directory, 'codex-fixture');
   await writeFile(file, '#!' + process.execPath + '\n' + `
 const {createInterface}=require('node:readline');
+if (process.argv.slice(2).join(' ') !== 'app-server') process.exit(2);
 const pages=${JSON.stringify(projects)};
 createInterface({input:process.stdin}).on('line',line=>{
  const req=JSON.parse(line); if(req.id===undefined)return;

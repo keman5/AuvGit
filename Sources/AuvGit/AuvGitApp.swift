@@ -4,13 +4,6 @@ import Combine
 import GitCore
 import AuvGitLocalization
 
-// Routine command completions update the log window without invalidating the entire workspace.
-@MainActor
-final class RepositoryCommandRecords: ObservableObject {
-    @Published var reads: [GitCommandRecord] = []
-    @Published var userCommands: [GitCommandRecord] = []
-}
-
 @main
 struct AuvGitApp: App {
     private let brandMigration: Void = AppBrandMigration.migrate()
@@ -77,97 +70,66 @@ struct AuvGitApp: App {
 @MainActor
 final class RepositoryStore: ObservableObject {
     let sessionIdentity = UUID()
+    let sidebarState: RepositorySidebarState
+    let conflictEdits = WorkspaceConflictEdits()
     weak var workspaceProjects: WorkspaceProjects?
     var persistsWorkspaceSession: Bool { persistsSession }
     func makeWorkspaceProjectStore() -> RepositoryStore {
-        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: .shared)
+        let store = RepositoryStore(persistsSession: false, followsCurrentBranch: true, presentationCache: .shared, sidebarState: sidebarState)
         let owner = workspaceProjects?.sessions.first ?? self
         store.session = owner.session
         store.historyMemoryCache = owner.historyMemoryCache
-        store.recentPaths = recentPaths
         store.openRepositories = openRepositories
-        store.repositoryGroups = repositoryGroups
-        store.repositoryChangeCounts = owner.repositoryChangeCounts
-        store.repositorySyncStates = owner.repositorySyncStates
         return store
     }
     lazy var creationOperation = RepositoryCreationOperation(store: self)
 
-    private struct HistoryMemorySnapshot {
-        let files: [GitFile]
-        let filesGeneration: UUID
-        let branches: [GitBranch]
-        var remoteNames: [String] = []
-        let branch: String
-        let stashes: [GitStash]
-        let observedState: RepositoryChangeState?
-        let historyState: String?
-        let mainHistoryHead: String?
-        let historyScope: [String]?
-        let commits: [GitCommit]
-        var incomingCommits: [GitCommit] = []
-        var hasMoreIncoming = true
-        let loadedCount: Int
-        let hasMore: Bool
-        let localUnpushedCommitHashes: Set<String>?
-        let viewState: RepositoryViewState
-        let commitFiles: [GitCommitFile]
-        let diffText: String
-        let staticPreview: FileComparisonSnapshot?
-        let conflictPreview: FileComparisonSnapshot?
-        let diffIdentity: String?
-        let diffFilename: String?
-        let diffLeft: String?
-        let diffRight: String?
-        let diffTitle: String
-        let diffArguments: [String]
-        let retainedBytes: Int
-        var workspaceStatusFailure: String? = nil
-    }
-
     @Published var repository: GitRepository? {
-        didSet { if oldValue !== repository { repositoryOperation = nil; recreatableConflicts = []; historySelectionTask?.cancel(); historySelectionVersion = UUID(); selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil; detailTask?.cancel(); diffTask?.cancel(); detailVersion = UUID(); diffVersion = UUID() } }
+        didSet {
+            if oldValue !== repository {
+                repositoryOperation = nil; recreatableConflicts = []
+                historySelectionTask?.cancel(); historySelectionVersion = UUID()
+                selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil
+                detailTask?.cancel(); diffTask?.cancel()
+                detailVersion = UUID(); diffVersion = UUID(); historyFileDetails = nil
+                loadedHistoryPageSource = nil
+            }
+        }
     }
     @Published var recreatableConflicts: Set<String> = []
     @Published var repositoryOperation: RepositoryOperationState?
     @Published var repositoryURL: URL?
     @Published var openRepositories: [String] = []
-    @Published var repositoryGroups = UserDefaults.standard.dictionary(forKey: "repositoryGroups") as? [String: String] ?? [:]
     private let persistsSession: Bool
     let commitHistory: CommitMessageHistory
     private var accessedURL: URL?
-    private var fileObserver: RepositoryFileObserver?
-    private var filesystemRefresh: Task<Void, Never>?
-    private var filesystemRefreshing = false
-    private var filesystemPending = false
-    private var pendingFilesystemChanges = RepositoryFileObserver.Changes()
-    private var observedMetadataDirectories: [String] = []
+    var branchSwitchPreparation: Task<Void, Never>?
+    private let fileRefresh = RepositoryFileRefresh()
     private var automaticRefreshTask: Task<Void, Never>?
     private var automaticRefreshWorktreeOnly = false
     private var automaticRefreshVersion = UUID()
     private(set) var applicationActive = true
-    private var lastAutomaticRefresh = Date.distantPast
     private var activationTask: Task<Void, Never>?
     private var activationVersion = UUID()
-    private let sessionKey = "repositorySession.v1"
     private var session = RepositorySession()
+    private var sessionPersistence = RepositorySessionPersistence()
     private var sessionObserver: AnyCancellable?
     private var commandObserver: AnyCancellable?
     private var failureObserver: AnyCancellable?
-    private var lastSavedSession: Data?
-    private var lastPersistedSession: RepositorySession?
     private let sessionSaveRequests = PassthroughSubject<Void, Never>()
-    private(set) var sessionEncodingCount = 0
+    var sessionEncodingCount: Int { sessionPersistence.encodingCount }
     var isRestoringViewState = false
     let followsCurrentBranch: Bool
     private let usesCheckedHistoryScope: Bool
     private let presentationCache: RepositoryPresentationCache?
     private var lastMainHistoryHead: String?
     init(persistsSession: Bool = true, followsCurrentBranch: Bool? = nil, usesCheckedHistoryScope: Bool = false,
-         commitHistoryDefaults: UserDefaults = .standard, presentationCache: RepositoryPresentationCache? = nil) {
+         commitHistoryDefaults: UserDefaults = .standard, presentationCache: RepositoryPresentationCache? = nil,
+         sidebarState: RepositorySidebarState? = nil) {
         self.persistsSession = persistsSession
         self.presentationCache = presentationCache ?? (persistsSession ? .shared : nil)
         self.commitHistory = CommitMessageHistory(defaults: commitHistoryDefaults)
+        self.sidebarState = sidebarState ?? RepositorySidebarState(persistsRecents: persistsSession)
         self.followsCurrentBranch = followsCurrentBranch ?? persistsSession
         self.usesCheckedHistoryScope = usesCheckedHistoryScope
         Self.stores.add(self)
@@ -180,41 +142,30 @@ final class RepositoryStore: ObservableObject {
                 guard let self, let event = notification.object as? OperationFailure.Event,
                       event.repository.map({ $0 == self.repositoryURL }) ?? self.persistsSession else { return }
                 self.report(GitError(event.message))
-                if !self.commandLog.prefix(3).contains(where: { $0.error == event.message }) {
-                    self.commandLog.insert(GitCommandLog.applicationFailure(directory: event.repository ?? self.repositoryURL, message: event.message), at: 0)
-                    if self.commandLog.count > 300 { self.commandLog.removeLast() }
-                }
+                self.commandRecords.recordApplicationFailure(directory: event.repository ?? self.repositoryURL, message: event.message)
             }
         commandObserver = NotificationCenter.default.publisher(for: GitCommandLog.notification)
             .receive(on: RunLoop.main).sink { [weak self] notification in
                 guard let self, let record = notification.object as? GitCommandRecord,
                       self.repositoryURL == nil || self.repositoryURL?.path == record.directory || self.openingRepositoryPath == record.directory || (record.userInitiated && record.operationID == self.currentUserOperationID) else { return }
-                if record.userInitiated {
-                    self.userCommandLog.insert(record, at: 0)
-                    if self.userCommandLog.count > 1000 { self.userCommandLog.removeLast(self.userCommandLog.count - 1000) }
-                    return
-                }
-                self.commandLog.insert(record, at: 0)
-                if self.commandLog.count > 300 { self.commandLog.removeLast(self.commandLog.count - 300) }
+                self.commandRecords.record(record)
             }
         guard persistsSession else { return }
-        let recovery = RepositorySession.recover(primary: UserDefaults.standard.data(forKey: sessionKey), backup: UserDefaults.standard.data(forKey: sessionKey + ".backup"))
-        session = recovery.session; openRepositories = AuvGitPreferences.restoreRepositories ? session.openRepositories : []; lastSavedSession = recovery.source
-        lastPersistedSession = recovery.source == nil ? nil : recovery.session
-        if let corrupt = recovery.corruptPrimary { UserDefaults.standard.set(corrupt, forKey: sessionKey + ".corrupt") }
+        session = sessionPersistence.restore()
+        openRepositories = AuvGitPreferences.restoreRepositories ? session.openRepositories : []
         sessionObserver = Publishers.Merge(sessionChanges, sessionSaveRequests.eraseToAnyPublisher())
             .debounce(for: .milliseconds(500), scheduler: RunLoop.main).sink { [weak self] _ in self?.flushSession() }
     }
     /// A Log window owns this transient store, not the main workspace session.
     func closeTransientSession() {
         guard !persistsSession else { return }
+        cancelBranchSwitchPreparation()
         cancelAutomaticRefresh()
         projectPreparationTask?.cancel(); projectPreparationTask = nil
         recentSyncTask?.cancel(); recentSyncTask = nil
         activationTask?.cancel(); activationTask = nil
         openingTask?.cancel(); openingTask = nil; openingVersion = UUID()
-        fileObserver = nil
-        filesystemRefresh?.cancel(); filesystemRefresh = nil
+        fileRefresh.stop()
         searchTask?.cancel(); searchTask = nil
         historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
         diffTask?.cancel(); diffTask = nil
@@ -269,18 +220,11 @@ final class RepositoryStore: ObservableObject {
             }
             session.openRepositories = Array(Set(workspaceProjects.sessions.flatMap(\.openRepositories))).sorted()
             session.activeRepository = workspaceProjects.active.repositoryURL?.path
-            persistSessionIfChanged()
-            return
+        } else {
+            session.openRepositories = openRepositories
+            session.activeRepository = repositoryURL?.path ?? (openRepositories.isEmpty ? nil : session.activeRepository)
         }
-        session.openRepositories = openRepositories; session.activeRepository = repositoryURL?.path ?? (openRepositories.isEmpty ? nil : session.activeRepository)
-        persistSessionIfChanged()
-    }
-    private func persistSessionIfChanged() {
-        guard lastPersistedSession != session else { return }
-        sessionEncodingCount += 1
-        guard let data = try? session.encoded() else { return }
-        if let previous = lastSavedSession, previous != data { UserDefaults.standard.set(previous, forKey: sessionKey + ".backup") }
-        UserDefaults.standard.set(data, forKey: sessionKey); lastSavedSession = data; lastPersistedSession = session
+        sessionPersistence.save(session)
     }
     private func applyViewState(_ value: RepositoryViewState) {
         commitMessage = value.commitMessage; amend = value.amend; historySearch = value.historySearch; historyAuthor = value.historyAuthor
@@ -299,9 +243,13 @@ final class RepositoryStore: ObservableObject {
         openRepositories.removeAll { $0 == path }
         guard repositoryURL?.path == path else { flushSession(); return }
         cancelAutomaticRefresh()
+        refreshGate.invalidate()
+        repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
         historyTask?.cancel(); detailTask?.cancel(); diffTask?.cancel()
-        fileObserver = nil; filesystemRefresh?.cancel(); repository = nil; repositoryURL = nil
-        files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; commitFiles = []; selectedPaths = []; selectedCommit = nil; selectedCommitPath = nil
+        fileRefresh.stop(); repository = nil; repositoryURL = nil
+        files = []; commits = []; localUnpushedCommitHashes = nil; branches = []; remoteNames = []; stashes = []; selectedPaths = []
+        selectedCommit = nil
+        clearHistoryFileSelection()
         commitMessage = ""; amend = false; recentCommitMessages = []; accessedURL?.stopAccessingSecurityScopedResource(); accessedURL = nil
         let candidates = Array(openRepositories.reversed()); session.activeRepository = candidates.first; flushSession()
         guard workspaceProjects == nil || workspaceProjects?.active === self else { return }
@@ -317,42 +265,13 @@ final class RepositoryStore: ObservableObject {
             }
         }
     }
-    func setGroup(path: String, group: String) { repositoryGroups[path] = group; UserDefaults.standard.set(repositoryGroups, forKey: "repositoryGroups") }
-    @Published var recentPaths = UserDefaults.standard.stringArray(forKey: "recentRepositories") ?? []
-    @Published var repositoryChangeCounts: [String: Int] = [:]
-    struct RepositorySyncState: Equatable { let ahead: Int?; let behind: Int?; let conflicts: Int }
-    @Published var repositorySyncStates: [String: RepositorySyncState] = [:]
-    private func publishRepositoryChangeCount(_ count: Int, path: String) {
-        var targets = workspaceProjects?.sessions ?? [self]
-        if !targets.contains(where: { $0 === self }) { targets.append(self) }
-        for target in targets where target.repositoryChangeCounts[path] != count {
-            target.repositoryChangeCounts[path] = count
-        }
-    }
-    private func publishRepositorySyncState(_ state: RepositorySyncState, path: String) {
-        var targets = workspaceProjects?.sessions ?? [self]
-        if !targets.contains(where: { $0 === self }) { targets.append(self) }
-        for target in targets where target.repositorySyncStates[path] != state {
-            target.repositorySyncStates[path] = state
-        }
-    }
+    private var recentPaths: [String] { sidebarState.recentPaths }
     let commandRecords = RepositoryCommandRecords()
-    private var commandLog: [GitCommandRecord] {
-        get { commandRecords.reads }
-        set { commandRecords.reads = newValue }
-    }
     @Published private var userOperationLog: [GitCommandRecord] = []
-    private var userCommandLog: [GitCommandRecord] {
-        get { commandRecords.userCommands }
-        set { commandRecords.userCommands = newValue }
-    }
     var operationLog: [GitCommandRecord] {
         let creation = creationOperation.operationStore
         let actions = (userOperationLog + (creation?.userOperationLog ?? [])).sorted { $0.date > $1.date }
-        var seen = Set<UUID>()
-        let details = (commandLog + userCommandLog + (creation?.commandLog ?? []) + (creation?.userCommandLog ?? []))
-            .filter { seen.insert($0.id).inserted }.sorted { $0.date > $1.date }
-        return actions + details
+        return actions + commandRecords.details(including: creation?.commandRecords)
     }
     @Published private var latestOperationKey: String?
     @Published private var latestOperationName = ""
@@ -390,10 +309,7 @@ final class RepositoryStore: ObservableObject {
         return status
     }
     func commands(for operation: GitCommandRecord) -> [GitCommandRecord] {
-        guard operation.command.isEmpty, let id = operation.operationID else { return [] }
-        let commands = userCommandLog + (creationOperation.operationStore?.userCommandLog ?? [])
-        var seen = Set<UUID>()
-        return commands.filter { $0.operationID == id && seen.insert($0.id).inserted }.sorted { $0.date < $1.date }
+        commandRecords.commands(for: operation, including: creationOperation.operationStore?.commandRecords)
     }
     func adoptCreationResult(from runner: RepositoryStore, previousOperationID: UUID) {
         guard !isBusy, currentUserOperationID == previousOperationID else { return }
@@ -419,8 +335,9 @@ final class RepositoryStore: ObservableObject {
         liveProgress = nil; progressOperationID = nil; progressRepository = nil
         let cancelled = failure is CancellationError
         let message = cancelled ? nil : failure.map { GitCommandLog.redact($0.localizedDescription) }
-        userOperationLog.insert(GitCommandLog.userOperation(directory: repository.url, name: name, started: operationStarted, error: message, cancelled: cancelled, operationID: currentUserOperationID), at: 0)
-        if userOperationLog.count > 1000 { userOperationLog.removeLast(userOperationLog.count - 1000) }
+        let record = GitCommandLog.userOperation(directory: repository.url, name: name, started: operationStarted, error: message,
+            cancelled: cancelled, operationID: currentUserOperationID)
+        RepositoryCommandRecords.prepend(record, to: &userOperationLog, limit: RepositoryCommandRecords.userLimit)
         guard reportInCurrentWindow || self.repository === repository else { return }
         latestOperationName = name
         latestOperationKey = cancelled ? "%@ cancelled" : (failure == nil ? "%@ completed" : "%@ failed")
@@ -434,15 +351,14 @@ final class RepositoryStore: ObservableObject {
     @Published var branch = ""
     @Published var commits: [GitCommit] = []
     @Published var localUnpushedCommitHashes: Set<String>?
-    @Published var commitFiles: [GitCommitFile] = []
+    @Published private(set) var commitFiles: [GitCommitFile] = []
     @Published var selectedPaths: Set<String> = []
     @Published private(set) var automaticallySelectedPath: String?
     @Published private(set) var initialWorkspaceSelectionReady = false
     @Published var historyNavigationGeneration = UUID()
     @Published var historyStashRef: String?
     @Published var historyStashHash: String?
-    private var activeDetailStashHash: String?
-    private var stashUntrackedPaths = Set<String>()
+    private var historyFileDetails: (source: HistoryFileSource, untracked: Set<String>)?
     @Published var staticPreview: FileComparisonSnapshot?
     @Published var displaysHistorySelection = false
     var isHistoryDiff: Bool { !followsCurrentBranch && (mode == "history" || displaysHistorySelection) }
@@ -454,7 +370,7 @@ final class RepositoryStore: ObservableObject {
     @Published var auxiliaryHistoryBranch: String?
     private var historySelectionTask: Task<Void, Never>?
     private var historySelectionVersion = UUID()
-    @Published var graphHeadCommitID: String?
+    @Published private(set) var graphHeadCommitID: String?
     var graphRepositoryIdentity: UUID { repoVersion }
     var historyVirtualRows: [HistoryVirtualRow] { followsCurrentBranch || usesCheckedHistoryScope || repository == nil || historyPath != nil || historyStashHash != nil ? [] : [.workingTree, .index] }
     @Published var selectedCommit: String? {
@@ -542,18 +458,39 @@ final class RepositoryStore: ObservableObject {
     private var repoVersion = UUID()
     private var diffVersion = UUID()
     private var diffTask: Task<Void, Never>?
-    private var historyTask: Task<Void, Never>?
+    private var historyTask: Task<Bool, Never>?
     private var detailTask: Task<Void, Never>?
     private var incomingHistory: [GitCommit] = []
     private var incomingHistoryHasMore = true
     private var historyVersion = UUID()
     private var selectFirstHistoryCommit = false
-    private var historyMemoryCache: [String: HistoryMemorySnapshot] = [:]
-    private var loadedHistoryScope: [String]?
-    var currentHistoryScope: [String] {
-        [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
-         String(describing: historyPinnedCommit), String(describing: historyStashHash), String(showMergedCommits), auxiliaryHistoryBranch ?? ""]
-        + (checkedHistoryRefs?.sorted() ?? [])
+    private var historyMemoryCache = HistoryMemoryCache()
+    private var loadedHistoryPageSource: HistoryPageSource?
+    var currentHistoryScope: HistoryQuery {
+        let cacheKey = [historySearch, historyAuthor, String(describing: historyPath), String(describing: historyRef),
+                        String(describing: historyPinnedCommit), String(describing: historyStashHash),
+                        String(showMergedCommits), auxiliaryHistoryBranch ?? ""] + (checkedHistoryRefs?.sorted() ?? [])
+        let usesNormalScope = historyPinnedCommit == nil && historyStashHash == nil && historyRef?.hasPrefix("refs/tags/") != true
+        let refs: [String]?
+        let stashHashes: [String]
+        if followsCurrentBranch {
+            refs = auxiliaryHistoryBranch.map { ["HEAD", $0] }
+            stashHashes = stashes.map(\.hash)
+        } else if usesNormalScope {
+            refs = checkedHistoryRefs.map { HistoryBranchScope.revisionRefs($0, branches: branches, stashes: stashes) }
+            stashHashes = HistoryBranchScope.selectedStashHashes(checkedHistoryRefs ?? [HistoryBranchScope.allStashes], stashes: stashes)
+        } else {
+            refs = nil
+            stashHashes = []
+        }
+        let ref = followsCurrentBranch ? (auxiliaryHistoryBranch == nil ? "HEAD" : nil) : (historyPinnedCommit ?? historyRef)
+        let incoming = usesNormalScope && historyPath == nil ? visibleHistoryRemoteBranchNames.map { "refs/remotes/" + $0 }.sorted() : nil
+        return HistoryQuery(cacheKey: cacheKey, search: historySearch, author: historyAuthor,
+                            path: followsCurrentBranch ? nil : historyPath, ref: ref, refs: refs,
+                            firstParent: followsCurrentBranch && !showMergedCommits, stashHashes: stashHashes,
+                            includeRecyclable: !followsCurrentBranch && usesNormalScope && checkedHistoryRefs?.contains(HistoryBranchScope.recyclable) == true,
+                            incomingRefs: incoming,
+                            retainsSelectedCommit: !followsCurrentBranch && (checkedHistoryRefs == nil || historyStashHash != nil))
     }
     private var historyRestoreDepth: Int?
     private var openingFallback: (repository: GitRepository?, url: URL?, snapshot: HistoryMemorySnapshot)?
@@ -562,6 +499,7 @@ final class RepositoryStore: ObservableObject {
     @Published private(set) var pendingRepositoryPath: String?
     struct UnavailableRepository: Identifiable, Equatable {
         let path: String
+        var directoryToInitialize: URL? = nil
         var id: String { path }
     }
     @Published var unavailableRepository: UnavailableRepository?
@@ -574,8 +512,7 @@ final class RepositoryStore: ObservableObject {
     private var immediateRemoteSyncPaths: [String] = []
     var nextRemoteSync: [String: Date] = [:]
     private static let stores = NSHashTable<RepositoryStore>.weakObjects()
-    private var refreshingRepository: URL?
-    private var refreshReadVersion = UUID()
+    private var refreshGate = RepositoryRefreshGate()
     private var displayedDiffIdentity: String?
     private var detailVersion = UUID()
     private var searchTask: Task<Void, Never>?
@@ -596,7 +533,7 @@ final class RepositoryStore: ObservableObject {
         } else if AuvGitPreferences.restoreRepositories {
             let candidates = session.restorationCandidates().isEmpty ? recentPaths : session.restorationCandidates()
             var failures: [String] = []
-            for path in candidates {
+            for path in candidates where !sidebarState.isOrdinaryProject(path) {
                 await open(URL(fileURLWithPath: path), promptsIfUnavailable: false)
                 if repository != nil { break }
                 failures.append(path)
@@ -607,19 +544,13 @@ final class RepositoryStore: ObservableObject {
     private func defaultViewState() -> RepositoryViewState {
         var value = RepositoryViewState(); value.mode = persistsSession || followsCurrentBranch ? "workspace" : "history"; return value
     }
-    func clearRecentRepositories() { recentPaths = []; UserDefaults.standard.removeObject(forKey: "recentRepositories"); workspaceProjects?.synchronizeProjectList(from: self) }
+    func clearRecentRepositories() { sidebarState.clearRecents() }
     private func registerRepositoryPaths(_ paths: [String]) {
-        var added: [String] = []
         for path in paths {
             let url = URL(fileURLWithPath: path)
-            if !openRepositories.contains(where: { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), url) }) { openRepositories.append(path) }
-            if !recentPaths.contains(where: { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), url) }) {
-                recentPaths.append(path)
-                added.append(path)
-            }
+            if !openRepositories.contains(where: { RepositoryLocation.matches(URL(fileURLWithPath: $0), url) }) { openRepositories.append(path) }
         }
-        if persistsSession { UserDefaults.standard.set(recentPaths, forKey: "recentRepositories") }
-        workspaceProjects?.synchronizeProjectList(from: self)
+        let added = sidebarState.registerRecentPaths(paths)
         if !added.isEmpty {
             let owner = workspaceProjects?.sessions.first(where: { $0.persistsSession }) ?? self
             owner.refreshRecentRepositoryStates(addedPaths: added)
@@ -627,12 +558,12 @@ final class RepositoryStore: ObservableObject {
     }
     func clearSessionDrafts() {
         session.repositories = [:]; commitMessage = ""; amend = false
-        for suffix in ["", ".backup", ".corrupt"] { UserDefaults.standard.removeObject(forKey: sessionKey + suffix) }
-        lastSavedSession = nil; lastPersistedSession = nil; flushSession()
+        sessionPersistence.clear()
+        flushSession()
     }
     func chooseRepository() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.prompt = L10n.text("Open Repository"); panel.message = L10n.text("Choose a Git repository folder")
+        panel.prompt = L10n.text("Open Repository"); panel.message = L10n.text("Choose a project folder")
         if panel.runModal() == .OK, let url = panel.url { Task { await open(url) } }
     }
     @discardableResult
@@ -646,13 +577,14 @@ final class RepositoryStore: ObservableObject {
     func requestOpenInSession(_ url: URL, promptsIfUnavailable: Bool = true) -> Task<Void, Never>? {
         pauseProjectPreparation()
         guard canOpenRepository else { return nil }
+        cancelBranchSwitchPreparation()
         openingTask?.cancel()
         let version = UUID(); openingVersion = version
         let path = url.standardizedFileURL.path
         let task: Task<Void, Never>
         if !isBusy, let current = repositoryURL, current.standardizedFileURL.path != path, historyMemoryCache[path] == nil {
             task = Task {
-                let same = await Task.detached(priority: .userInitiated) { Self.sameRepositoryLocation(url, current) }.value
+                let same = await Task.detached(priority: .userInitiated) { RepositoryLocation.matches(url, current) }.value
                 guard !Task.isCancelled, openingVersion == version, canOpenRepository else {
                     if openingVersion == version { openingTask = nil }
                     return
@@ -660,7 +592,9 @@ final class RepositoryStore: ObservableObject {
                 // Decode before changing observed state so a disk hit paints the target only once.
                 if !same, let saved = await loadSavedPresentation(url) {
                     guard !Task.isCancelled, openingVersion == version, canOpenRepository else { return }
-                    storeHistorySnapshot(saved, for: path, persist: false)
+                    if historyMemoryCache[path] == nil {
+                        storeHistorySnapshot(saved.snapshot, for: path, treeIfMissing: saved.tree, persist: false)
+                    }
                 }
                 guard !Task.isCancelled, openingVersion == version, canOpenRepository else { return }
                 beginOpeningPresentation(url, version: version, isCurrentLocation: same)
@@ -685,11 +619,11 @@ final class RepositoryStore: ObservableObject {
                 cacheCurrentHistory(for: current)
             }
             flushSession()
-            refreshReadVersion = UUID(); refreshingRepository = nil
+            refreshGate.invalidate()
             repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
             historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
-            diffTask?.cancel(); diffTask = nil; fileObserver = nil
-            filesystemRefresh?.cancel(); searchTask?.cancel()
+            diffTask?.cancel(); diffTask = nil
+            fileRefresh.stop(); searchTask?.cancel()
             openingRepositoryPath = url.path; isRestoringViewState = true; isBusy = true
             errorMessage = nil; latestOperationKey = nil; setStatus("Opening repository…")
             if let snapshot = historyMemoryCache[path] {
@@ -703,6 +637,34 @@ final class RepositoryStore: ObservableObject {
         guard let task = requestOpen(url, promptsIfUnavailable: promptsIfUnavailable) else { return }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
+    @discardableResult
+    func initializeProject(_ request: UnavailableRepository) -> Task<Void, Never>? {
+        guard request == unavailableRepository, let directory = request.directoryToInitialize, !isBusy else { return nil }
+        unavailableRepository = nil
+        isBusy = true
+        return Task { await finishProjectInitialization(directory) }
+    }
+
+    private func finishProjectInitialization(_ directory: URL) async {
+        let accessed = directory.startAccessingSecurityScopedResource()
+        defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
+        do {
+            do {
+                let existing = try await GitRepository.open(directory)
+                guard RepositoryLocation.matches(existing.url, directory) else {
+                    throw GitError("The selected folder now belongs to another Git repository.")
+                }
+            } catch let error as GitError where error.isOutsideRepository && Self.repositoryRootIsMissing(directory) {
+                _ = try await GitRepository.initialize(at: directory, createDirectory: false)
+            }
+            isBusy = false
+            if let task = requestOpenInSession(directory, promptsIfUnavailable: false) { await task.value }
+        } catch {
+            isBusy = false
+            report(error)
+        }
+    }
+
     private func performOpen(_ url: URL, version: UUID, promptsIfUnavailable: Bool) async {
         guard openingVersion == version else { return }
         var selectedURL = url
@@ -713,11 +675,14 @@ final class RepositoryStore: ObservableObject {
         let accessed = selectedURL.startAccessingSecurityScopedResource()
         var completed = false
         defer { if !completed, accessed { selectedURL.stopAccessingSecurityScopedResource() } }
+        let ordinary = sidebarState.isOrdinaryProject(url.path)
         let registered = recentPaths.contains(url.path) || openRepositories.contains(url.path) || repositoryURL?.path == url.path
         var missing = false
         if registered {
             let root = selectedURL
-            missing = await Task.detached(priority: .userInitiated) { Self.repositoryRootIsMissing(root) }.value
+            missing = await Task.detached(priority: .userInitiated) {
+                ordinary ? !Self.isProjectDirectory(root) : Self.repositoryRootIsMissing(root)
+            }.value
         }
         guard openingVersion == version, !Task.isCancelled else {
             if openingVersion == version { restoreInterruptedOpening(); pendingRepositoryPath = nil; openingTask = nil }
@@ -730,9 +695,11 @@ final class RepositoryStore: ObservableObject {
             if promptsIfUnavailable { unavailableRepository = UnavailableRepository(path: url.path) }
             return
         }
-        if !isBusy, !isRestoringViewState, let repositoryURL, Self.sameRepositoryLocation(url, repositoryURL) {
+        if !isBusy, !isRestoringViewState, let repository,
+           RepositoryLocation.matches(url, repository.url) {
             defer { if openingVersion == version { pendingRepositoryPath = nil; openingTask = nil } }
             await refreshFileStatus()
+            await registerLinkedWorktrees(in: repository, opening: version)
             return
         }
         if openingFallback == nil { openingFallback = (repository, repositoryURL, currentHistorySnapshot()) }
@@ -744,11 +711,11 @@ final class RepositoryStore: ObservableObject {
         if openingRepositoryPath != url.path {
             cancelAutomaticRefresh()
             flushSession()
-            refreshReadVersion = UUID(); refreshingRepository = nil
+            refreshGate.invalidate()
             repoVersion = UUID(); historyVersion = UUID(); detailVersion = UUID(); diffVersion = UUID()
             historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
             diffTask?.cancel(); diffTask = nil
-            fileObserver = nil; filesystemRefresh?.cancel(); searchTask?.cancel()
+            fileRefresh.stop(); searchTask?.cancel()
             openingRepositoryPath = url.path
             isRestoringViewState = true
             isBusy = true; errorMessage = nil; latestOperationKey = nil; setStatus("Opening repository…")
@@ -771,28 +738,32 @@ final class RepositoryStore: ObservableObject {
             guard !Task.isCancelled else { return }
             if historyMemoryCache[selectedURL.path] == nil, let saved = await loadSavedPresentation(selectedURL) {
                 guard !Task.isCancelled, openingVersion == version else { return }
-                storeHistorySnapshot(saved, for: selectedURL.path, persist: false)
+                if historyMemoryCache[selectedURL.path] == nil {
+                    storeHistorySnapshot(saved.snapshot, for: selectedURL.path, treeIfMissing: saved.tree, persist: false)
+                }
             }
             var cachedPath: String? = historyMemoryCache[selectedURL.standardizedFileURL.path] != nil ? selectedURL.standardizedFileURL.path : nil
             if cachedPath == nil {
-                let paths = Array(historyMemoryCache.keys), root = selectedURL
+                let paths = historyMemoryCache.paths, root = selectedURL
                 cachedPath = await Task.detached(priority: .userInitiated) {
-                    paths.first { Self.sameRepositoryLocation(URL(fileURLWithPath: $0), root) }
+                    paths.first { RepositoryLocation.matches(URL(fileURLWithPath: $0), root) }
                 }.value
                 guard !Task.isCancelled, openingVersion == version else { return }
             }
             let repo: GitRepository
             if let cachedPath, let snapshot = historyMemoryCache[cachedPath] {
                 // Publish the known root before validation; cached content stays read-only until fresh reads finish.
-                repo = GitRepository(url: URL(fileURLWithPath: cachedPath))
-                if publishedOpeningVersion != version {
+                if publishedOpeningVersion == version, let published = repository, published.url.path == cachedPath {
+                    repo = published
+                } else {
+                    repo = GitRepository(url: URL(fileURLWithPath: cachedPath))
                     repository = repo; repositoryURL = repo.url
                     restoreHistorySnapshot(snapshot)
                     automaticallySelectedPath = nil; initialWorkspaceSelectionReady = true
                 }
                 let validated = try await GitRepository.open(selectedURL)
                 guard !Task.isCancelled, openingVersion == version else { return }
-                guard Self.sameRepositoryLocation(validated.url, repo.url) else {
+                guard RepositoryLocation.matches(validated.url, repo.url) else {
                     throw GitError("fatal: not a git repository (or any of the parent directories): .git")
                 }
                 needsWorkspaceComparison = await refreshOpeningRepository(repo, version: version)
@@ -802,7 +773,7 @@ final class RepositoryStore: ObservableObject {
             } else {
                 repo = try await GitRepository.open(selectedURL)
                 guard !Task.isCancelled, openingVersion == version else { return }
-                if registered, !Self.sameRepositoryLocation(repo.url, selectedURL) {
+                if registered, !RepositoryLocation.matches(repo.url, selectedURL) {
                     throw GitError("fatal: not a git repository (or any of the parent directories): .git")
                 }
                 let prepared = try await prepareRepositoryView(repo, viewState: session.repositories[repo.url.path] ?? session.repositories[url.path] ?? defaultViewState(),
@@ -830,6 +801,7 @@ final class RepositoryStore: ObservableObject {
             completed = true; openingFallback = nil
             recentCommitMessages = commitHistory.messages(for: repo.url)
             registerRepositoryPaths([repo.url.path])
+            sidebarState.markInitialized(url.path)
             if persistsSession, let data = try? selectedURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) { UserDefaults.standard.set(data, forKey: "bookmark:" + repo.url.path) }
             setStatus("Refreshed · %@ changes · %@ staged", arguments: [String(files.count), String(stagedCount)])
             openingRepositoryPath = nil; pendingRepositoryPath = nil; isBusy = false; isRestoringViewState = false
@@ -843,18 +815,17 @@ final class RepositoryStore: ObservableObject {
                 guard !Task.isCancelled, openingVersion == version else { return }
                 cacheCurrentHistory(for: repo.url.path)
             }
-            if let worktrees = try? await repo.worktrees() {
-                guard !Task.isCancelled, openingVersion == version else { return }
-                var linkedPaths: [String] = []
-                for worktree in worktrees where !worktree.isBare && !worktree.isPrunable {
-                    guard let linked = try? await GitRepository.open(URL(fileURLWithPath: worktree.path)) else { continue }
-                    guard !Task.isCancelled, openingVersion == version else { return }
-                    linkedPaths.append(linked.url.path)
-                }
-                registerRepositoryPaths(linkedPaths)
-            }
+            await registerLinkedWorktrees(in: repo, opening: version)
         } catch {
             if openingVersion == version, !Task.isCancelled, !(error is CancellationError) {
+                if promptsIfUnavailable, (!registered || ordinary), (error as? GitError)?.isOutsideRepository == true,
+                   Self.isProjectDirectory(selectedURL), Self.repositoryRootIsMissing(selectedURL) {
+                    let path = url.standardizedFileURL.path
+                    sidebarState.markOrdinaryProject(path)
+                    registerRepositoryPaths([path])
+                    unavailableRepository = UnavailableRepository(path: path, directoryToInitialize: selectedURL)
+                    return
+                }
                 report(error)
                 if registered, promptsIfUnavailable {
                     let missing = await Task.detached(priority: .userInitiated) { Self.repositoryRootIsMissing(selectedURL) }.value
@@ -863,8 +834,28 @@ final class RepositoryStore: ObservableObject {
             }
         }
     }
-    private func loadSavedPresentation(_ url: URL) async -> HistoryMemorySnapshot? {
-        guard followsCurrentBranch, let presentationCache, let saved = await presentationCache.load(repository: url) else { return nil }
+    nonisolated private static func isProjectDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+    private func registerLinkedWorktrees(in repository: GitRepository, opening version: UUID) async {
+        func isCurrent() -> Bool {
+            !Task.isCancelled && openingVersion == version && self.repository === repository
+        }
+        guard isCurrent(), let worktrees = try? await repository.worktrees() else { return }
+        var linkedPaths: [String] = []
+        for worktree in worktrees {
+            guard isCurrent() else { return }
+            if let linked = await repository.openWorktreeIfAvailable(worktree), linked !== repository {
+                linkedPaths.append(linked.url.path)
+            }
+        }
+        if isCurrent() { registerRepositoryPaths(linkedPaths) }
+    }
+
+    private func loadSavedPresentation(_ url: URL) async -> (snapshot: HistoryMemorySnapshot, tree: [WorkspaceFileNode]?)? {
+        guard followsCurrentBranch, let presentationCache, let saved = await presentationCache.load(repository: url),
+              !Task.isCancelled else { return nil }
         var viewState = session.repositories[url.path] ?? defaultViewState()
         let request = WorkspaceFilePreparation(repository: url.path, files: saved.files, ignoredPaths: [], filter: viewState.fileFilter,
             filterCase: UserDefaults.standard.string(forKey: "preferences.filterCase") ?? "insensitive", category: .all,
@@ -875,8 +866,10 @@ final class RepositoryStore: ObservableObject {
             // An unfiltered tree already has its rows; the files pane prepares counts and table rows independently.
             prepared = WorkspaceFilePreparationCache.shared.cached(request)
         } else {
-            prepared = try? await Task.detached(priority: .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }.value
+            let rows = Task.detached(priority: .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }
+            prepared = await withTaskCancellationHandler { try? await rows.value } onCancel: { rows.cancel() }
         }
+        guard !Task.isCancelled else { return nil }
         if session.repositories[url.path] == nil {
             viewState.selectedCommit = saved.commits.first?.hash
             if let file = prepared?.rows.first?.file ?? saved.files.first(where: { $0.path == saved.diffFilename }) {
@@ -884,15 +877,15 @@ final class RepositoryStore: ObservableObject {
                 viewState.stagedDiff = file.isStaged && !file.isUnstaged
             }
         }
-        if let tree = saved.tree { WorkspaceTreeCache.shared.store(tree, for: url.path) }
-        return HistoryMemorySnapshot(files: saved.files, filesGeneration: UUID(), branches: saved.branches, remoteNames: saved.remoteNames ?? [], branch: saved.branch,
+        let snapshot = HistoryMemorySnapshot(files: saved.files, filesGeneration: UUID(), branches: saved.branches, remoteNames: saved.remoteNames ?? [], branch: saved.branch,
             stashes: saved.stashes, observedState: saved.observedState, historyState: saved.historyState, mainHistoryHead: saved.mainHistoryHead,
             historyScope: saved.historyScope, commits: saved.commits, loadedCount: saved.loadedCount, hasMore: saved.hasMore,
             localUnpushedCommitHashes: saved.localUnpushedCommitHashes, viewState: viewState, commitFiles: saved.commitFiles,
             diffText: saved.diffText, staticPreview: nil, conflictPreview: nil,
             diffIdentity: saved.diffText.isEmpty ? nil : saved.diffIdentity, diffFilename: saved.diffFilename, diffLeft: saved.diffLeft,
             diffRight: saved.diffRight, diffTitle: saved.diffTitle, diffArguments: saved.diffArguments, retainedBytes: saved.diffText.utf8.count,
-            workspaceStatusFailure: saved.workspaceStatusFailure)
+            workspaceStatusFailure: saved.workspaceStatusFailure, graphHeadCommitID: saved.graphHeadCommitID)
+        return (snapshot, saved.tree)
     }
     private func prepareRepositoryView(_ repo: GitRepository, viewState: RepositoryViewState, loadsWorkspaceComparison: Bool, includesTree: Bool,
                                        onFileStatus: ((RepositoryStore) -> Void)? = nil) async throws -> RepositoryStore {
@@ -944,39 +937,43 @@ final class RepositoryStore: ObservableObject {
             defer { if projectPreparationVersion == preparationVersion { projectPreparationTask = nil } }
             // Let foreground presentation settle; optional work has a small idle budget.
             do { try await Task.sleep(for: .milliseconds(750)) } catch { return }
-            let deadline = Date().addingTimeInterval(3)
+            let deadline = ContinuousClock.now + .seconds(3)
             let budgetTask = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                do { try await Task.sleep(until: deadline) } catch { return }
                 guard let self, projectPreparationVersion == preparationVersion else { return }
                 projectPreparationTask?.cancel()
             }
             defer { budgetTask.cancel() }
             @MainActor func mayPrepare() -> Bool {
                 let foreground = workspaceProjects?.active ?? self
-                return !Task.isCancelled && applicationActive && !foreground.isBusy && foreground.pendingRepositoryPath == nil && Date() < deadline
+                return !Task.isCancelled && projectPreparationVersion == preparationVersion && applicationActive
+                    && !foreground.isBusy && foreground.pendingRepositoryPath == nil && ContinuousClock.now < deadline
+            }
+            @MainActor func mayPrepare(_ path: String) -> Bool {
+                mayPrepare() && path != repositoryURL?.path && (recentPaths.contains(path) || openRepositories.contains(path))
             }
             // Load every saved presentation before a slow Git read or comparison can delay another project.
             for path in paths where path != repositoryURL?.path && historyMemoryCache[path] == nil {
                 guard mayPrepare() else { return }
+                guard mayPrepare(path) else { continue }
                 if let saved = await loadSavedPresentation(URL(fileURLWithPath: path)),
-                   path != repositoryURL?.path, recentPaths.contains(path) || openRepositories.contains(path) {
-                    storeHistorySnapshot(saved, for: path, persist: false)
+                   mayPrepare(path), historyMemoryCache[path] == nil {
+                    storeHistorySnapshot(saved.snapshot, for: path, treeIfMissing: saved.tree, persist: false)
                 }
             }
             for path in paths {
                 guard mayPrepare() else { return }
-                if path == repositoryURL?.path || historyMemoryCache[path] != nil { continue }
+                guard mayPrepare(path), historyMemoryCache[path] == nil else { continue }
                 let url = URL(fileURLWithPath: path)
                 let missing = await Task.detached(priority: .utility) { Self.repositoryRootIsMissing(url) }.value
-                guard !missing else { continue }
+                guard !missing, mayPrepare(path) else { continue }
                 do {
                     try await GitCommandLog.$suppressRoutineReads.withValue(true) {
                         let repo = try await GitRepository.open(url)
-                        guard Self.sameRepositoryLocation(repo.url, url) else { return }
+                        guard mayPrepare(path), RepositoryLocation.matches(repo.url, url) else { return }
                         let prepared = try await prepareRepositoryView(repo, viewState: session.repositories[path] ?? defaultViewState(), loadsWorkspaceComparison: false, includesTree: false)
                         defer { prepared.closeTransientSession() }
-                        guard !Task.isCancelled, path != repositoryURL?.path, historyMemoryCache[path] == nil,
-                              recentPaths.contains(path) || openRepositories.contains(path) else { return }
+                        guard mayPrepare(path), historyMemoryCache[path] == nil else { return }
                         storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path)
                     }
                 } catch { /* Inactive project reads never interrupt the current project. */ }
@@ -984,8 +981,7 @@ final class RepositoryStore: ObservableObject {
             }
             // Fill optional previews only after all primary lists can already switch.
             for path in paths.prefix(1) {
-                guard mayPrepare() else { return }
-                guard path != repositoryURL?.path, let snapshot = historyMemoryCache[path],
+                guard mayPrepare(path), let snapshot = historyMemoryCache[path],
                       snapshot.workspaceStatusFailure == nil else { continue }
                 do {
                     try await GitCommandLog.$suppressRoutineReads.withValue(true) {
@@ -994,14 +990,16 @@ final class RepositoryStore: ObservableObject {
                         defer { prepared.closeTransientSession() }
                         prepared.repository = repo; prepared.repositoryURL = repo.url
                         prepared.restoreHistorySnapshot(snapshot)
-                        if snapshot.diffIdentity == nil { await prepared.loadDiff() }
+                        if prepared.displayedDiffIdentity == nil { await prepared.loadDiff() }
+                        guard mayPrepare(path) else { return }
+                        let tree: [WorkspaceFileNode]?
                         if WorkspaceTreeCache.shared.nodes(for: path) == nil {
-                            let nodes = try await repo.workspaceTree()
-                            WorkspaceTreeCache.shared.store(nodes, for: path)
+                            tree = try await repo.workspaceTree()
+                        } else {
+                            tree = nil
                         }
-                        guard !Task.isCancelled, path != repositoryURL?.path,
-                              recentPaths.contains(path) || openRepositories.contains(path) else { return }
-                        storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path)
+                        guard mayPrepare(path) else { return }
+                        storeHistorySnapshot(prepared.currentHistorySnapshot(), for: path, treeIfMissing: tree)
                     }
                 } catch { /* Optional previews do not prevent list presentation. */ }
             }
@@ -1022,67 +1020,40 @@ final class RepositoryStore: ObservableObject {
         openingFallback = nil; openingRepositoryPath = nil; isBusy = false; isRestoringViewState = false
     }
     private func observeRepository(_ root: URL) {
-        let version = repoVersion
-        Task { [self] in
-            let repo = GitRepository(url: root)
-            async let gitDirectory = repo.workflowRead(["rev-parse", "--absolute-git-dir"])
-            async let commonPath = repo.workflowRead(["rev-parse", "--git-common-dir"])
-            guard let paths = try? await (gitDirectory, commonPath), version == repoVersion, repositoryURL == root else { return }
-            let gitPath = paths.0.trimmingCharacters(in: .newlines), common = paths.1.trimmingCharacters(in: .newlines)
-            let commonURL = common.hasPrefix("/") ? URL(fileURLWithPath: common) : root.appendingPathComponent(common).standardizedFileURL
-            observedMetadataDirectories = Array(Set([gitPath, commonURL.path])).sorted { $0.count > $1.count }
-            pendingFilesystemChanges = .init()
-            fileObserver = RepositoryFileObserver(paths: Array(Set([root.path, gitPath, commonURL.path]))) { [weak self] changes in
-                Task { @MainActor [weak self] in self?.scheduleFilesystemRefresh(root: root, changes: changes) }
+        fileRefresh.observe(root, isEnabled: { [weak self] in
+            AuvGitPreferences.backgroundRefresh && self?.applicationActive == true && self?.repositoryURL == root
+        }, canRefresh: { [weak self] in self?.isBusy == false },
+           watchesReflog: { [weak self] in self?.currentHistoryScope.includeRecyclable == true }) { [weak self] scope in
+            guard let self else { return }
+            if scope.full {
+                await self.refreshIfChanged()
+            } else if !scope.worktree.isEmpty, let repository = self.repository {
+                let relevant = (try? await GitCommandLog.$suppressRoutineReads.withValue(true) {
+                    try await repository.relevantWorktreeEvents(scope.worktree)
+                }) ?? true
+                if relevant, !Task.isCancelled { await self.refreshIfChanged(worktreeOnly: true) }
             }
         }
     }
     private func refreshOpeningRepository(_ repository: GitRepository, version: UUID) async -> Bool {
+        func isCurrent() -> Bool {
+            !Task.isCancelled && openingVersion == version && self.repository === repository
+        }
         do {
             let freshFiles = try await repository.status()
-            guard !Task.isCancelled, openingVersion == version else { return false }
+            guard isCurrent() else { return false }
             applyFileStatus(freshFiles)
             let state = try await repository.changeState(files: freshFiles)
-            guard !Task.isCancelled, openingVersion == version else { return false }
+            guard isCurrent() else { return false }
             let needsComparison = followsCurrentBranch && mode == "workspace" &&
                 (state != lastObservedState || displayedDiffIdentity != requestedDiffIdentity)
             if state.history == lastHistoryState { historyRestoreDepth = nil }
             await refresh(knownFiles: freshFiles, knownState: state, opening: true,
                           reuseMetadata: state.history == lastObservedState?.history, loadsWorkspaceComparison: !followsCurrentBranch)
-            return needsComparison
+            return isCurrent() && needsComparison
         } catch {
-            if openingVersion == version, !Task.isCancelled, !(error is CancellationError) {
-                if !(await retainRepositoryWithUnreadableIndex(error, repository: repository)) { self.repository = nil; report(error) }
-            }
+            await handleRepositoryReadFailure(error, repository: repository, opening: true, isCurrent: isCurrent)
             return false
-        }
-    }
-    private func scheduleFilesystemRefresh(root: URL, changes: RepositoryFileObserver.Changes? = nil) {
-        guard AuvGitPreferences.backgroundRefresh, applicationActive, repositoryURL == root else { return }
-        if let changes { pendingFilesystemChanges.merge(changes) }
-        if filesystemRefreshing { filesystemPending = true; return }
-        guard filesystemRefresh == nil else { return }
-        filesystemRefresh = Task {
-            let delay = max(0, 0.3 - Date().timeIntervalSince(lastAutomaticRefresh))
-            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-            guard AuvGitPreferences.backgroundRefresh, applicationActive, !Task.isCancelled, repositoryURL == root else {
-                filesystemRefresh = nil; return
-            }
-            filesystemRefresh = nil
-            if isBusy { pendingFilesystemChanges = .init(); return } // Writes end with their own refresh.
-            lastAutomaticRefresh = Date()
-            filesystemRefreshing = true
-            let changes = pendingFilesystemChanges; pendingFilesystemChanges = .init()
-            let scope = RepositoryEventScope.classify(changes, root: root, metadata: observedMetadataDirectories)
-            if scope.full { await refreshIfChanged() }
-            else if !scope.worktree.isEmpty, let repository {
-                let relevant = (try? await GitCommandLog.$suppressRoutineReads.withValue(true) {
-                    try await repository.relevantWorktreeEvents(scope.worktree)
-                }) ?? true
-                if relevant, !Task.isCancelled { await refreshIfChanged(worktreeOnly: true) }
-            }
-            filesystemRefreshing = false
-            if filesystemPending { filesystemPending = false; scheduleFilesystemRefresh(root: root) }
         }
     }
     static func setApplicationActiveForAllStores(_ active: Bool) {
@@ -1113,7 +1084,7 @@ final class RepositoryStore: ObservableObject {
         if !active {
             cancelAutomaticRefresh()
             recentSyncTask?.cancel(); projectPreparationTask?.cancel()
-            filesystemRefresh?.cancel(); filesystemRefresh = nil; filesystemPending = false
+            fileRefresh.pause()
             return
         }
         // Hidden project sessions catch up when selected or polled. Activating
@@ -1122,7 +1093,7 @@ final class RepositoryStore: ObservableObject {
         activationTask = Task {
             defer { if activationVersion == version { activationTask = nil } }
             guard !Task.isCancelled, applicationActive, AuvGitPreferences.backgroundRefresh else { return }
-            lastPoll = Date(); lastAutomaticRefresh = Date()
+            lastPoll = Date(); fileRefresh.markRefreshed()
             await refreshIfChanged()
             guard !Task.isCancelled, applicationActive else { return }
             Self.checkRemoteUpdatesForActivePanel()
@@ -1144,7 +1115,7 @@ final class RepositoryStore: ObservableObject {
         automaticRefreshVersion = UUID()
         automaticRefreshTask = nil
         task.cancel()
-        refreshReadVersion = UUID(); refreshingRepository = nil
+        refreshGate.invalidateAutomaticRead()
     }
     func refreshIfChanged(worktreeOnly: Bool = false) async {
         guard applicationActive, !isBusy, !Task.isCancelled else { return }
@@ -1157,7 +1128,7 @@ final class RepositoryStore: ObservableObject {
             if needsFullCheck, !Task.isCancelled, repository?.url == requestedRepository { await refreshIfChanged() }
             return
         }
-        guard let repository, refreshingRepository != repository.url else { return }
+        guard let repository, !refreshGate.hasRead(for: repository.url) else { return }
         let generation = UUID(); automaticRefreshVersion = generation
         automaticRefreshWorktreeOnly = worktreeOnly
         // Keep the read cancellable after its filesystem debounce task has finished.
@@ -1169,12 +1140,12 @@ final class RepositoryStore: ObservableObject {
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
     private func performAutomaticRefresh(worktreeOnly: Bool) async {
-        guard applicationActive, let repository, !isBusy, !Task.isCancelled, refreshingRepository != repository.url else { return }
-        let version = repoVersion, readVersion = refreshReadVersion
+        guard applicationActive, let repository, !isBusy, !Task.isCancelled, !refreshGate.hasRead(for: repository.url) else { return }
+        let version = repoVersion, readVersion = refreshGate.generation
         do {
             let (newFiles, state) = try await GitCommandLog.$suppressRoutineReads.withValue(true) {
                 let newFiles = try await RepositoryReadCoordinator.shared.status(repository: repository)
-                guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshReadVersion, !isBusy else { throw CancellationError() }
+                guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation, !isBusy else { throw CancellationError() }
                 applyFileStatus(newFiles)
                 let state: RepositoryChangeState
                 if worktreeOnly, let previous = lastObservedState {
@@ -1182,24 +1153,32 @@ final class RepositoryStore: ObservableObject {
                 } else { state = try await RepositoryReadCoordinator.shared.changeState(repository: repository, files: newFiles) }
                 return (newFiles, state)
             }
-            guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshReadVersion, !isBusy, repositoryURL == repository.url, state != lastObservedState else { return }
+            let checkRecyclableHistory = !worktreeOnly && currentHistoryScope.includeRecyclable
+            guard applicationActive, !Task.isCancelled, version == repoVersion, readVersion == refreshGate.generation,
+                  !isBusy, repositoryURL == repository.url,
+                  state != lastObservedState || state.history != lastHistoryState || checkRecyclableHistory else { return }
             await refresh(knownFiles: newFiles, knownState: state, reuseMetadata: state.history == lastObservedState?.history,
-                          reuseStashes: worktreeOnly && lastObservedState != nil)
+                          reuseStashes: worktreeOnly && lastObservedState != nil, origin: .automatic,
+                          checkRecyclableHistory: checkRecyclableHistory)
         } catch { /* A canceled background read never becomes an operation error. */ }
     }
     func refreshAfterRepositoryChange(at url: URL) async {
-        guard let repositoryURL, Self.sameRepositoryLocation(repositoryURL, url), !isBusy else { return }
+        guard let repositoryURL, RepositoryLocation.matches(repositoryURL, url), !isBusy else { return }
         // A refresh already reading the old refs must not swallow the write notification.
         cancelAutomaticRefresh()
-        refreshingRepository = nil
+        refreshGate.invalidate()
         await refresh()
     }
     func refresh(knownFiles: [GitFile]? = nil, knownState: RepositoryChangeState? = nil, opening: Bool = false, reuseMetadata: Bool = false, reuseStashes: Bool = false,
-                 loadsWorkspaceComparison: Bool = true, onFileStatus: ((RepositoryStore) -> Void)? = nil) async {
-        guard let repository, (!isBusy || opening), refreshingRepository != repository.url else { return }
-        refreshingRepository = repository.url; let version = repoVersion
-        let refreshVersion = UUID(); refreshReadVersion = refreshVersion
-        defer { if refreshReadVersion == refreshVersion { refreshingRepository = nil } }
+                 loadsWorkspaceComparison: Bool = true, origin: RepositoryRefreshGate.Origin = .explicit,
+                 checkRecyclableHistory: Bool = true,
+                 onFileStatus: ((RepositoryStore) -> Void)? = nil) async {
+        guard let repository, (!isBusy || opening), let refreshVersion = refreshGate.begin(for: repository.url, origin: origin) else { return }
+        let version = repoVersion
+        defer { refreshGate.finish(refreshVersion) }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && version == repoVersion && refreshGate.generation == refreshVersion && self.repository === repository
+        }
         do {
             async let newFiles: [GitFile] = { if let knownFiles { return knownFiles }; return try await repository.status() }()
             let cachedBranches = branches, cachedBranch = branch, cachedRemotes = remoteNames
@@ -1208,19 +1187,19 @@ final class RepositoryStore: ObservableObject {
             async let newBranch = reuseMetadata ? cachedBranch : try await repository.currentBranch()
             let cachedStashes = stashes
             async let newStashes = reuseStashes ? cachedStashes : try await repository.stashes()
-            async let syncRead = RepositoryReadCoordinator.shared.syncCounts(repository: repository)
+            async let syncRead = RepositoryReadCoordinator.shared.upstreamDivergence(repository: repository)
             let fileStatus = try await newFiles
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            guard isCurrent() else { return }
             applyFileStatus(fileStatus)
             onFileStatus?(self)
             async let stateRead: RepositoryChangeState = { if let knownState { return knownState }; return try await repository.changeState(files: fileStatus) }()
             let cachedDiffIsCurrent = opening && knownState == lastObservedState && displayedDiffIdentity == requestedDiffIdentity
             let shouldLoadWorkspaceDiff = loadsWorkspaceComparison && mode == "workspace" && !cachedDiffIsCurrent
             async let workspaceDiff: Void = shouldLoadWorkspaceDiff ? loadDiff() : ()
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
-            publishRepositoryChangeCount(fileStatus.count, path: repository.url.path)
+            guard isCurrent() else { return }
+            sidebarState.updateChangeCount(fileStatus.count, path: repository.url.path)
             let result = try await (fileStatus, newBranches, newBranch, newStashes, newRemotes)
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            guard isCurrent() else { return }
             if branches != result.1 { branches = result.1 }
             if remoteNames != result.4 { remoteNames = result.4 }
             if branch != result.2 { branch = result.2 }
@@ -1228,67 +1207,78 @@ final class RepositoryStore: ObservableObject {
                 lastHistoryState = nil
                 if followsCurrentBranch { resetMainHistorySelection() }
                 else if let selectedCommit, stashes.contains(where: { $0.hash == selectedCommit }), !result.3.contains(where: { $0.hash == selectedCommit }) {
-                    self.selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+                    self.selectedCommit = nil
+                    clearHistoryFileSelection()
                     historyStashHash = nil; historyStashRef = nil; selectFirstHistoryCommit = true
                 }
                 stashes = result.3; checkedHistoryRefs = nil
             }
             setStatus("Refreshed · %@ changes · %@ staged", arguments: [String(files.count), String(stagedCount)])
             let observedState = try await stateRead
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            guard isCurrent() else { return }
             repositoryOperation = observedState.operation
             recreatableConflicts = observedState.recreatableConflicts ?? []
             if followsCurrentBranch, !reuseMetadata {
                 let head = result.2 + "|" + ((try? await repository.workflowRevision("HEAD")) ?? "")
-                guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+                guard isCurrent() else { return }
                 if lastMainHistoryHead != head {
                     lastMainHistoryHead = head; resetMainHistorySelection()
                 }
             }
             if usesCheckedHistoryScope { configureCheckedHistoryRefs() }
-            if lastHistoryState != observedState.history {
-                await loadHistory(reset: true)
-                if version == repoVersion, refreshReadVersion == refreshVersion { lastHistoryState = observedState.history }
+            var reloadHistory = lastHistoryState != observedState.history
+            let query = currentHistoryScope
+            if !reloadHistory, checkRecyclableHistory, query.includeRecyclable {
+                let references = try await repository.historyReferenceState(includeRecyclable: true)
+                guard isCurrent() else { return }
+                reloadHistory = query == currentHistoryScope && loadedHistoryPageSource != HistoryPageSource(query: query, references: references)
             }
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            if reloadHistory {
+                if await loadHistory(reset: true), isCurrent() { lastHistoryState = observedState.history }
+            }
+            guard isCurrent() else { return }
             if opening, reuseMetadata, followsCurrentBranch, lastHistoryState == observedState.history { await loadCommitFiles() }
             if isHistoryDiff, opening || observedState != lastObservedState {
                 if historyUsesLocalEndpoints { await loadCommitFiles() }
                 else { await loadDiff() }
             }
-            if version == repoVersion, refreshReadVersion == refreshVersion { lastObservedState = observedState }
-            let syncText = await syncRead
-            let syncCounts = syncText?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
-            let syncState = RepositorySyncState(ahead: syncCounts.count == 2 ? syncCounts[0] : nil, behind: syncCounts.count == 2 ? syncCounts[1] : nil, conflicts: result.0.filter(\.isConflict).count)
-            publishRepositorySyncState(syncState, path: repository.url.path)
+            if isCurrent() { lastObservedState = observedState }
+            let divergence = await syncRead
+            guard isCurrent() else { return }
+            let syncState = RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: result.0.filter(\.isConflict).count)
+            sidebarState.updateSyncState(syncState, path: repository.url.path)
             await workspaceDiff
+            guard isCurrent() else { return }
             workspaceStatusFailure = nil
         } catch {
-            if !Task.isCancelled, !(error is CancellationError), version == repoVersion, refreshReadVersion == refreshVersion {
-                if !(await retainRepositoryWithUnreadableIndex(error, repository: repository)) { if opening { self.repository = nil }; report(error) }
-            }
+            await handleRepositoryReadFailure(error, repository: repository, opening: opening, isCurrent: isCurrent)
         }
     }
-    private func retainRepositoryWithUnreadableIndex(_ error: Error, repository: GitRepository) async -> Bool {
-        guard GitFailureSummary.key(for: error.localizedDescription) == "Git index is corrupt; workspace changes are unavailable." else { return false }
-        let version = repoVersion
+    private func handleRepositoryReadFailure(_ error: Error, repository: GitRepository, opening: Bool = false,
+                                             isCurrent: () -> Bool) async {
+        guard !(error is CancellationError), isCurrent() else { return }
+        if GitFailureSummary.key(for: error.localizedDescription) == "Git index is corrupt; workspace changes are unavailable.",
+           await retainRepositoryWithUnreadableIndex(error, repository: repository, isCurrent: isCurrent) {
+            return
+        }
+        guard isCurrent() else { return }
+        if opening { self.repository = nil }
+        report(error)
+    }
+    private func retainRepositoryWithUnreadableIndex(_ error: Error, repository: GitRepository,
+                                                     isCurrent: () -> Bool) async -> Bool {
         async let refs = repository.branches()
         async let head = repository.currentBranch()
         async let stashList = repository.stashes()
         async let remotes = repository.workflowRead(["remote"]).split(separator: "\n").map(String.init)
-        guard let metadata = try? await (refs, head, stashList, remotes), !Task.isCancelled, version == repoVersion,
-              self.repository?.url == repository.url else { return false }
+        guard let metadata = try? await (refs, head, stashList, remotes), isCurrent() else { return false }
         branches = metadata.0; branch = metadata.1; stashes = metadata.2; remoteNames = metadata.3
         applyFileStatus([]); selectedPaths = []; clearDiff()
         workspaceStatusFailure = error.localizedDescription
         await loadHistory(reset: true)
-        guard !Task.isCancelled, version == repoVersion, self.repository?.url == repository.url else { return false }
+        guard isCurrent() else { return false }
         report(error)
         return true
-    }
-    nonisolated static func sameRepositoryLocation(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.resolvingSymlinksInPath().standardizedFileURL.path == rhs.resolvingSymlinksInPath().standardizedFileURL.path
     }
     nonisolated static func repositoryRootIsMissing(_ url: URL) -> Bool {
         do {
@@ -1306,17 +1296,15 @@ final class RepositoryStore: ObservableObject {
         guard !isBusy, workspaceProjects?.isBusy(path: path) != true else { return }
         let stores = workspaceProjects?.sessions ?? [self]
         // Every session participates in persistence; stale tabs must not resurrect a removed project.
+        sidebarState.removeRecentPath(path)
         for store in stores {
-            store.recentPaths.removeAll { $0 == path }
             store.openRepositories.removeAll { $0 == path }
             if store.unavailableRepository?.path == path { store.unavailableRepository = nil }
         }
-        if persistsSession { UserDefaults.standard.set(recentPaths, forKey: "recentRepositories") }
-        workspaceProjects?.synchronizeProjectList(from: self)
         unavailableRepository = nil
         for store in stores { store.closeRepositoryTab(path) }
         flushSession()
-        if let presentationCache { Task { try? await presentationCache.remove(repository: URL(fileURLWithPath: path)) } }
+        presentationCache?.remove(repository: URL(fileURLWithPath: path))
     }
     private func applyFileStatus(_ newFiles: [GitFile]) {
         if files != newFiles { files = newFiles; filesGeneration = UUID() }
@@ -1335,11 +1323,12 @@ final class RepositoryStore: ObservableObject {
     }
     /// Re-selecting the current repository updates its files without reopening its history.
     func refreshFileStatus(paths: [String]? = nil) async {
-        guard let repository, !isBusy, refreshingRepository != repository.url else { return }
+        guard let repository, !isBusy, let refreshVersion = refreshGate.begin(for: repository.url) else { return }
         let version = repoVersion
-        let refreshVersion = UUID(); refreshReadVersion = refreshVersion
-        refreshingRepository = repository.url
-        defer { if refreshReadVersion == refreshVersion { refreshingRepository = nil } }
+        defer { refreshGate.finish(refreshVersion) }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && version == repoVersion && refreshGate.generation == refreshVersion && self.repository === repository
+        }
         do {
             let updated = try await repository.status(paths: paths)
             let newFiles: [GitFile]
@@ -1358,27 +1347,25 @@ final class RepositoryStore: ObservableObject {
                 newFiles = (files.filter { !includes($0.path) && !($0.originalPath.map(includes) ?? false) } + updated)
                     .sorted { $0.path < $1.path }
             } else { newFiles = updated }
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            guard isCurrent() else { return }
             applyFileStatus(newFiles)
             let state = try await repository.changeState(files: newFiles)
-            guard !Task.isCancelled, version == repoVersion, refreshReadVersion == refreshVersion else { return }
+            guard isCurrent() else { return }
             repositoryOperation = state.operation
             recreatableConflicts = state.recreatableConflicts ?? []
             if workspaceStatusFailure != nil { workspaceStatusFailure = nil; errorMessage = nil }
-            publishRepositoryChangeCount(newFiles.count, path: repository.url.path)
-            let previous = repositorySyncStates[repository.url.path]
+            sidebarState.updateChangeCount(newFiles.count, path: repository.url.path)
+            let previous = sidebarState.syncStates[repository.url.path]
             let sync = RepositorySyncState(ahead: previous?.ahead, behind: previous?.behind, conflicts: newFiles.filter(\.isConflict).count)
-            publishRepositorySyncState(sync, path: repository.url.path)
+            sidebarState.updateSyncState(sync, path: repository.url.path)
             setStatus("Refreshed · %@ changes · %@ staged", arguments: [String(files.count), String(stagedCount)])
             if state != lastObservedState {
                 if isHistoryDiff && historyUsesLocalEndpoints { await loadCommitFiles() }
                 else { await loadDiff() }
             }
-            if version == repoVersion, refreshReadVersion == refreshVersion, state.history == lastHistoryState { lastObservedState = state }
+            if isCurrent(), state.history == lastHistoryState { lastObservedState = state }
         } catch {
-            if !Task.isCancelled, !(error is CancellationError), version == repoVersion, refreshReadVersion == refreshVersion {
-                if !(await retainRepositoryWithUnreadableIndex(error, repository: repository)) { report(error) }
-            }
+            await handleRepositoryReadFailure(error, repository: repository, isCurrent: isCurrent)
         }
     }
     func stopBackgroundRepositorySync() {
@@ -1416,14 +1403,21 @@ final class RepositoryStore: ObservableObject {
                 }
             }
             var remaining = immediate ? [] : paths
-            while !immediateRemoteSyncPaths.isEmpty || !remaining.isEmpty {
-                let isImmediate = !immediateRemoteSyncPaths.isEmpty
-                let path = isImmediate ? immediateRemoteSyncPaths.removeFirst() : remaining.removeFirst()
+            var postponed = Set<String>()
+            while applicationActive, !Task.isCancelled {
+                let queued = immediateRemoteSyncPaths.first { !postponed.contains($0) }
+                guard let path = queued ?? remaining.first else { break }
+                let isImmediate = queued != nil
+                guard isImmediate || AuvGitPreferences.backgroundRefresh else { break }
                 remaining.removeAll { $0 == path }
-                guard applicationActive, !Task.isCancelled, isImmediate || AuvGitPreferences.backgroundRefresh else { break }
-                // A write blocks its repository, not unrelated projects in the sidebar.
-                guard !Self.stores.allObjects.contains(where: { $0.isBusy && ($0.repositoryURL == nil || $0.repositoryURL?.path == path) }) else { continue }
-                guard (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) else { continue }
+                guard (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) else {
+                    immediateRemoteSyncPaths.removeAll { $0 == path }
+                    continue
+                }
+                if Self.stores.allObjects.contains(where: { $0.isBusy && ($0.repositoryURL == nil || $0.repositoryURL?.path == path) }) {
+                    postponed.insert(path)
+                    continue
+                }
                 let repo = GitRepository(url: URL(fileURLWithPath: path))
                 var contactedRemote = false
                 if isImmediate || now >= (nextRemoteSync[path] ?? .distantPast) {
@@ -1433,9 +1427,10 @@ final class RepositoryStore: ObservableObject {
                         let remotes = (try await repo.workflowRead(["remote"])).split(separator: "\n").map(String.init)
                         var credentials: [String: NetworkCredential] = [:]
                         for remote in remotes {
-                            credentials[remote] = await authentication.savedCredential(for: repo, operation: .fetch, remoteName: remote)
+                            credentials[remote] = await authentication.credential(for: repo, operation: .fetch, remoteName: remote)
                         }
                         try await repo.backgroundFetch(credentialsByRemote: credentials)
+                        try Task.checkCancellation()
                         nextRemoteSync[path] = Date().addingTimeInterval(Double.random(in: 90...150))
                         for store in Self.stores.allObjects where store.repositoryURL == repo.url {
                             await store.refreshIfChanged()
@@ -1445,6 +1440,7 @@ final class RepositoryStore: ObservableObject {
                         nextRemoteSync[path] = Date().addingTimeInterval(300)
                     }
                 }
+                if !Task.isCancelled { immediateRemoteSyncPaths.removeAll { $0 == path } }
                 if contactedRemote { await refreshRecentRepositoryLocalState(path: path) }
             }
             recentSyncTask = nil
@@ -1459,17 +1455,17 @@ final class RepositoryStore: ObservableObject {
         guard mayPublish() else { return }
         let repo = GitRepository(url: URL(fileURLWithPath: path))
         guard let files = try? await RepositoryReadCoordinator.shared.status(repository: repo) else { return }
-        let text = await RepositoryReadCoordinator.shared.syncCounts(repository: repo)
+        let divergence = await RepositoryReadCoordinator.shared.upstreamDivergence(repository: repo)
         guard mayPublish() else { return }
-        let counts = text?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
-        publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: counts.count == 2 ? counts[0] : nil,
-            behind: counts.count == 2 ? counts[1] : nil, conflicts: files.filter(\.isConflict).count), path: path)
+        sidebarState.updateChangeCount(files.count, path: path)
+        sidebarState.updateSyncState(RepositorySyncState(ahead: divergence?.ahead,
+            behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     private func resetMainHistorySelection() {
         historyRef = nil; historyPath = nil
         if selectedHistoryIDs.isEmpty {
-            selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+            selectedCommit = nil
+            clearHistoryFileSelection()
             selectFirstHistoryCommit = true
         } else { selectFirstHistoryCommit = false }
         historyNavigationGeneration = UUID()
@@ -1478,28 +1474,15 @@ final class RepositoryStore: ObservableObject {
         guard lastObservedState != nil || workspaceStatusFailure != nil, !isBusy else { return }
         storeHistorySnapshot(currentHistorySnapshot(), for: path)
     }
-    private func storeHistorySnapshot(_ snapshot: HistoryMemorySnapshot, for path: String, persist: Bool = true) {
-        if historyMemoryCache[path] == nil, historyMemoryCache.count >= 32,
-           let oldest = openRepositories.first(where: { $0 != path && historyMemoryCache[$0] != nil }) ?? historyMemoryCache.keys.first {
-            historyMemoryCache.removeValue(forKey: oldest)
+    private func storeHistorySnapshot(_ snapshot: HistoryMemorySnapshot, for path: String,
+                                      treeIfMissing: [WorkspaceFileNode]? = nil, persist: Bool = true) {
+        if let treeIfMissing, WorkspaceTreeCache.shared.nodes(for: path) == nil {
+            WorkspaceTreeCache.shared.store(treeIfMissing, for: path)
         }
-        historyMemoryCache[path] = snapshot
+        historyMemoryCache.insert(snapshot, for: path, openPaths: openRepositories, activePath: repositoryURL?.path)
         if persist, followsCurrentBranch, let presentationCache {
-            let saved = RepositoryPresentationSnapshot(files: snapshot.files, branches: snapshot.branches, remoteNames: snapshot.remoteNames, branch: snapshot.branch,
-                stashes: snapshot.stashes, commits: snapshot.commits, commitFiles: snapshot.commitFiles,
-                tree: WorkspaceTreeCache.shared.nodes(for: path), loadedCount: snapshot.loadedCount, hasMore: snapshot.hasMore,
-                // Disk snapshots only present content; fresh validation supplies filesystem state.
-                observedState: nil, historyState: snapshot.historyState, mainHistoryHead: snapshot.mainHistoryHead,
-                historyScope: snapshot.historyScope, localUnpushedCommitHashes: snapshot.localUnpushedCommitHashes,
-                diffText: snapshot.diffText, diffIdentity: snapshot.diffIdentity, diffFilename: snapshot.diffFilename,
-                diffLeft: snapshot.diffLeft, diffRight: snapshot.diffRight, diffTitle: snapshot.diffTitle, diffArguments: snapshot.diffArguments,
-                workspaceStatusFailure: snapshot.workspaceStatusFailure)
-            Task { try? await presentationCache.save(saved, for: URL(fileURLWithPath: path)) }
-        }
-        while historyMemoryCache.count > 1 && (historyMemoryCache.values.reduce(0, { $0 + $1.files.count + $1.commits.count }) > 100_000
-            || historyMemoryCache.values.reduce(0, { $0 + $1.retainedBytes }) > 128 * 1024 * 1024) {
-            guard let oldest = historyMemoryCache.keys.first(where: { $0 != path && $0 != repositoryURL?.path }) else { break }
-            historyMemoryCache.removeValue(forKey: oldest)
+            let saved = snapshot.presentation(tree: WorkspaceTreeCache.shared.nodes(for: path))
+            presentationCache.save(saved, for: URL(fileURLWithPath: path))
         }
     }
     private func currentHistorySnapshot() -> HistoryMemorySnapshot {
@@ -1507,7 +1490,7 @@ final class RepositoryStore: ObservableObject {
         return HistoryMemorySnapshot(
             files: files, filesGeneration: filesGeneration, branches: branches, remoteNames: remoteNames, branch: branch, stashes: stashes,
             observedState: lastObservedState, historyState: lastHistoryState, mainHistoryHead: lastMainHistoryHead,
-            historyScope: loadedHistoryScope, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
+            historyScope: loadedHistoryPageSource?.query.cacheKey, commits: commits, incomingCommits: incomingHistory, hasMoreIncoming: incomingHistoryHasMore,
             loadedCount: historyLoadedCount,
             hasMore: hasMore,
             localUnpushedCommitHashes: localUnpushedCommitHashes,
@@ -1516,7 +1499,9 @@ final class RepositoryStore: ObservableObject {
             diffIdentity: displayedDiffIdentity, diffFilename: diffRevisionFilename,
             diffLeft: diffLeftRevision, diffRight: diffRightRevision,
             diffTitle: diffTitleKey, diffArguments: diffTitleArguments,
-            retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }), workspaceStatusFailure: workspaceStatusFailure
+            retainedBytes: diffText.utf8.count + revisions.reduce(0, { $0 + ($1.data?.count ?? 0) + ($1.text?.utf8.count ?? 0) }),
+            workspaceStatusFailure: workspaceStatusFailure, historyFileDetails: historyFileDetails,
+            historyPageSource: loadedHistoryPageSource, graphHeadCommitID: graphHeadCommitID
         )
     }
     private func restoreHistorySnapshot(_ snapshot: HistoryMemorySnapshot) {
@@ -1526,10 +1511,7 @@ final class RepositoryStore: ObservableObject {
         automaticallySelectedPath = nil; initialWorkspaceSelectionReady = true
         checkedHistoryRefs = nil; historyPinnedCommit = nil; historyStashHash = nil; historyStashRef = nil
         commitFiles = snapshot.commitFiles
-        diffText = snapshot.diffText; staticPreview = snapshot.staticPreview; conflictPreview = snapshot.conflictPreview
-        displayedDiffIdentity = snapshot.diffIdentity; diffRevisionFilename = snapshot.diffFilename
-        diffLeftRevision = snapshot.diffLeft; diffRightRevision = snapshot.diffRight
-        setDiffTitle(snapshot.diffTitle, arguments: snapshot.diffArguments)
+        historyFileDetails = snapshot.historyFileDetails
         loadingDiff = false; loadingHistory = false; selectFirstHistoryCommit = false
         files = snapshot.files; filesGeneration = snapshot.filesGeneration
         branches = snapshot.branches; remoteNames = snapshot.remoteNames; branch = snapshot.branch; stashes = snapshot.stashes
@@ -1538,24 +1520,36 @@ final class RepositoryStore: ObservableObject {
         incomingHistory = snapshot.incomingCommits; incomingHistoryHasMore = snapshot.hasMoreIncoming
         lastObservedState = snapshot.observedState; lastHistoryState = snapshot.historyState; lastMainHistoryHead = snapshot.mainHistoryHead
         if usesCheckedHistoryScope { configureCheckedHistoryRefs() }
+        graphHeadCommitID = snapshot.graphHeadCommitID
         commits = snapshot.commits
         historyLoadedCount = snapshot.loadedCount; hasMore = snapshot.hasMore
         localUnpushedCommitHashes = snapshot.localUnpushedCommitHashes
-        if snapshot.historyScope == currentHistoryScope {
-            loadedHistoryScope = snapshot.historyScope
-        } else { lastHistoryState = nil; loadedHistoryScope = nil }
+        let query = currentHistoryScope
+        loadedHistoryPageSource = snapshot.historyPageSource?.query == query ? snapshot.historyPageSource : nil
+        let needsGraphHead = snapshot.graphHeadCommitID == nil && snapshot.historyPageSource == nil && !snapshot.commits.isEmpty
+        if needsGraphHead || (loadedHistoryPageSource == nil && (snapshot.historyPageSource != nil || snapshot.historyScope != query.cacheKey)) {
+            lastHistoryState = nil
+        }
         historyRestoreDepth = snapshot.loadedCount
         let virtualIDs: Set<String> = [HistoryEndpoint.workingTree.id, HistoryEndpoint.index.id]
         let restoredVirtualSelection = !(snapshot.viewState.selectedHistoryIDs ?? []).isDisjoint(with: virtualIDs)
             || snapshot.viewState.selectedCommit.map(virtualIDs.contains) == true
         if usesCheckedHistoryScope && restoredVirtualSelection {
-            commitFiles = []; selectedCommitPath = nil; clearDiff(); setDiffTitle("Select a file to view changes")
+            clearHistoryFileSelection()
         }
-        if followsCurrentBranch {
-            normalizeJournalSelection()
-            if snapshot.viewState.displaysHistorySelection == true || snapshot.viewState.historyComparisonRange != nil || snapshot.diffTitle == "%@  /  %@" {
-                clearDiff(); setDiffTitle("Select a file to view changes")
-            }
+        if followsCurrentBranch { normalizeJournalSelection() }
+        let obsoleteLogSelection = usesCheckedHistoryScope && restoredVirtualSelection
+        let obsoleteJournalPreview = followsCurrentBranch && (snapshot.viewState.displaysHistorySelection == true ||
+            snapshot.viewState.historyComparisonRange != nil || snapshot.diffTitle == "%@  /  %@")
+        if !obsoleteLogSelection, !obsoleteJournalPreview, snapshot.diffIdentity == requestedDiffIdentity {
+            diffText = snapshot.diffText
+            staticPreview = snapshot.staticPreview; conflictPreview = snapshot.conflictPreview
+            displayedDiffIdentity = snapshot.diffIdentity; diffRevisionFilename = snapshot.diffFilename
+            diffLeftRevision = snapshot.diffLeft; diffRightRevision = snapshot.diffRight
+            setDiffTitle(snapshot.diffTitle, arguments: snapshot.diffArguments)
+        } else {
+            clearDiff()
+            setDiffTitle("Select a file to view changes")
         }
     }
     func setShowMergedCommits(_ value: Bool) {
@@ -1579,84 +1573,87 @@ final class RepositoryStore: ObservableObject {
         if let repositoryURL { HistoryBranchScope.save(refs, repository: repositoryURL) }
         historyStashHash = nil; historyStashRef = nil; historyPath = nil; historyPinnedCommit = nil
         if historyRef?.hasPrefix("refs/tags/") == true { historyRef = ref }
-        selectedCommit = nil; selectedCommitPath = nil; commitFiles = []
+        selectedCommit = nil
+        clearHistoryFileSelection()
         // A scope checkbox reloads commits without navigating the reference sidebar.
         selectFirstHistoryCommit = true
         Task { await loadHistory(reset: true) }
     }
-    func loadHistory(reset: Bool) async {
-        guard !Task.isCancelled, reset || !loadingHistory else { return }
+    @discardableResult
+    func loadHistory(reset: Bool) async -> Bool {
+        guard !Task.isCancelled, reset || !loadingHistory else { return false }
         historyTask?.cancel()
         let task = Task { await performLoadHistory(reset: reset) }
         historyTask = task
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
-    private func performLoadHistory(reset: Bool) async {
-        guard !Task.isCancelled else { return }
-        guard let repository else { return }
-        if !reset, loadingHistory { return }
-        let version = UUID(); historyVersion = version; loadingHistory = true
-        let skip = reset ? 0 : historyLoadedCount
-        let requestedCount = reset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
+    private func performLoadHistory(reset requestedReset: Bool) async -> Bool {
+        guard !Task.isCancelled, let repository, requestedReset || !loadingHistory else { return false }
+        let query = currentHistoryScope
+        let version = UUID()
+        historyVersion = version
+        loadingHistory = true
+        defer { if historyVersion == version { loadingHistory = false } }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && historyVersion == version && self.repository === repository && currentHistoryScope == query
+        }
+        let requestedCount = requestedReset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
         do {
-            let stashHashes: [String]
-            if followsCurrentBranch { stashHashes = stashes.map(\.hash) }
-            else if historyPinnedCommit == nil, historyStashHash == nil, historyRef?.hasPrefix("refs/tags/") != true {
-                stashHashes = HistoryBranchScope.selectedStashHashes(checkedHistoryRefs ?? [HistoryBranchScope.allStashes], stashes: stashes)
-            } else { stashHashes = [] }
-            let currentGraphHead = try? await repository.workflowRevision("HEAD")
-            let requestedSearch = historySearch, requestedAuthor = historyAuthor
-            let requestedPath = followsCurrentBranch ? nil : historyPath
-            let requestedRef = followsCurrentBranch ? (auxiliaryHistoryBranch == nil ? "HEAD" : nil) : (historyPinnedCommit ?? historyRef)
-            let firstParent = followsCurrentBranch && !showMergedCommits
-            let requestedRefs = followsCurrentBranch && auxiliaryHistoryBranch != nil ? ["HEAD", auxiliaryHistoryBranch!] : followsCurrentBranch || historyPinnedCommit != nil || historyStashHash != nil || historyRef?.hasPrefix("refs/tags/") == true ? nil : checkedHistoryRefs.map { HistoryBranchScope.revisionRefs($0, branches: branches, stashes: stashes) }
-            let includeRecyclable = !followsCurrentBranch && historyPinnedCommit == nil && historyStashHash == nil && historyRef?.hasPrefix("refs/tags/") != true && checkedHistoryRefs?.contains(HistoryBranchScope.recyclable) == true
-            async let localRows = repository.log(limit: requestedCount + 1, skip: skip, search: requestedSearch,
-                path: requestedPath, ref: requestedRef, author: requestedAuthor, firstParent: firstParent,
-                refs: requestedRefs, stashHashes: stashHashes, includeRecyclable: includeRecyclable)
-            let includesIncoming = historyPinnedCommit == nil && historyStashHash == nil && historyPath == nil && historyRef?.hasPrefix("refs/tags/") != true
-            let previousIncoming = reset ? [] : incomingHistory
-            let readIncoming = includesIncoming && (reset || incomingHistoryHasMore)
-            let remoteRefs = readIncoming ? visibleHistoryRemoteBranchNames.map { "refs/remotes/" + $0 }.sorted() : []
-            async let incomingPage = repository.log(limit: requestedCount + 1, skip: previousIncoming.count,
-                search: requestedSearch, author: requestedAuthor, refs: remoteRefs, incomingOnly: true)
-            let (rows, incomingRows) = try await (localRows, incomingPage)
-            guard !Task.isCancelled, historyVersion == version else { return }
-            let page = Array(rows.prefix(requestedCount))
-            let existingHashes = Set(commits.map(\.hash))
-            let existing = reset ? page : commits + page.filter { !existingHashes.contains($0.hash) }
-            let incoming = includesIncoming ? previousIncoming + Array(incomingRows.prefix(requestedCount)) : []
-            let hasMoreIncoming = readIncoming ? incomingRows.count > requestedCount : (includesIncoming && incomingHistoryHasMore)
-            let incomingHashes = Set(incoming.map(\.hash))
-            var updatedCommits = incoming + existing.filter { !incomingHashes.contains($0.hash) }
-            if !requestedSearch.isEmpty || !requestedAuthor.isEmpty || requestedPath != nil {
-                updatedCommits = try await repository.projectedHistory(updatedCommits)
+            for attempt in 0..<2 {
+                let references = try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable)
+                guard isCurrent() else { return false }
+                let source = HistoryPageSource(query: query, references: references)
+                let reset = requestedReset || attempt > 0 || loadedHistoryPageSource != source
+                let skip = reset ? 0 : historyLoadedCount
+                let previousIncoming = reset ? [] : incomingHistory
+                let readIncoming = reset || incomingHistoryHasMore
+                async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip, references: references)
+                async let incomingPage = query.incomingPage(in: repository, limit: requestedCount + 1, skip: previousIncoming.count, hasMore: readIncoming)
+                let (rows, incomingRows) = try await (localRows, incomingPage)
+                guard isCurrent() else { return false }
+                let page = Array(rows.prefix(requestedCount))
+                let existingHashes = Set(commits.map(\.hash))
+                let existing = reset ? page : commits + page.filter { !existingHashes.contains($0.hash) }
+                let incoming = previousIncoming + Array(incomingRows.prefix(requestedCount))
+                let hasMoreIncoming = incomingRows.count > requestedCount
+                let incomingHashes = Set(incoming.map(\.hash))
+                var updatedCommits = incoming + existing.filter { !incomingHashes.contains($0.hash) }
+                if !query.search.isEmpty || !query.author.isEmpty || query.path != nil {
+                    updatedCommits = try await repository.projectedHistory(updatedCommits)
+                }
+                let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
+                updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
+                let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
+                guard isCurrent() else { return false }
+                // Both streams must still describe the same repository history.
+                guard try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable) == references else { continue }
+                guard isCurrent() else { return false }
+                graphHeadCommitID = references.head
+                incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming
+                if commits != updatedCommits { commits = updatedCommits }
+                historyLoadedCount = skip + page.count
+                hasMore = rows.count > requestedCount || hasMoreIncoming
+                if reset { historyRestoreDepth = nil }
+                localUnpushedCommitHashes = unpushed
+                loadedHistoryPageSource = source
+                if reset, selectFirstHistoryCommit {
+                    selectFirstHistoryCommit = false; selectedCommit = updatedCommits.first?.hash
+                    await loadCommitFiles()
+                    guard isCurrent() else { return false }
+                }
+                if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
+                    let selected = query.retainsSelectedCommit ? try? await repository.log(limit: 1, ref: selectedCommit).first : nil
+                    guard isCurrent() else { return false }
+                    if self.selectedCommit == selectedCommit {
+                        if let selected { commits.append(selected) }
+                        else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
+                    }
+                }
+                cacheCurrentHistory(for: repository.url.path)
+                return true
             }
-            let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
-            updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
-            let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
-            guard historyVersion == version, self.repository === repository else { return }
-            guard !Task.isCancelled else { return }
-            graphHeadCommitID = currentGraphHead
-            incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming
-            if commits != updatedCommits { commits = updatedCommits }
-            historyLoadedCount = skip + page.count
-            hasMore = rows.count > requestedCount || hasMoreIncoming
-            if reset { historyRestoreDepth = nil }
-            localUnpushedCommitHashes = unpushed
-            if reset, selectFirstHistoryCommit {
-                selectFirstHistoryCommit = false; selectedCommit = updatedCommits.first?.hash
-                await loadCommitFiles()
-                guard !Task.isCancelled, historyVersion == version else { return }
-            }
-            if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }), !commits.contains(where: { $0.hash == selectedCommit }) {
-                if !followsCurrentBranch, checkedHistoryRefs == nil || historyStashHash != nil, let selected = try? await repository.log(limit: 1, ref: selectedCommit).first, historyVersion == version { commits.append(selected) }
-                else if !isRestoringViewState { self.selectedCommit = nil; commitFiles = []; selectedCommitPath = nil }
-            }
-            loadedHistoryScope = currentHistoryScope
-            cacheCurrentHistory(for: repository.url.path)
-        } catch { if !Task.isCancelled, !(error is CancellationError), historyVersion == version { report(error) } }
-        if historyVersion == version { loadingHistory = false }
+        } catch { if !(error is CancellationError), isCurrent() { report(error) } }
+        return false
     }
     func showStashHistory(ref: String) {
         guard let repository else { return }
@@ -1671,7 +1668,6 @@ final class RepositoryStore: ObservableObject {
     func showHistory(path: String?, ref: String?) {
         historyPinnedCommit = nil
         historyStashHash = nil; historyStashRef = nil
-        stashUntrackedPaths = []
         if persistsSession {
             guard let repository else { return }
             LogPresenter.show(repository: repository, path: path, ref: ref, applyFilter: true)
@@ -1680,12 +1676,14 @@ final class RepositoryStore: ObservableObject {
         selectFirstHistoryCommit = true
         historyPath = path; historyRef = HistoryReference.canonical(ref, branches: branches); historySearch = ""; historyAuthor = ""; selectedCommit = nil
         historyNavigationGeneration = UUID()
-        commitFiles = []; selectedCommitPath = nil; mode = "history"
+        clearHistoryFileSelection(); mode = "history"
         Task { await loadHistory(reset: true) }
     }
     func scheduleSearch() {
-        if !isRestoringViewState { selectedCommit = nil; selectedCommitPath = nil; commitFiles = [] }
-        historyVersion = UUID(); searchTask?.cancel()
+        if !isRestoringViewState { selectedCommit = nil; clearHistoryFileSelection() }
+        historyTask?.cancel()
+        historyVersion = UUID(); loadingHistory = false
+        searchTask?.cancel()
         searchTask = Task { try? await Task.sleep(nanoseconds: 250_000_000); guard !Task.isCancelled else { return }; await loadHistory(reset: true) }
     }
     func loadCommitFiles() async {
@@ -1695,36 +1693,48 @@ final class RepositoryStore: ObservableObject {
         detailTask = task
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
-    private func performLoadCommitFiles() async {
-        guard !Task.isCancelled else { return }
-        guard isHistoryDiff else { return }
-        let retainedPath = selectedCommitPath
-        let version = UUID(); detailVersion = version; commitFiles = []; selectedCommitPath = nil
-        guard let repository, let selectedCommit else { await loadDiff(); return }
-        do {
-            let result: [GitCommitFile]
-            activeDetailStashHash = historyStashHash == selectedCommit ? selectedCommit : stashes.first(where: { $0.hash == selectedCommit })?.hash
-            if let range = historyComparisonRange {
-                activeDetailStashHash = nil; stashUntrackedPaths = []
-                result = try await repository.comparisonFiles(from: range.from, to: range.to)
-            } else if selectedCommit == HistoryEndpoint.index.id {
-                activeDetailStashHash = nil; stashUntrackedPaths = []
-                result = try await repository.status().filter(\.isStaged).map { GitCommitFile(path: $0.path, status: $0.indexStatus, originalPath: $0.originalPath) }
-            } else if activeDetailStashHash == selectedCommit {
-                let stash = try await StashHistory.files(repository: repository, hash: selectedCommit)
-                guard !Task.isCancelled, detailVersion == version else { return }
-                stashUntrackedPaths = stash.untracked
-                result = stash.files
-            } else { stashUntrackedPaths = []; result = try await repository.commitFiles(hash: selectedCommit) }
-            guard !Task.isCancelled, detailVersion == version, self.repository === repository else { return }
-            commitFiles = result
-            selectedCommitPath = retainedPath.flatMap { path in result.contains(where: { $0.path == path }) ? path : nil } ?? result.first?.path
-            await loadDiff()
-        } catch { if !Task.isCancelled, !(error is CancellationError), detailVersion == version { report(error) } }
+    func clearHistoryFileSelection() {
+        historyFileDetails = nil
+        if !commitFiles.isEmpty { commitFiles = [] }
+        if selectedCommitPath != nil { selectedCommitPath = nil }
     }
-    func comparisonRevision(for path: String) -> String? {
+
+    private func performLoadCommitFiles() async {
+        guard !Task.isCancelled, isHistoryDiff else { return }
+        let retainedPath = selectedCommitPath
+        let version = UUID()
+        detailVersion = version
+        guard let repository, let source = historyFileSource else {
+            clearHistoryFileSelection()
+            await loadDiff()
+            return
+        }
+        let refreshing = historyFileDetails?.source == source
+        if !refreshing { clearHistoryFileSelection() }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && detailVersion == version && self.repository === repository
+                && isHistoryDiff && historyFileSource == source
+        }
+        do {
+            let result = try await source.read(in: repository)
+            guard isCurrent() else { return }
+            let keepDeselection = refreshing && !commitFiles.isEmpty && selectedCommitPath == nil
+            let preferredPath = selectedCommitPath ?? retainedPath
+            if commitFiles != result.files { commitFiles = result.files }
+            historyFileDetails = (source, result.untracked)
+            let nextPath = preferredPath.flatMap { path in result.files.contains { $0.path == path } ? path : nil } ?? result.files.first?.path
+            if selectedCommitPath != nextPath, !keepDeselection { selectedCommitPath = nextPath }
+            await loadDiff()
+        } catch { if !(error is CancellationError), isCurrent() { report(error) } }
+    }
+    private var historyFileSource: HistoryFileSource? {
         guard let hash = selectedCommit else { return nil }
-        return hash == activeDetailStashHash && stashUntrackedPaths.contains(path) ? hash + "^3" : hash
+        if let historyComparisonRange { return .range(historyComparisonRange) }
+        if hash == HistoryEndpoint.index.id { return .index }
+        if hash == HistoryEndpoint.workingTree.id { return .range(.init(from: .index, to: .workingTree)) }
+        guard selectedHistoryIDs.count <= 1 else { return nil }
+        if historyStashHash == hash || stashes.contains(where: { $0.hash == hash }) { return .stash(hash) }
+        return .commit(hash)
     }
     func loadDiff() async {
         guard !Task.isCancelled else { return }
@@ -1750,9 +1760,7 @@ final class RepositoryStore: ObservableObject {
         let identity = requestedDiffIdentity, requestedIgnoreWhitespace = ignoreWhitespace
         guard let repository else { clearDiff(); return }
         let target: DiffTarget, title: String, arguments: [String]
-        let stashHash = isHistoryDiff && selectedCommit == activeDetailStashHash ? selectedCommit : nil
-        let stashPath = selectedCommitPath
-        let untrackedStash = selectedCommitPath.map { stashUntrackedPaths.contains($0) } ?? false
+        let requestedHistorySource = isHistoryDiff ? historyFileSource : nil
         let conflictPath = !isHistoryDiff && mode == "workspace" && selectedFile?.isConflict == true ? selectedFile?.path : nil
         if isHistoryDiff {
             guard let hash = selectedCommit, let path = selectedCommitPath else {
@@ -1776,11 +1784,11 @@ final class RepositoryStore: ObservableObject {
                 let snapshot = try await repository.fileComparison(path: conflictPath)
                 text = ""; preview = snapshot.requiresStaticPreview ? snapshot : nil
                 conflict = snapshot.requiresStaticPreview ? nil : snapshot
-            } else if let stashHash, let path = stashPath {
+            } else if case let .stash(stashHash) = requestedHistorySource, case let .commit(revision, path) = target {
                 let snapshot = try await repository.comparisonPreview(target: target)
                 if snapshot.requiresStaticPreview { text = ""; preview = snapshot }
                 else {
-                    let raw = try await StashHistory.diff(repository: repository, hash: stashHash, path: path, untracked: untrackedStash)
+                    let raw = try await StashHistory.diff(repository: repository, hash: stashHash, path: path, untracked: revision != stashHash)
                     text = try await snapshot.displayPatch(fallingBackFrom: raw, ignoreWhitespace: requestedIgnoreWhitespace)
                     preview = nil
                 }
@@ -1790,7 +1798,8 @@ final class RepositoryStore: ObservableObject {
                 text = result.text; preview = result.preview; conflict = nil
             }
             guard !Task.isCancelled, diffVersion == version, self.repository === repository, requestedDiffIdentity == identity,
-                  pendingRepositoryPath.map({ Self.sameRepositoryLocation(URL(fileURLWithPath: $0), repository.url) }) ?? true else { return }
+                  requestedHistorySource == (isHistoryDiff ? historyFileSource : nil),
+                  pendingRepositoryPath.map({ RepositoryLocation.matches(URL(fileURLWithPath: $0), repository.url) }) ?? true else { return }
             displayedDiffIdentity = identity
             if diffText != text { diffText = text }
             staticPreview = preview; conflictPreview = conflict
@@ -1852,7 +1861,7 @@ final class RepositoryStore: ObservableObject {
         historyTask?.cancel(); historyTask = nil; detailTask?.cancel(); detailTask = nil
         historySelectionTask?.cancel(); historySelectionVersion = UUID()
         diffTask?.cancel(); diffTask = nil
-        refreshReadVersion = UUID(); refreshingRepository = nil; diffVersion = UUID(); historyVersion = UUID()
+        refreshGate.invalidate(); diffVersion = UUID(); historyVersion = UUID()
         isBusy = true; beginUserOperation(name)
         let operationID = currentUserOperationID
         let progress = progressHandler(for: repository, operationID: operationID)
@@ -1908,10 +1917,9 @@ final class RepositoryStore: ObservableObject {
         if repositoryURL?.standardizedFileURL.path == URL(fileURLWithPath: path).standardizedFileURL.path { await refresh(); return }
         let target = GitRepository(url: URL(fileURLWithPath: path))
         guard let files = try? await target.status() else { return }
-        let text = try? await target.workflowRead(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-        let counts = text?.split(whereSeparator: { $0.isWhitespace }).compactMap { Int($0) } ?? []
-        publishRepositoryChangeCount(files.count, path: path)
-        publishRepositorySyncState(RepositorySyncState(ahead: counts.count == 2 ? counts[0] : nil, behind: counts.count == 2 ? counts[1] : nil, conflicts: files.filter(\.isConflict).count), path: path)
+        let divergence = try? await target.upstreamDivergence()
+        sidebarState.updateChangeCount(files.count, path: path)
+        sidebarState.updateSyncState(RepositorySyncState(ahead: divergence?.ahead, behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
     }
     var canStageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .stage, files: files, selection: selectedPaths).isEmpty }
     var canUnstageSelection: Bool { repository != nil && !isBusy && !WorkspaceFileActionTargets.paths(for: .unstage, files: files, selection: selectedPaths).isEmpty }
@@ -1932,6 +1940,21 @@ final class RepositoryStore: ObservableObject {
         activityRecords.insert((Date(), name, nil), at: 0)
         setStatus("%@ completed", arguments: [name])
     }
+    @discardableResult
+    func saveWorkspaceConflictDraft(_ file: URL) async -> Bool {
+        guard !isBusy else { return false }
+        return await conflictEdits.save(file) { repository, saved in
+            if self.repository === repository, pendingRepositoryPath == nil, !isHistoryDiff,
+               displayedDiffIdentity == requestedDiffIdentity, conflictPreview?.path == saved.path {
+                diffTask?.cancel()
+                loadingDiff = false
+                conflictPreview = saved
+            }
+            await refreshAfterRepositoryChange(at: repository.url)
+            notifyRepositoryChange(repository)
+        }
+    }
+
     func notifyRepositoryChange(_ repository: GitRepository) {
         NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url, userInfo: ["sourceStore": self])
     }
@@ -1987,13 +2010,64 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
         refreshTimer?.invalidate(); pollingTask?.cancel()
         store?.stopBackgroundRepositorySync(); store?.flushSession()
     }
+    private var workspaceSessions: [RepositoryStore] {
+        guard let store else { return [] }
+        return store.workspaceProjects?.sessions ?? [store]
+    }
+
+    var hasPendingWorkspaceEdits: Bool {
+        workspaceSessions.contains { $0.conflictEdits.hasPendingChanges }
+    }
+
+    func prepareWorkspaceEditsToTerminate(
+        confirm: (URL) -> NSApplication.ModalResponse,
+        showError: (String) -> Void
+    ) async -> Bool {
+        let sessions = workspaceSessions.filter { $0.conflictEdits.hasPendingChanges }
+        guard sessions.allSatisfy({ !$0.isBusy && !$0.conflictEdits.hasSaveInProgress }) else { return false }
+        var approvedDiscards = Set<UUID>()
+        for session in sessions {
+            let drafts = session.conflictEdits.pendingDrafts
+            for (file, revision) in drafts.sorted(by: { $0.key.path < $1.key.path }) {
+                let response = confirm(file)
+                guard session.conflictEdits.pendingDrafts[file] == revision else { return false }
+                switch response {
+                case .alertFirstButtonReturn:
+                    guard await session.saveWorkspaceConflictDraft(file) else {
+                        if let message = session.conflictEdits.error(for: file) { showError(message) }
+                        return false
+                    }
+                case .alertSecondButtonReturn:
+                    // Keep the draft if another document cancels quitting.
+                    approvedDiscards.insert(revision)
+                default: return false
+                }
+            }
+        }
+        return workspaceSessions.allSatisfy { session in
+            !session.conflictEdits.hasSaveInProgress &&
+                session.conflictEdits.pendingDrafts.values.allSatisfy(approvedDiscards.contains)
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard ComparePresenter.hasUnsavedChanges || WorkspaceTextPreviewPresenter.hasUnsavedChanges else { store?.flushSession(); return .terminateNow }
+        guard hasPendingWorkspaceEdits || ComparePresenter.hasUnsavedChanges || WorkspaceTextPreviewPresenter.hasUnsavedChanges else {
+            store?.flushSession()
+            return .terminateNow
+        }
         Task {
-            let previewApproved = WorkspaceTextPreviewPresenter.prepareToTerminate()
-            let approved = previewApproved ? await ComparePresenter.prepareToTerminate() : false
-            if approved { self.store?.flushSession() }
-            sender.reply(toApplicationShouldTerminate: approved)
+            let approved = WorkspaceTextPreviewPresenter.prepareToTerminate()
+            let comparisonsApproved = approved ? await ComparePresenter.prepareToTerminate() : false
+            let workspaceApproved = comparisonsApproved ? await prepareWorkspaceEditsToTerminate(
+                confirm: { DialogAppearance.confirmClose(message: $0.path) },
+                showError: { message in
+                    let alert = NSAlert()
+                    alert.messageText = message
+                    alert.runModal()
+                }
+            ) : false
+            if workspaceApproved { self.store?.flushSession() }
+            sender.reply(toApplicationShouldTerminate: workspaceApproved)
         }
         return .terminateLater
     }
@@ -2036,7 +2110,7 @@ extension RepositoryStore {
         selectedHistoryIDs = realIDs
         selectedCommit = primary
         displaysHistorySelection = false; historyComparisonRange = nil
-        selectedCommitPath = nil; commitFiles = []; mode = "workspace"
+        clearHistoryFileSelection(); mode = "workspace"
     }
 
     /// Cached log selections may predate the removal of workspace/index rows.
@@ -2048,7 +2122,7 @@ extension RepositoryStore {
         selectedHistoryIDs = realIDs
         if hasVirtualPrimary { selectedCommit = realIDs.sorted().first }
         historyComparisonRange = nil
-        selectedCommitPath = nil; commitFiles = []
+        clearHistoryFileSelection()
     }
 
     func selectHistoryRows(_ ids: Set<String>) {
@@ -2065,7 +2139,7 @@ extension RepositoryStore {
         if !selected.contains(selectedCommit ?? "") {
             selectedCommit = (historyVirtualRows.map(\.id) + commits.map(\.hash)).first(where: selected.contains)
         }
-        commitFiles = []; selectedCommitPath = nil; clearDiff()
+        clearHistoryFileSelection(); clearDiff()
         guard let repository, !selected.isEmpty else { return }
         let ordered = commits.map(\.hash)
         historySelectionTask = Task {
@@ -2096,15 +2170,10 @@ extension RepositoryStore {
     }
 
     func historyComparisonTarget(for path: String) -> DiffTarget? {
-        guard let hash = selectedCommit else { return nil }
-        if let range = historyComparisonRange {
-            let file = commitFiles.first { $0.path == path } ?? GitCommitFile(path: path, status: "M")
-            return range.target(for: file)
-        }
-        if hash == HistoryEndpoint.index.id { return .staged(path: path) }
-        if hash == HistoryEndpoint.workingTree.id { return .between(from: .index, to: .workingTree, path: path) }
-        guard selectedHistoryIDs.count <= 1 else { return nil }
-        return .commit(hash: comparisonRevision(for: path) ?? hash, path: path)
+        guard let source = historyFileSource else { return nil }
+        let file = commitFiles.first { $0.path == path } ?? GitCommitFile(path: path, status: "M")
+        let untracked = historyFileDetails?.source == source && historyFileDetails?.untracked.contains(path) == true
+        return source.target(for: file, untrackedStashFile: untracked)
     }
 
     func showWorkspaceDiff() {

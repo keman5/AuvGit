@@ -11,6 +11,12 @@ struct ComparisonEditRequest: Equatable, Sendable {
     var rules = ComparisonRules()
     var endings: [ComparisonLineEnding] = []
     var baseline: Int { conflict ? (ids.firstIndex(of: "worktree") ?? 0) : 0 }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ids == rhs.ids && lhs.language == rhs.language && lhs.syntax == rhs.syntax &&
+            lhs.characters == rhs.characters && lhs.conflict == rhs.conflict &&
+            lhs.rules == rhs.rules && lhs.endings == rhs.endings && FileText.matches(lhs.texts, rhs.texts)
+    }
 }
 
 struct ComparisonEditAnalysis: Sendable {
@@ -34,7 +40,7 @@ actor ComparisonEditWorker {
                 try Task.checkCancellation()
                 let key = request.ids[source] + "→" + request.ids[target]
                 if let (old, result) = previous, old.ids == request.ids, old.rules == request.rules, old.endings == request.endings,
-                   old.texts[source] == request.texts[source], old.texts[target] == request.texts[target], let diff = result.diffs[key] {
+                   FileText.matches(old.texts[source], request.texts[source]), FileText.matches(old.texts[target], request.texts[target]), let diff = result.diffs[key] {
                     diffs[key] = diff
                 } else { diffs[key] = TextLineDiff(source: comparisonTexts[source], target: comparisonTexts[target], rules: request.rules) }
             }
@@ -42,7 +48,7 @@ actor ComparisonEditWorker {
         let tokens = try request.ids.indices.map { index -> [SyntaxToken] in
             try Task.checkCancellation()
             guard request.syntax else { return [] }
-            if let (old, result) = previous, old.ids == request.ids, old.syntax, old.language == request.language, old.texts[index] == request.texts[index] { return result.tokens[index] }
+            if let (old, result) = previous, old.ids == request.ids, old.syntax, old.language == request.language, FileText.matches(old.texts[index], request.texts[index]) { return result.tokens[index] }
             return SyntaxHighlighter.tokens(in: request.texts[index], path: request.language)
         }
         var characters: [String: [Int: CharacterDiff]] = [:]

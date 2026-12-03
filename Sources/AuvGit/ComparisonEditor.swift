@@ -72,6 +72,13 @@ struct ComparisonEditorColumn: Identifiable, Equatable {
     var detail: String = ""
     var preservesUndo: Bool = false
     var lineEnding: ComparisonLineEnding = .lf
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title && lhs.isEditable == rhs.isEditable &&
+            lhs.message == rhs.message && lhs.firstLine == rhs.firstLine && lhs.detail == rhs.detail &&
+            lhs.preservesUndo == rhs.preservesUndo && lhs.lineEnding == rhs.lineEnding &&
+            FileText.matches(lhs.text, rhs.text)
+    }
 }
 
 struct ComparisonCursorStatus {
@@ -343,7 +350,7 @@ struct ComparisonEditor: NSViewRepresentable {
                 pane.wrap(value.wrapLines)
                 let font = EditorPreferences.font(name: value.fontName, size: value.fontSize)
                 if pane.text.font != font { pane.text.font = font }
-                if pane.text.string != column.text {
+                if !FileText.matches(pane.text.string, column.text) {
                     pane.invalidateDocumentSize()
                     let selected = pane.text.selectedRange()
                     if pane.preservesUndo && pane.hasLoadedContent {
@@ -482,7 +489,7 @@ struct ComparisonEditor: NSViewRepresentable {
             scheduleCommandState()
             scheduleChangeNavigationState()
             if model.resolver != nil, pane.id == "worktree" {
-                if !analyzingEdit, text.string != model.columns.first(where: { $0.id == pane.id })?.text,
+                if !analyzingEdit, !FileText.matches(text.string, model.columns.first(where: { $0.id == pane.id })?.text),
                    panes.reduce(0, { $0 + $1.text.string.utf16.count }) > 8_192 { scheduleEditAnalysis() }
                 guard !analyzingEdit, let index = ConflictDraft.blockIndex(atUTF16Offset: text.selectedRange().location, in: text.string) else { return }
                 model.resolver?.selectedBlock = index
@@ -661,7 +668,7 @@ struct ComparisonEditor: NSViewRepresentable {
         private func conflictBlocks(in text: String) -> [ConflictDraft.Block] {
             var text = text
             text.makeContiguousUTF8()
-            if cachedConflictText != text {
+            if !FileText.matches(cachedConflictText, text) {
                 cachedConflictText = text
                 cachedConflictBlocks = ConflictDraft.blocks(in: text)
             }
@@ -682,7 +689,7 @@ struct ComparisonEditor: NSViewRepresentable {
             }
         }
         private func currentAlignment(_ texts: [String], baseline: Int) -> ComparisonAlignment {
-            if cachedAlignment == nil || texts != cachedAlignmentTexts || baseline != cachedAlignmentBaseline || cachedConflictMode != (model.resolver != nil) {
+            if cachedAlignment == nil || !FileText.matches(texts, cachedAlignmentTexts) || baseline != cachedAlignmentBaseline || cachedConflictMode != (model.resolver != nil) {
                 cachedAlignmentTexts = texts; cachedAlignmentBaseline = baseline; cachedConflictMode = model.resolver != nil
                 cachedAlignment = ComparisonAlignment(texts: texts, baseline: baseline, conflictBlocks: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], rules: model.comparisonRules, endings: model.columns.map(\.lineEnding))
                 alignmentBuildCount += 1
@@ -702,7 +709,7 @@ struct ComparisonEditor: NSViewRepresentable {
         }
         private func difference(_ source: Pane, _ target: Pane) -> TextLineDiff {
             let texts = paneTexts()
-            if diffTexts != texts { diffTexts = texts; cachedDiffs = [:] }
+            if !FileText.matches(diffTexts, texts) { diffTexts = texts; cachedDiffs = [:] }
             let key = source.id + "→" + target.id
             if let cached = cachedDiffs[key] { return cached }
             let diff = TextLineDiff(source: comparisonText(source), target: comparisonText(target), rules: model.comparisonRules)
@@ -730,7 +737,7 @@ struct ComparisonEditor: NSViewRepresentable {
             panes.forEach { $0.prepareTextGeometry() }
             let texts = paneTexts()
             let geometry = geometrySignature()
-            guard texts != alignedTexts || geometry != alignmentGeometry else { return }
+            guard !FileText.matches(texts, alignedTexts) || geometry != alignmentGeometry else { return }
             alignedTexts = texts
             alignmentGeometry = geometry
             let baseline = model.resolver != nil ? (panes.firstIndex(where: { $0.id == "worktree" }) ?? 0) : 0
@@ -738,7 +745,7 @@ struct ComparisonEditor: NSViewRepresentable {
             var naturalLayoutsMeasured: Set<String> = []
             let heights = panes.enumerated().map { index, pane -> [Double] in
                 let naturalGeometry = "\(model.wrapLines)|\(model.fontName)|\(model.fontSize)|\(model.tabWidth)|" + (model.wrapLines ? String(describing: pane.text.textContainer?.containerSize.width) : "unwrapped")
-                if let cached = naturalLayouts[pane.id], cached.text == texts[index], cached.geometry == naturalGeometry { return cached.heights }
+                if let cached = naturalLayouts[pane.id], FileText.matches(cached.text, texts[index]), cached.geometry == naturalGeometry { return cached.heights }
                 let font = pane.text.font ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
                 let fallback = Double(pane.text.layoutManager?.defaultLineHeight(for: font) ?? font.pointSize)
                 let measured: [Double]
@@ -773,7 +780,7 @@ struct ComparisonEditor: NSViewRepresentable {
             }
             for (index, pane) in panes.enumerated() {
                 guard let storage = pane.text.textStorage else { continue }
-                if let applied = appliedPadding[pane.id], applied.text == texts[index], applied.geometry == geometry,
+                if let applied = appliedPadding[pane.id], FileText.matches(applied.text, texts[index]), applied.geometry == geometry,
                    applied.before == padding.before[index], applied.after == padding.after[index] {
                     pane.alignedHeight = sharedHeight; pane.fitDocument(); continue
                 }
@@ -889,7 +896,7 @@ struct ComparisonEditor: NSViewRepresentable {
                         guard let edit = ComparisonTransfer.edit(source: source.text.string, target: target.text.string, selection: selection, granularity: kind, rules: model.comparisonRules) else { continue }
                         let original = target.text.string, sourceText = source.text.string
                         actions.append((comparisonParityText(key) + " — " + source.title.stringValue, { [weak target, weak source] in
-                            guard let target, let source, target.text.string == original, source.text.string == sourceText else { return }
+                            guard let target, let source, FileText.matches(target.text.string, original), FileText.matches(source.text.string, sourceText) else { return }
                             target.text.replaceAsUndoableEdit(edit.replacement, range: edit.range)
                         }))
                     }
@@ -911,7 +918,7 @@ struct ComparisonEditor: NSViewRepresentable {
                     if blocks[index].base != nil { choices.append(("Use Base", .base)) }
                     let targetText = target.text.string
                     return choices.map { title, side in (resolverText(title), { [weak self, weak target] in
-                        guard let target, target.text.isEditable, target.text.string == targetText else { return }
+                        guard let target, target.text.isEditable, FileText.matches(target.text.string, targetText) else { return }
                         self?.acceptConflict(side, index: index)
                     }) }
                 }
@@ -924,7 +931,7 @@ struct ComparisonEditor: NSViewRepresentable {
                 let sourceText = source.text.string, targetText = target.text.string
                 return (title, { [weak target, weak source] in
                     guard let target, let source, target.text.isEditable,
-                          source.text.string == sourceText, target.text.string == targetText else { return }
+                          FileText.matches(source.text.string, sourceText), FileText.matches(target.text.string, targetText) else { return }
                     let value = TextLineDiff.accepting(block, source: sourceText, target: targetText)
                     target.text.window?.makeFirstResponder(target.text)
                     target.text.replaceAsUndoableEdit(value)
@@ -999,7 +1006,7 @@ struct ComparisonEditor: NSViewRepresentable {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
                 let tokens: [SyntaxToken]
                 if !model.syntaxHighlight { tokens = [] }
-                else if let cached = syntaxCache[pane.id], cached.0 == pane.text.string, cached.1 == model.languagePath { tokens = cached.2 }
+                else if let cached = syntaxCache[pane.id], FileText.matches(cached.0, pane.text.string), cached.1 == model.languagePath { tokens = cached.2 }
                 else { tokens = SyntaxHighlighter.tokens(in: pane.text.string, path: model.languagePath); syntaxCache[pane.id] = (pane.text.string, model.languagePath, tokens) }
                 for token in tokens {
                     let color: NSColor
@@ -1107,7 +1114,7 @@ struct ComparisonEditor: NSViewRepresentable {
             guard !panes.isEmpty else { return }
             let texts = paneTexts()
             let baseline = model.resolver != nil ? panes.firstIndex(where: { $0.id == "worktree" }) ?? 0 : 0
-            if texts != navigationTexts || baseline != navigationBaseline {
+            if !FileText.matches(texts, navigationTexts) || baseline != navigationBaseline {
                 navigationTexts = texts; navigationBaseline = baseline
                 navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
                 changeBandIndex = nil
@@ -1164,7 +1171,7 @@ struct ComparisonEditor: NSViewRepresentable {
             guard !panes.isEmpty else { return }
             let texts = paneTexts()
             let baseline = model.resolver != nil ? panes.firstIndex(where: { $0.id == "worktree" }) ?? 0 : 0
-            if texts != navigationTexts || baseline != navigationBaseline {
+            if !FileText.matches(texts, navigationTexts) || baseline != navigationBaseline {
                 navigationBaseline = baseline
                 navigationTexts = texts
                 navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
@@ -1236,7 +1243,7 @@ struct ComparisonEditor: NSViewRepresentable {
             }
         }
         func navigate(forward: Bool) {
-            guard completedSearch == model.effectiveSearch, searchTexts == paneTexts() else {
+            guard completedSearch == model.effectiveSearch, FileText.matches(searchTexts, paneTexts()) else {
                 pendingSearchNavigation = forward; return
             }
             guard let text = historyTarget()?.text ?? focusedText ?? active ?? panes.first?.text,
@@ -1689,7 +1696,7 @@ private final class LineGutter: NSView {
         ComparisonEditorMetrics.gutterWidth(firstLine: firstLine, lineCount: starts.count, codeFont: codeFont, showsNumbers: showsLineNumbers)
     }
     func setContent(_ value: String) {
-        guard content != value else { return }
+        guard !FileText.matches(content, value) else { return }
         content = value
         starts = [0]
         for (index, unit) in value.utf16.enumerated() where unit == 10 { starts.append(index + 1) }

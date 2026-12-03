@@ -111,8 +111,15 @@ export async function branches(repo) {
   }) };
 }
 
-export function filePath(value) {
-  if (typeof value !== 'string' || !value || path.isAbsolute(value) || value.includes('\0') || value.split(/[\\/]/).some(part => part === '..' || part.toLowerCase() === '.git')) throw new Error('文件路径必须位于仓库内，不能包含 .. 或 .git。');
+export function filePath(value, { allowDirectoryFilter = false } = {}) {
+  if (typeof value !== 'string' || !value || path.isAbsolute(value) || value.includes('\0')) {
+    throw new Error('文件路径必须位于仓库内。');
+  }
+  const parts = value.split(path.sep === '\\' ? /[\\/]/ : '/');
+  if (parts.some(part => part === '..' || part.toLowerCase() === '.git' ||
+      (!allowDirectoryFilter && (part === '' || part === '.')))) {
+    throw new Error('文件路径必须位于仓库内，且使用规范的相对路径。');
+  }
   return value;
 }
 
@@ -122,7 +129,7 @@ async function oid(repo, value) {
 }
 
 export async function diff(repo, { scope = 'working', file, commit } = {}) {
-  if (file !== undefined) filePath(file);
+  if (file !== undefined) filePath(file, { allowDirectoryFilter: true });
   let result;
   if (scope === 'commit') {
     const revision = await oid(repo, commit);
@@ -162,7 +169,7 @@ export async function mutate(repo, operation, args) {
     if (before.snapshot !== args.snapshot) throw new Error('仓库已被外部修改。请刷新后检查改动，再重试。');
     let result;
     if (operation === 'stage' || operation === 'unstage') {
-      const paths = [...new Set((args.paths ?? []).map(filePath))];
+      const paths = [...new Set((args.paths ?? []).map(value => filePath(value)))];
       if (!paths.length) throw new Error('请至少选择一个文件。');
       const eligible = before.files.filter(file => operation === 'stage' ? file.unstaged : file.staged);
       const allowed = new Set(eligible.flatMap(file => [file.path, file.originalPath].filter(Boolean)));

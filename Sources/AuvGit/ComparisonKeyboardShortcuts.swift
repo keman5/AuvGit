@@ -6,28 +6,15 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
     var standalone = false
     var commands: Set<ShortcutCommand>? = nil
     var action: (ShortcutCommand) -> Bool
-    final class RegionView: NSView {
+    final class RegionView: WindowShortcutView {
         var standalone = false
         var commands: Set<ShortcutCommand>?
-        var shortcuts = KeyboardShortcuts.shared
         var action: (ShortcutCommand) -> Bool = { _ in false }
-        private var monitor: Any?
         private var searchPresentationObserver: NSObjectProtocol?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            cancelSearchFocusRequest()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            if window != nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-                    guard let self else { return event }
-                    if event.type == .leftMouseDown { self.cancelSearchFocusRequest(); return event }
-                    return self.handle(event)
-                }
-            }
-        }
+        override var monitoredEvents: NSEvent.EventTypeMask { [.keyDown, .leftMouseDown] }
+        override func shortcutWindowDidChange() { cancelSearchFocusRequest() }
+        override func observedMouseDown() { cancelSearchFocusRequest() }
         deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
             if let searchPresentationObserver { NotificationCenter.default.removeObserver(searchPresentationObserver) }
         }
         private func cancelSearchFocusRequest() {
@@ -50,8 +37,7 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
                 _ = ComparisonSearchField.focusQuery(in: window)
             }
         }
-        func handle(_ event: NSEvent) -> NSEvent? {
-            guard let window, event.window === window, window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else { return event }
+        override func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
             cancelSearchFocusRequest()
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             // Once the query owns typing, Shift-F must still insert an uppercase F.
@@ -63,7 +49,7 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
             // A popover can receive keys addressed to its comparison parent window.
             if command == .compareFind, ComparisonSearchField.focusQuery(in: window) { return nil }
             if !standalone {
-                guard let responder = window.firstResponder as? NSView, responder is ReadOnlyDiffTextView || responder is ComparisonTextView else { return event }
+                guard let responder = window.firstResponder as? NSView, ShortcutFocus.isInComparison(responder) else { return event }
                 let center = NSPoint(x: responder.visibleRect.midX, y: responder.visibleRect.midY)
                 guard bounds.contains(responder.convert(center, to: self)) else { return event }
             }

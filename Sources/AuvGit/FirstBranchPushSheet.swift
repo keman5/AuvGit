@@ -59,38 +59,53 @@ struct FirstBranchPushSheet: View {
         .onDisappear { authentication.cancel() }
         .auvGitSheet(item: $authentication.request, focusesOnPresentation: false) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting,
-                submit: { authentication.submit($0) }, cancel: { authentication.cancel() })
+                submit: { submission in
+                    Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+                }, cancel: { authentication.cancel() })
         }
     }
 
-    private func push(credential supplied: NetworkCredential? = nil, save: Bool = false) {
-        let repository = prompt.repository, selectedRemote = remote
+    private func push() {
+        guard store.repository === prompt.repository, !store.isBusy else { return }
         let selectedBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard store.repository === repository, !store.isBusy else { return }
-        if let submit { submit(selectedRemote, selectedBranch); return }
-        Task { @MainActor in
-            let credential: NetworkCredential?
-            if let supplied { credential = supplied }
-            else { credential = await authentication.savedCredential(for: repository, operation: .push, remoteName: selectedRemote) }
-            guard store.repository === repository, !store.isBusy else { return }
-            error = ""
-            store.operation("Push", onFailure: { failure in
-                error = OperationFailure.message(failure, repository: repository.url)
-                Task { @MainActor in
-                    guard store.repository === repository else { return }
-                    _ = await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: selectedRemote) { retry in
-                        push(credential: retry.credential, save: retry.saveCredential)
+        if let submit { submit(remote, selectedBranch); return }
+        store.submitFirstBranchPush(prompt, remote: remote, branch: selectedBranch, authentication: authentication,
+                                    onError: { error = $0.map { OperationFailure.message($0, repository: prompt.repository.url) } ?? "" },
+                                    onSuccess: close)
+    }
+}
+
+extension RepositoryStore {
+    func submitFirstBranchPush(_ prompt: FirstBranchPushPrompt, remote: String, branch: String,
+                               authentication: RemoteAuthenticationCoordinator, credential supplied: NetworkCredential? = nil,
+                               credentialSaveTarget: RemoteAuthenticationTarget? = nil, onError: ((Error?) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
+        let repository = prompt.repository
+        guard self.repository === repository, !isBusy else { return }
+        Task { [self, authentication] in
+            let credential = await authentication.credential(for: repository, operation: .push, remoteName: remote,
+                                                             preferring: supplied)
+            guard self.repository === repository, !isBusy else { return }
+            onError?(nil)
+            operation("Push", onFailure: { failure in
+                onError?(failure)
+                Task { [self, authentication] in
+                    await authentication.presentIfNeeded(error: failure, repository: repository, operation: .push, remoteName: remote,
+                        isCurrent: { self.canPresentAuthentication(for: repository) }) { [weak self, weak authentication] retry in
+                        guard let self, let authentication else { return }
+                        self.submitFirstBranchPush(prompt, remote: remote, branch: branch, authentication: authentication,
+                                                   credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget,
+                                                   onError: onError, onSuccess: onSuccess)
                     }
                 }
             }) { active in
                 try await authentication.perform(with: credential) {
-                    try await active.pushFirstBranch(prompt.request, remote: selectedRemote, remoteBranch: selectedBranch, credential: credential)
+                    try await active.pushFirstBranch(prompt.request, remote: remote, remoteBranch: branch, credential: credential)
                 }
-                if save, let credential {
-                    do { try await authentication.save(credential, for: active, operation: .push, remoteName: selectedRemote) }
-                    catch { store.report(error) }
+                if let credentialSaveTarget, let credential {
+                    do { try await authentication.save(credential, for: active, operation: .push, remoteName: remote, expected: credentialSaveTarget) }
+                    catch { self.report(error) }
                 }
-                close()
+                onSuccess?()
             }
         }
     }

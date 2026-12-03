@@ -6,6 +6,13 @@ import GitCore
 
 @MainActor
 final class ListRangeSelectionTests: XCTestCase {
+    func testRowActionUsesTheSelectionOnlyWhenItContainsTheTarget() {
+        let selected = IndexSet([1, 3, 6])
+        XCTAssertEqual(selected.rowsForAction(at: 3), selected)
+        XCTAssertEqual(selected.rowsForAction(at: 2), [2])
+        XCTAssertEqual(IndexSet().rowsForAction(at: 0), [0])
+    }
+
     private func click(_ row: Int, in table: NSTableView, flags: NSEvent.ModifierFlags = []) throws {
         let window = try XCTUnwrap(table.window)
         let point = table.convert(NSPoint(x: 100, y: table.rect(ofRow: row).midY), to: nil)
@@ -106,6 +113,51 @@ final class ListRangeSelectionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(10))
         XCTAssertEqual(primary, "d", "Explicit navigation wins over queued preview updates")
         XCTAssertEqual(selection.wrappedValue, ["d"])
+    }
+
+    func testReturningToCurrentDetailCancelsQueuedSelections() async {
+        var state = ListSelectionState<String>()
+        var primary: String? = "a"
+        var published: [String?] = []
+        let selection = ListSelectionState.binding(Binding(get: { state }, set: { state = $0 }),
+            primary: Binding(get: { primary }, set: { primary = $0; published.append($0) }),
+            orderedIDs: ["a", "b", "c"])
+
+        selection.wrappedValue = ["a", "b"]
+        selection.wrappedValue = ["c"]
+        selection.wrappedValue = ["a"]
+        XCTAssertEqual(selection.wrappedValue, ["a"])
+
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+
+        XCTAssertTrue(published.isEmpty)
+        XCTAssertEqual(primary, "a")
+        XCTAssertEqual(selection.wrappedValue, ["a"])
+    }
+
+    func testDetailUpdateCannotReconcileRowsAfterANewerSelectionStarts() async {
+        var state = ListSelectionState<String>()
+        var primary: String? = "a"
+        let storage = Binding(get: { state }, set: { state = $0 })
+        let expanded = ListSelectionState.binding(storage,
+            primary: Binding(get: { primary }, set: { primary = $0 }), orderedIDs: ["a", "b", "c"])
+        let original = ListSelectionState.binding(storage,
+            primary: Binding(get: { primary }, set: {
+                primary = $0
+                expanded.wrappedValue = ["b", "c"]
+            }), orderedIDs: ["a", "b"])
+
+        original.wrappedValue = ["b"]
+        for _ in 0..<2 {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        XCTAssertEqual(primary, "c")
+        XCTAssertEqual(expanded.wrappedValue, ["b", "c"])
     }
 
     func testCompactAndExpandedHistoryRetainMultiSelectionAfterDetailUpdates() async throws {

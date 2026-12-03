@@ -5,6 +5,22 @@ import AuvGitLocalization
 
 func shortcutText(_ key: String) -> String { L10n.text(key, table: "KeyboardShortcuts") }
 
+@MainActor
+enum ShortcutFocus {
+    static func isInTerminal(_ responder: NSResponder?) -> Bool {
+        var view = responder as? NSView
+        while let current = view {
+            if current is RepositoryTerminalView { return true }
+            view = current.superview
+        }
+        return false
+    }
+
+    static func isInComparison(_ responder: NSResponder?) -> Bool {
+        responder is ReadOnlyDiffTextView || responder is ComparisonTextView
+    }
+}
+
 enum ShortcutScope: String, CaseIterable {
     case application, workspace, files, history, branch, stash, comparison
 }

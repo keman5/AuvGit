@@ -75,16 +75,112 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         let coordinator = RemoteAuthenticationCoordinator()
         let repository = GitRepository(url: root)
         let missing = GitError("fatal: could not read Username: terminal prompts disabled")
-        let presented = await coordinator.presentIfNeeded(error: missing, repository: repository, operation: .pull) { _ in }
+        let presented = await coordinator.presentIfNeeded(error: missing, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(presented)
-        coordinator.submit(.init(credential: .https(username: "retry-user", password: "fixture-token"), sshPort: nil))
+        let requestID = try XCTUnwrap(coordinator.request?.id)
+        await coordinator.submit(.init(credential: .https(username: "retry-user", password: "fixture-token"), sshPort: nil),
+                                 requestID: requestID, isCurrent: { true })
         let rejected = GitError("remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/example/fixture.git/'")
-        let retried = await coordinator.presentIfNeeded(error: rejected, repository: repository, operation: .pull) { _ in }
+        let retried = await coordinator.presentIfNeeded(error: rejected, repository: repository, operation: .pull, isCurrent: { true }) { _ in }
         XCTAssertTrue(retried)
         XCTAssertEqual(coordinator.request?.preferredUsername, "retry-user")
         XCTAssertNotNil(coordinator.submissionError)
         XCTAssertFalse(coordinator.submissionError?.contains("fixture-token") ?? true)
         coordinator.cancel()
+    }
+
+    @MainActor
+    func testRemoteChangeBetweenPromptAndSubmissionDoesNotDispatchRetry() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "add", "origin", "https://original.example.invalid/fixture.git"])
+        let repository = GitRepository(url: root)
+        let coordinator = RemoteAuthenticationCoordinator()
+        let failure = GitError("fatal: could not read Username: terminal prompts disabled")
+        let presented = await coordinator.presentIfNeeded(error: failure, repository: repository, operation: .push, isCurrent: { true }) { _ in
+            XCTFail("A changed destination must not receive the credential")
+        }
+        XCTAssertTrue(presented)
+        let request = try XCTUnwrap(coordinator.request)
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "set-url", "origin", "https://different.example.invalid/fixture.git"])
+
+        await coordinator.submit(.init(credential: .https(username: "fixture-user", password: "fixture-token"), sshPort: nil),
+                                 requestID: request.id, isCurrent: { true })
+
+        XCTAssertEqual(coordinator.request?.id, request.id)
+        XCTAssertEqual(coordinator.submissionError, networkText("authenticationTargetChanged"))
+        XCTAssertFalse(coordinator.isSubmitting)
+    }
+
+    @MainActor
+    func testCancellingAuthenticationWhileRemoteIsResolvingPreventsPrompt() async throws {
+        try await checkObsoleteAuthenticationLookup(cancel: true)
+    }
+
+    @MainActor
+    func testReplacingRepositoryWhileRemoteIsResolvingPreventsPrompt() async throws {
+        try await checkObsoleteAuthenticationLookup(cancel: false)
+    }
+
+    @MainActor
+    private func checkObsoleteAuthenticationLookup(cancel: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "add", "origin", "https://example.invalid/repository.git"])
+        let wrapper = root.appendingPathComponent(".git/resolve-remote")
+        try """
+        #!/bin/sh
+        for arg in "$@"; do
+            if [ "$arg" = get-url ]; then
+                touch .git/remote-lookup-started
+                attempts=0
+                while [ ! -f .git/release-remote-lookup ] && [ "$attempts" -lt 300 ]; do
+                    sleep 0.01
+                    attempts=$((attempts + 1))
+                done
+            fi
+        done
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath", previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        let coordinator = RemoteAuthenticationCoordinator()
+        let repository = GitRepository(url: root)
+        let store = RepositoryStore(persistsSession: false)
+        store.repository = repository
+        defer { store.closeTransientSession() }
+        let failure = GitError("fatal: could not read Username: terminal prompts disabled")
+        let lookup = Task {
+            await coordinator.presentIfNeeded(error: failure, repository: repository, operation: .pull,
+                isCurrent: { store.canPresentAuthentication(for: repository) }) { _ in
+                XCTFail("No credential was submitted")
+            }
+        }
+        let started = root.appendingPathComponent(".git/remote-lookup-started")
+        let release = root.appendingPathComponent(".git/release-remote-lookup")
+        defer {
+            lookup.cancel()
+            try? Data().write(to: release)
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !FileManager.default.fileExists(atPath: started.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        if cancel { coordinator.cancel() }
+        else { store.repository = nil }
+        try Data().write(to: release)
+
+        let presented = await lookup.value
+        XCTAssertFalse(presented)
+        XCTAssertNil(coordinator.request)
     }
 
     func testSSHDraftRequiresExistingPrivateKey() throws {
@@ -144,11 +240,45 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         let key = FileManager.default.temporaryDirectory.appendingPathComponent("id_ed25519")
         let context = RemoteAuthenticationRetryContext(
             credential: .ssh(username: "git", privateKey: key, passphrase: nil),
-            saveCredential: false,
+            credentialSaveTarget: nil,
             remoteChanged: true
         )
 
         XCTAssertTrue(context.acceptsMigratedPushIdentity)
         XCTAssertTrue(context.requiresFreshForcePushPreparation)
+    }
+
+    @MainActor
+    func testFirstPushDispatchUsesChosenBranchAndReportsCompletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = root.appendingPathComponent("local")
+        let remote = root.appendingPathComponent("remote.git")
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: local, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: remote, arguments: ["init", "--bare"])
+        _ = try await GitProcess.run(at: local, arguments: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Initial"])
+        _ = try await GitProcess.run(at: local, arguments: ["remote", "add", "chosen", remote.path])
+        let repository = GitRepository(url: local)
+        let pending = try await repository.firstPushRequest()
+        let prompt = FirstBranchPushPrompt(repository: repository, request: try XCTUnwrap(pending))
+        let store = RepositoryStore(persistsSession: false)
+        store.repository = repository
+        store.repositoryURL = repository.url
+        defer { store.closeTransientSession() }
+        let pushed = expectation(description: "First push completed")
+        let authentication = RemoteAuthenticationCoordinator()
+
+        store.submitFirstBranchPush(prompt, remote: "chosen", branch: "review/selected", authentication: authentication, onError: {
+            XCTAssertNil($0)
+        }, onSuccess: { pushed.fulfill() })
+
+        await fulfillment(of: [pushed], timeout: 5)
+        let revision = try await GitRepository(url: remote).workflowRevision("refs/heads/review/selected")
+        let branches = try await repository.branches()
+        XCTAssertEqual(revision, prompt.request.commit)
+        XCTAssertEqual(branches.first(where: \.isCurrent)?.upstream, "chosen/review/selected")
     }
 }

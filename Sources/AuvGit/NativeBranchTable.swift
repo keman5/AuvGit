@@ -14,8 +14,9 @@ struct NativeBranchTable: NSViewRepresentable {
     @Binding var stashesExpanded: Bool
     @Binding var selection: String?
     let onAction: (SidebarAction, String) -> Void
-    let onRenameStash: (String) -> Void
+    let onRenameStash: (GitStash) -> Void
     let onShortcut: (NSEvent) -> Bool
+    var onApplyStash: (GitStash, Bool) -> Void = { _, _ in }
     var onDropStashes: (([GitStash]) -> Void)? = nil
 
     struct Row: Equatable {
@@ -239,6 +240,7 @@ struct NativeBranchTable: NSViewRepresentable {
         weak var table: NSTableView?
         var updating = false
         var rangeSelection = ListSelectionState<String>()
+        lazy var pasteboard = NSPasteboard.general
         init(_ parent: NativeBranchTable) { self.parent = parent }
         func update(_ value: NativeBranchTable) {
             let repositoryChanged = parent.repositoryPath != value.repositoryPath || parent.repositoryIdentity != value.repositoryIdentity
@@ -310,7 +312,9 @@ struct NativeBranchTable: NSViewRepresentable {
             let value = rows[row]
             if value.id.hasPrefix("branch:") { parent.onAction(.checkout, value.target) }
             else if value.id.hasPrefix("remote:") { parent.onAction(.checkoutRemote, value.target) }
-            else if value.id.hasPrefix("stash:") { parent.onAction(.stashApplyImmediately, value.target) }
+            else if value.id.hasPrefix("stash:"), let stash = parent.stashes.first(where: { $0.ref == value.target }) {
+                parent.onApplyStash(stash, false)
+            }
         }
         struct MenuAction {
             let repositoryPath: String?
@@ -318,7 +322,9 @@ struct NativeBranchTable: NSViewRepresentable {
             let row: Row
             let action: SidebarAction?
             let renameStash: Bool
+            var stash: GitStash? = nil
             var stashes: [GitStash] = []
+            var copyNames: [String]? = nil
         }
         func permits(_ action: SidebarAction, row: Row) -> Bool {
             if action == .copy || action == .stashShow || action == .history { return true }
@@ -347,23 +353,23 @@ struct NativeBranchTable: NSViewRepresentable {
             guard rows.indices.contains(row), !rows[row].isGroup || rows[row].remoteRoot != nil else { return nil }
             let value = rows[row]; let target = value.target
             let menu = NSMenu(); menu.autoenablesItems = false
-            let selectedRows = table.map { table in
-                table.selectedRowIndexes.contains(row) ? table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0] : nil } : [value]
-            } ?? [value]
+            let actionRows = (table?.selectedRowIndexes ?? []).rowsForAction(at: row)
+            let selectedRows = actionRows.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
             let selectedStashes = selectedRows.filter { $0.id.hasPrefix("stash:") }.compactMap { row in
                 parent.stashes.first { $0.ref == row.target }
             }
-            if value.remoteRoot == nil, let table, table.selectedRowIndexes.contains(row), table.selectedRowIndexes.count > 1 {
-                let item = NSMenuItem(title: interactionText("Copy Name"), action: #selector(copySelectedNames), keyEquivalent: "")
-                item.target = self; menu.addItem(item)
-                guard value.id.hasPrefix("stash:") else { return menu }
-                menu.addItem(.separator())
-            }
-            func add(_ title: String, _ action: SidebarAction?, enabled: Bool = true, rename: Bool = false) {
+            let stash = value.id.hasPrefix("stash:") ? parent.stashes.first { $0.ref == target } : nil
+            func add(_ title: String, _ action: SidebarAction?, enabled: Bool = true, rename: Bool = false, copyNames: [String]? = nil) {
                 let item = NSMenuItem(title: title, action: #selector(performMenuAction(_:)), keyEquivalent: "")
                 item.target = self; item.isEnabled = enabled && (action.map { permits($0, row: value) } ?? !parent.isBusy)
-                item.representedObject = MenuAction(repositoryPath: parent.repositoryPath, repositoryIdentity: parent.repositoryIdentity, row: value, action: action, renameStash: rename, stashes: action == .stashDrop ? selectedStashes : [])
+                item.representedObject = MenuAction(repositoryPath: parent.repositoryPath, repositoryIdentity: parent.repositoryIdentity,
+                    row: value, action: action, renameStash: rename, stash: stash, stashes: action == .stashDrop ? selectedStashes : [], copyNames: copyNames)
                 menu.addItem(item)
+            }
+            if value.remoteRoot == nil, selectedRows.count > 1 {
+                add(interactionText("Copy Name"), .copy, copyNames: names(in: selectedRows))
+                guard value.id.hasPrefix("stash:") else { return menu }
+                menu.addItem(.separator())
             }
             if value.remoteRoot != nil {
                 add(sidebarRefinementText("Fetch…"), .fetchRemoteBranches)
@@ -396,23 +402,40 @@ struct NativeBranchTable: NSViewRepresentable {
             }
             return menu
         }
-        @objc func copySelectedNames() {
+        func copySelectedNames() {
             guard let table else { return }
-            let names = table.selectedRowIndexes.compactMap { index -> String? in
-                guard rows.indices.contains(index), !rows[index].isGroup else { return nil }
-                let row = rows[index]
+            let selectedRows = table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0] : nil }
+            copy(names(in: selectedRows))
+        }
+        private func names(in rows: [Row]) -> [String] {
+            rows.compactMap { row in
+                guard !row.isGroup else { return nil }
                 return row.id.hasPrefix("stash:") ? row.title : row.target
             }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+        }
+        private func copy(_ names: [String]) {
+            pasteboard.clearContents()
+            pasteboard.setString(names.joined(separator: "\n"), forType: .string)
         }
         @objc func performMenuAction(_ item: NSMenuItem) {
             guard item.isEnabled, let payload = item.representedObject as? MenuAction,
                   payload.repositoryPath == parent.repositoryPath, payload.repositoryIdentity == parent.repositoryIdentity,
                   let value = rows.first(where: { $0.id == payload.row.id }) else { return }
-            if payload.renameStash { guard !parent.isBusy else { return }; parent.onRenameStash(payload.row.target); return }
+            if payload.renameStash || payload.action == .stashApply || payload.action == .stashShow || payload.action == .stashDrop {
+                guard let stash = payload.stash, parent.stashes.contains(where: { $0.ref == stash.ref && $0.hash == stash.hash }) else { return }
+                if payload.renameStash || payload.action == .stashApply {
+                    guard !parent.isBusy else { return }
+                    if payload.renameStash { parent.onRenameStash(stash) }
+                    else { parent.onApplyStash(stash, true) }
+                    return
+                }
+            }
             guard let action = payload.action else { return }
             guard permits(action, row: value) else { return }
+            if let copyNames = payload.copyNames {
+                copy(copyNames)
+                return
+            }
             if let remote = value.remoteRoot {
                 parent.onAction(action, remote)
                 return
