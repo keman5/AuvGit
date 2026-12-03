@@ -67,6 +67,12 @@ struct DiffPane: View {
                     }
                 }
             }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 5).auvGitSectionChrome()
+            if !isLoading {
+                let modes = preview.flatMap { $0.head.modeChange(to: $0.worktree) }.map { [$0] } ?? diff.modeChanges
+                ForEach(Array(modes.enumerated()), id: \.offset) { _, mode in
+                    FileModeNotice(change: mode)
+                }
+            }
             if let preview { StaticComparisonView(snapshot: preview, showsControls: false) }
             else if text.isEmpty {
                 if isLoading { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -152,6 +158,29 @@ struct DiffPane: View {
         }.buttonStyle(ToolbarRowButtonStyle(minimumWidth: 22))
     }
     private func closeSearch() { searchOptions.query = ""; showSearch = false }
+}
+
+struct FileModeNotice: View {
+    let change: GitFileModeChange
+    var scope: String? = nil
+
+    var body: some View {
+        let isRegular = [change.oldMode, change.newMode].allSatisfy { $0 == "100644" || $0 == "100755" }
+        let old = isRegular ? String(change.oldMode.suffix(3)) : change.oldMode
+        let new = isRegular ? String(change.newMode.suffix(3)) : change.newMode
+        let key = isRegular ? "diff.executableMode" : "diff.fileMode"
+        Label {
+            Text([scope, diffText(key, old, new)].compactMap { $0 }.joined(separator: " · "))
+                .textSelection(.enabled)
+        } icon: {
+            Image(systemName: "doc.badge.gearshape")
+        }
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.1))
+    }
 }
 
 /// AppKit lays out a single attributed document per column, keeping large patches

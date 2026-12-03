@@ -626,6 +626,20 @@ private struct FileCompareContent: View {
         VStack(spacing: 0) {
             controls
             Divider()
+            if let snapshot = session.snapshot, !snapshot.isConflict {
+                if session.isHistorical {
+                    if let change = snapshot.head.modeChange(to: snapshot.worktree) {
+                        FileModeNotice(change: change)
+                    }
+                } else {
+                    if let change = snapshot.head.modeChange(to: snapshot.index) {
+                        FileModeNotice(change: change, scope: compareText("HEAD") + " → " + compareText("Index"))
+                    }
+                    if let change = snapshot.index.modeChange(to: session.savedWorktree ?? snapshot.worktree) {
+                        FileModeNotice(change: change, scope: compareText("Index") + " → " + compareText("Working Tree"))
+                    }
+                }
+            }
             ZStack {
                 Group {
                     if let snapshot = session.snapshot, !session.isHistorical, !isStaticDocument,

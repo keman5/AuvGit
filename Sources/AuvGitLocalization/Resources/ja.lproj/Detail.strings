@@ -29,3 +29,5 @@
 "history.details" = "コミットの詳細";
 "history.resizeColumn" = "%@列の幅を調整";
 "history.commitAccessibility" = "%@、%@、%@";
+"diff.executableMode" = "実行権限の変更 · %@ → %@";
+"diff.fileMode" = "Git ファイルモードの変更 · %@ → %@";

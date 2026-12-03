@@ -14,6 +14,10 @@ public struct FileRevisionContent: Sendable {
     public var exceedsPreviewLimit: Bool { exists && data == nil && (byteCount ?? 0) > FileComparisonLimits.previewBytes }
     public var isEditable: Bool { exists && text != nil && unavailableReason == nil }
 
+    public func modeChange(to target: Self) -> GitFileModeChange? {
+        GitFileModeChange(oldMode: gitMode, newMode: target.gitMode)
+    }
+
     /// Compares the saved revision, independent of display encoding and preview metadata.
     public func matchesStoredRevision(_ expected: FileRevisionContent?) -> Bool {
         guard let expected else { return false }
@@ -87,7 +91,13 @@ public extension FileComparisonSnapshot {
               !head.exists || head.text != nil, !worktree.exists || worktree.text != nil,
               (patch.contains("Binary files ") || patch.contains("GIT binary patch")),
               DiffParser.parse(patch).isBinary else { return patch }
-        return try await LargeTextComparison.patch(source: head.text ?? "", target: worktree.text ?? "", ignoreWhitespace: ignoreWhitespace)
+        let display = try await LargeTextComparison.patch(source: head.text ?? "", target: worktree.text ?? "", ignoreWhitespace: ignoreWhitespace)
+        return DiffParser.parse(patch).modeChanges.isEmpty ? display : includingModeChange(in: display)
+    }
+
+    fileprivate func includingModeChange(in patch: String) -> String {
+        guard let change = head.modeChange(to: worktree) else { return patch }
+        return "old mode \(change.oldMode)\nnew mode \(change.newMode)\n" + patch
     }
 }
 
@@ -144,23 +154,24 @@ extension GitRepository {
         guard attrs[.type] as? FileAttributeType == .typeRegular else {
             return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: false, unavailableReason: "Symbolic links and non-regular files are read-only.")
         }
+        let permissions = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        let mode = permissions & 0o100 != 0 ? "100755" : "100644"
         let byteCount = (attrs[.size] as? NSNumber)?.intValue ?? 0
         if byteCount > FileComparisonLimits.previewBytes {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
             let sample = try handle.read(upToCount: 4096) ?? Data()
             let streamable = hasUTF8TextPrefix(sample)
-            return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !streamable, unavailableReason: "File exceeds preview limit.", byteCount: byteCount, canStreamText: streamable)
+            return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !streamable, unavailableReason: "File exceeds preview limit.", gitMode: mode, byteCount: byteCount, canStreamText: streamable)
         }
-        let permissions = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: FileComparisonLimits.previewBytes + 1) ?? Data()
         guard data.count <= FileComparisonLimits.previewBytes else {
-            return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !hasUTF8TextPrefix(Data(data.prefix(4096))), unavailableReason: "File exceeds preview limit.", byteCount: max(byteCount, data.count), canStreamText: hasUTF8TextPrefix(Data(data.prefix(4096))))
+            return FileRevisionContent(data: nil, text: nil, exists: true, isBinary: !hasUTF8TextPrefix(Data(data.prefix(4096))), unavailableReason: "File exceeds preview limit.", gitMode: mode, byteCount: max(byteCount, data.count), canStreamText: hasUTF8TextPrefix(Data(data.prefix(4096))))
         }
         var content = decodeComparisonContent(data, reason: permissions & 0o222 == 0 ? "The file is read-only." : nil)
-        content.gitMode = permissions & 0o111 != 0 ? "100755" : "100644"
+        content.gitMode = mode
         return content
     }
     private nonisolated func blobContent(_ oid: String, mode: String) async throws -> FileRevisionContent {
@@ -229,7 +240,8 @@ extension GitRepository {
         if snapshot.requiresStaticPreview { return ("", snapshot) }
         if case .between = target, !snapshot.head.isBinary, !snapshot.worktree.isBinary,
            !snapshot.head.exists || snapshot.head.text != nil, !snapshot.worktree.exists || snapshot.worktree.text != nil {
-            return (try await LargeTextComparison.patch(source: snapshot.head.text ?? "", target: snapshot.worktree.text ?? "", ignoreWhitespace: ignoreWhitespace), nil)
+            let patch = try await LargeTextComparison.patch(source: snapshot.head.text ?? "", target: snapshot.worktree.text ?? "", ignoreWhitespace: ignoreWhitespace)
+            return (snapshot.includingModeChange(in: patch), nil)
         }
         let patch: String
         if let raw { patch = raw }

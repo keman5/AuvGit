@@ -44,6 +44,37 @@ final class FileComparisonTests: XCTestCase {
         do { _ = try await repo.saveWorktree(path: path, text: "overwrite", expected: saved); XCTFail("Must detect external writes") } catch { }
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "external")
     }
+    func testExecutableOnlyChangeSurvivesDisplayAndTextFilters() async throws {
+        let (root, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["config", "core.filemode", "true"])
+        let path = "script"
+        let file = root.appendingPathComponent(path)
+        try Data("unchanged\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        try await repo.stage(paths: [path])
+        try await repo.commit(message: "Initial")
+        let before = try await repo.fileComparison(path: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+
+        let workspace = try await repo.displayDiff(target: .worktree(path: path, untracked: false))
+        let workspaceDiff = DiffParser.parse(workspace.text)
+        let change = try XCTUnwrap(workspaceDiff.modeChanges.first)
+        XCTAssertEqual(change.oldMode, "100644")
+        XCTAssertEqual(change.newMode, "100755")
+        XCTAssertTrue(workspaceDiff.hunks.isEmpty)
+        XCTAssertEqual(DiffParser.parse(ComparisonRules(ignoreCase: true).filteringPatch(workspace.text)).modeChanges, [change])
+        let after = try await repo.fileComparison(path: path)
+        XCTAssertEqual(before.worktree.data, after.worktree.data)
+        XCTAssertEqual(after.index.modeChange(to: after.worktree), change)
+
+        try await repo.stage(paths: [path])
+        let staged = try await repo.displayDiff(target: .staged(path: path))
+        XCTAssertEqual(DiffParser.parse(staged.text).modeChanges, [change])
+        let historical = try await repo.displayDiff(target: .between(from: .commit(try await repo.workflowRevision("HEAD")), to: .index, path: path))
+        XCTAssertEqual(DiffParser.parse(historical.text).modeChanges, [change])
+    }
+
     func testWorktreeWritesRequireReloadAfterAnExternalExecutableBitChange() async throws {
         let (root, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }

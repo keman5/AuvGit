@@ -29,3 +29,5 @@
 "history.details" = "提交詳情";
 "history.resizeColumn" = "調整%@欄寬";
 "history.commitAccessibility" = "%@，%@，%@";
+"diff.executableMode" = "執行權限變更 · %@ → %@";
+"diff.fileMode" = "Git 檔案模式變更 · %@ → %@";

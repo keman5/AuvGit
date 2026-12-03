@@ -29,3 +29,5 @@
 "history.details" = "Commit details";
 "history.resizeColumn" = "Resize %@ column";
 "history.commitAccessibility" = "%@, %@, %@";
+"diff.executableMode" = "Executable permission changed · %@ → %@";
+"diff.fileMode" = "Git file mode changed · %@ → %@";

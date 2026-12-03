@@ -202,6 +202,10 @@ public extension ComparisonRules {
             else { hunk.append(line) }
         }
         result += filteredHunk(hunk)
-        return result.isEmpty ? "" : (header + result).joined(separator: "\n")
+        if result.isEmpty {
+            let metadata = header.joined(separator: "\n")
+            return DiffParser.parse(metadata).modeChanges.isEmpty ? "" : metadata
+        }
+        return (header + result).joined(separator: "\n")
     }
 }
