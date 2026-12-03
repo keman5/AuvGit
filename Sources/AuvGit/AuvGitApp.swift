@@ -499,6 +499,7 @@ final class RepositoryStore: ObservableObject {
     @Published private(set) var pendingRepositoryPath: String?
     struct UnavailableRepository: Identifiable, Equatable {
         let path: String
+        var directoryToInitialize: URL? = nil
         var id: String { path }
     }
     @Published var unavailableRepository: UnavailableRepository?
@@ -532,7 +533,7 @@ final class RepositoryStore: ObservableObject {
         } else if AuvGitPreferences.restoreRepositories {
             let candidates = session.restorationCandidates().isEmpty ? recentPaths : session.restorationCandidates()
             var failures: [String] = []
-            for path in candidates {
+            for path in candidates where !sidebarState.isOrdinaryProject(path) {
                 await open(URL(fileURLWithPath: path), promptsIfUnavailable: false)
                 if repository != nil { break }
                 failures.append(path)
@@ -562,7 +563,7 @@ final class RepositoryStore: ObservableObject {
     }
     func chooseRepository() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.prompt = L10n.text("Open Repository"); panel.message = L10n.text("Choose a Git repository folder")
+        panel.prompt = L10n.text("Open Repository"); panel.message = L10n.text("Choose a project folder")
         if panel.runModal() == .OK, let url = panel.url { Task { await open(url) } }
     }
     @discardableResult
@@ -636,6 +637,34 @@ final class RepositoryStore: ObservableObject {
         guard let task = requestOpen(url, promptsIfUnavailable: promptsIfUnavailable) else { return }
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
+    @discardableResult
+    func initializeProject(_ request: UnavailableRepository) -> Task<Void, Never>? {
+        guard request == unavailableRepository, let directory = request.directoryToInitialize, !isBusy else { return nil }
+        unavailableRepository = nil
+        isBusy = true
+        return Task { await finishProjectInitialization(directory) }
+    }
+
+    private func finishProjectInitialization(_ directory: URL) async {
+        let accessed = directory.startAccessingSecurityScopedResource()
+        defer { if accessed { directory.stopAccessingSecurityScopedResource() } }
+        do {
+            do {
+                let existing = try await GitRepository.open(directory)
+                guard RepositoryLocation.matches(existing.url, directory) else {
+                    throw GitError("The selected folder now belongs to another Git repository.")
+                }
+            } catch let error as GitError where error.isOutsideRepository && Self.repositoryRootIsMissing(directory) {
+                _ = try await GitRepository.initialize(at: directory, createDirectory: false)
+            }
+            isBusy = false
+            if let task = requestOpenInSession(directory, promptsIfUnavailable: false) { await task.value }
+        } catch {
+            isBusy = false
+            report(error)
+        }
+    }
+
     private func performOpen(_ url: URL, version: UUID, promptsIfUnavailable: Bool) async {
         guard openingVersion == version else { return }
         var selectedURL = url
@@ -646,11 +675,14 @@ final class RepositoryStore: ObservableObject {
         let accessed = selectedURL.startAccessingSecurityScopedResource()
         var completed = false
         defer { if !completed, accessed { selectedURL.stopAccessingSecurityScopedResource() } }
+        let ordinary = sidebarState.isOrdinaryProject(url.path)
         let registered = recentPaths.contains(url.path) || openRepositories.contains(url.path) || repositoryURL?.path == url.path
         var missing = false
         if registered {
             let root = selectedURL
-            missing = await Task.detached(priority: .userInitiated) { Self.repositoryRootIsMissing(root) }.value
+            missing = await Task.detached(priority: .userInitiated) {
+                ordinary ? !Self.isProjectDirectory(root) : Self.repositoryRootIsMissing(root)
+            }.value
         }
         guard openingVersion == version, !Task.isCancelled else {
             if openingVersion == version { restoreInterruptedOpening(); pendingRepositoryPath = nil; openingTask = nil }
@@ -769,6 +801,7 @@ final class RepositoryStore: ObservableObject {
             completed = true; openingFallback = nil
             recentCommitMessages = commitHistory.messages(for: repo.url)
             registerRepositoryPaths([repo.url.path])
+            sidebarState.markInitialized(url.path)
             if persistsSession, let data = try? selectedURL.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) { UserDefaults.standard.set(data, forKey: "bookmark:" + repo.url.path) }
             setStatus("Refreshed · %@ changes · %@ staged", arguments: [String(files.count), String(stagedCount)])
             openingRepositoryPath = nil; pendingRepositoryPath = nil; isBusy = false; isRestoringViewState = false
@@ -785,6 +818,14 @@ final class RepositoryStore: ObservableObject {
             await registerLinkedWorktrees(in: repo, opening: version)
         } catch {
             if openingVersion == version, !Task.isCancelled, !(error is CancellationError) {
+                if promptsIfUnavailable, (!registered || ordinary), (error as? GitError)?.isOutsideRepository == true,
+                   Self.isProjectDirectory(selectedURL), Self.repositoryRootIsMissing(selectedURL) {
+                    let path = url.standardizedFileURL.path
+                    sidebarState.markOrdinaryProject(path)
+                    registerRepositoryPaths([path])
+                    unavailableRepository = UnavailableRepository(path: path, directoryToInitialize: selectedURL)
+                    return
+                }
                 report(error)
                 if registered, promptsIfUnavailable {
                     let missing = await Task.detached(priority: .userInitiated) { Self.repositoryRootIsMissing(selectedURL) }.value
@@ -792,6 +833,10 @@ final class RepositoryStore: ObservableObject {
                 }
             }
         }
+    }
+    nonisolated private static func isProjectDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
     private func registerLinkedWorktrees(in repository: GitRepository, opening version: UUID) async {
         func isCurrent() -> Bool {

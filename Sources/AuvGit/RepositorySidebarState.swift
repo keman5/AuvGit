@@ -12,10 +12,12 @@ struct RepositorySyncState: Equatable {
 @MainActor
 final class RepositorySidebarState: ObservableObject {
     private static let recentKey = "recentRepositories"
+    private static let ordinaryKey = "ordinaryProjects"
     private let defaults: UserDefaults
     private let persistsRecents: Bool
 
     @Published var recentPaths: [String]
+    private var ordinaryPaths: Set<String>
     @Published private(set) var changeCounts: [String: Int] = [:]
     @Published private(set) var syncStates: [String: RepositorySyncState] = [:]
 
@@ -23,6 +25,7 @@ final class RepositorySidebarState: ObservableObject {
         self.defaults = defaults
         self.persistsRecents = persistsRecents
         recentPaths = defaults.stringArray(forKey: Self.recentKey) ?? []
+        ordinaryPaths = Set(defaults.stringArray(forKey: Self.ordinaryKey) ?? [])
     }
 
     func registerRecentPaths(_ paths: [String]) -> [String] {
@@ -41,12 +44,29 @@ final class RepositorySidebarState: ObservableObject {
 
     func removeRecentPath(_ path: String) {
         if recentPaths.contains(path) { recentPaths.removeAll { $0 == path } }
+        markInitialized(path)
         saveRecents()
     }
 
     func clearRecents() {
         recentPaths = []
+        ordinaryPaths = []
         defaults.removeObject(forKey: Self.recentKey)
+        defaults.removeObject(forKey: Self.ordinaryKey)
+    }
+
+    func isOrdinaryProject(_ path: String) -> Bool { ordinaryPaths.contains(path) }
+
+    func markOrdinaryProject(_ path: String) {
+        if ordinaryPaths.insert(path).inserted { saveOrdinaryPaths() }
+    }
+
+    func markInitialized(_ path: String) {
+        if ordinaryPaths.remove(path) != nil { saveOrdinaryPaths() }
+    }
+
+    private func saveOrdinaryPaths() {
+        if persistsRecents { defaults.set(ordinaryPaths.sorted(), forKey: Self.ordinaryKey) }
     }
 
     private func saveRecents() {

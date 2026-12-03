@@ -209,16 +209,58 @@ final class UnavailableRepositoryTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         await store.open(valid)
-        for directory in [ordinary, missing] {
-            await store.open(directory)
-            XCTAssertNil(store.unavailableRepository)
-            XCTAssertEqual(store.repositoryURL?.path, valid.path)
-        }
+        for directory in [ordinary, missing] { await store.open(directory, promptsIfUnavailable: false) }
+        XCTAssertNil(store.unavailableRepository)
+        XCTAssertEqual(store.repositoryURL?.path, valid.path)
         store.sidebarState.recentPaths.append(missing.path)
         await store.open(missing, promptsIfUnavailable: false)
         XCTAssertNil(store.unavailableRepository)
         XCTAssertTrue(store.sidebarState.recentPaths.contains(missing.path))
         XCTAssertEqual(store.repositoryURL?.path, valid.path)
+    }
+
+    func testOrdinaryProjectCanBeKeptAndInitializedAfterReopening() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ordinary = root.appendingPathComponent("ordinary project")
+        try FileManager.default.createDirectory(at: ordinary, withIntermediateDirectories: true)
+        let file = ordinary.appendingPathComponent("existing.txt")
+        try Data("keep this file".utf8).write(to: file)
+        let domain = "OrdinaryProjectTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let first = RepositoryStore(persistsSession: false,
+            sidebarState: RepositorySidebarState(defaults: defaults, persistsRecents: true))
+        defer { first.closeTransientSession() }
+        let projects = WorkspaceProjects(initial: first)
+        let valid = try await repository(root, "existing")
+        await first.open(valid)
+        await first.open(ordinary)
+        let project = projects.active
+        defer { project.closeTransientSession() }
+        XCTAssertNotNil(project.unavailableRepository?.directoryToInitialize)
+        project.unavailableRepository = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ordinary.appendingPathComponent(".git").path))
+        let restored = RepositorySidebarState(defaults: defaults, persistsRecents: true)
+        XCTAssertTrue(restored.recentPaths.contains(ordinary.path))
+        XCTAssertTrue(restored.isOrdinaryProject(ordinary.path))
+
+        let reopened = RepositoryStore(persistsSession: false, sidebarState: restored)
+        defer { reopened.closeTransientSession() }
+        await reopened.open(ordinary)
+        let prompt = try XCTUnwrap(reopened.unavailableRepository)
+        let initialization = try XCTUnwrap(reopened.initializeProject(prompt))
+        await initialization.value
+        XCTAssertEqual(reopened.repositoryURL?.path, ordinary.path)
+        XCTAssertNil(reopened.unavailableRepository)
+        XCTAssertFalse(restored.isOrdinaryProject(ordinary.path))
+        XCTAssertTrue(restored.recentPaths.contains(ordinary.path))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "keep this file")
+        let repository = try XCTUnwrap(reopened.repository)
+        let files = try await repository.status()
+        XCTAssertEqual(files.filter(\.isUntracked).map(\.path), ["existing.txt"])
+        let refs = try await repository.branches()
+        XCTAssertTrue(refs.isEmpty)
     }
 
     func testMissingRequestInterruptsPendingSwitchAndRestoresLastValidRoot() async throws {

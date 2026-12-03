@@ -36,3 +36,5 @@
 
 "%@ cancelled" = "%@をキャンセルしました";
 "%@ failed" = "%@に失敗しました";
+
+"Choose a project folder" = "プロジェクトのフォルダを選択";

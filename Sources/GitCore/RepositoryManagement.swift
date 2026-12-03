@@ -119,8 +119,8 @@ final class HTTPSCredentialLease {
 }
 
 public extension GitRepository {
-    static func initialize(at directory: URL) async throws -> GitRepository {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    static func initialize(at directory: URL, createDirectory: Bool = true) async throws -> GitRepository {
+        if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         _ = try await GitProcess.run(at: directory, arguments: ["init"])
         return try await open(directory)
     }

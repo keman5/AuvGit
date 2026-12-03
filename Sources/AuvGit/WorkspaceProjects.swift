@@ -70,7 +70,7 @@ final class WorkspaceProjects: ObservableObject {
         // An operation owns this session until completion; selecting it must not
         // refresh, cancel, or replace the repository captured by that operation.
         if target.isBusy { return Task {} }
-        target.openRepositories = Array(Set(source.openRepositories + [path])).sorted()
+        if target !== source { target.openRepositories = Array(Set(target.openRepositories + source.openRepositories)).sorted() }
         return target.requestOpenInSession(url, promptsIfUnavailable: promptsIfUnavailable)
     }
 

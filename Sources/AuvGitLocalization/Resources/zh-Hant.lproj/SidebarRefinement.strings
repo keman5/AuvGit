@@ -36,3 +36,7 @@
 "All remote branches have already been fetched." = "已取得所有遠端分支。";
 "Reload Remote Branches" = "重新載入遠端分支";
 "Fetch Selected Branches" = "取得所選分支";
+
+"Initialize Git repository?" = "初始化 Git 儲存庫？";
+"Initialize Git" = "初始化 Git";
+"Initialize existing folder message" = "此資料夾已加入專案列表。要在這裡初始化一個空的 Git 儲存庫嗎？\n\n%@";

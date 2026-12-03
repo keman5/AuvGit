@@ -429,11 +429,19 @@ struct MainWindow: View {
     }
     private var repositoryAvailabilityContent: some View {
         Color.clear.frame(width: 0, height: 0).auvGitAlert(item: Binding(get: { handlesStoreEvents ? store.unavailableRepository : nil }, set: { store.unavailableRepository = $0 })) { request in
-            AuvGitAlert(title: sidebarRefinementText("Project is unavailable"),
+            if request.directoryToInitialize != nil {
+                AuvGitAlert(title: sidebarRefinementText("Initialize Git repository?"),
+                    message: sidebarRefinementText("Initialize existing folder message", request.path), buttons: [
+                        AuvGitAlertButton(mainText("cancel"), role: .cancel) { store.unavailableRepository = nil },
+                        AuvGitAlertButton(sidebarRefinementText("Initialize Git")) { store.initializeProject(request) }
+                    ])
+            } else {
+                AuvGitAlert(title: sidebarRefinementText("Project is unavailable"),
                 message: sidebarRefinementText("Remove missing project message", request.path), buttons: [
                     AuvGitAlertButton(mainText("cancel"), role: .cancel) { store.unavailableRepository = nil },
                     AuvGitAlertButton(sidebarRefinementText("Remove from project list")) { store.removeRecentRepository(request.path) }
                 ])
+            }
         }
     }
     var body: some View {

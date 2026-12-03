@@ -5,6 +5,7 @@ public struct GitError: LocalizedError, Sendable {
     public let message: String
     public let exitCode: Int32?
     public var errorDescription: String? { message }
+    public var isOutsideRepository: Bool { exitCode == 128 && message.hasPrefix("fatal: not a git repository (or any of the parent directories):") }
     public init(_ message: String, exitCode: Int32? = nil) {
         self.exitCode = exitCode
         self.message = message.replacingOccurrences(of: #"(https?://)[^/\s@]+@"#, with: "$1[redacted]@", options: .regularExpression)
