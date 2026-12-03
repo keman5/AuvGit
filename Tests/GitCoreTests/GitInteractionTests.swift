@@ -122,6 +122,32 @@ final class GitInteractionTests: XCTestCase {
         let branches = try await repo.branches()
         XCTAssertFalse(branches.contains { $0.name == "website/app-store" })
     }
+    func testDeletingBranchWithMissingWorktreePreservesOtherRegistrations() async throws {
+        let (url, repo) = try await fixture()
+        let parent = url.deletingLastPathComponent()
+        let missing = parent.appendingPathComponent(UUID().uuidString)
+        let other = parent.appendingPathComponent(UUID().uuidString)
+        let moved = missing.appendingPathExtension("moved")
+        defer { try? FileManager.default.removeItem(at: url); try? FileManager.default.removeItem(at: moved); try? FileManager.default.removeItem(at: other) }
+        try write("base", "base", at: url); try await repo.stage(paths: ["base"]); try await repo.commit(message: "base")
+        _ = try await GitProcess.run(at: url, arguments: ["worktree", "add", "-b", "stale", missing.path])
+        _ = try await GitProcess.run(at: url, arguments: ["worktree", "add", "-b", "active", other.path])
+        try FileManager.default.moveItem(at: missing, to: moved)
+        try FileManager.default.createDirectory(at: missing, withIntermediateDirectories: true)
+        try write("keep", "keep", at: missing)
+        await rejected { try await repo.deleteBranch(name: "stale") }
+        XCTAssertEqual(try String(contentsOf: missing.appendingPathComponent("keep"), encoding: .utf8), "keep")
+        try FileManager.default.removeItem(at: missing)
+        try await repo.deleteBranch(name: "stale")
+        let worktrees = try await repo.worktrees()
+        let branches = try await repo.branches()
+        XCTAssertFalse(worktrees.contains { $0.branch == "stale" })
+        XCTAssertTrue(worktrees.contains { $0.branch == "active" })
+        XCTAssertFalse(branches.contains { $0.name == "stale" })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent("base").path))
+        await rejected { try await repo.deleteBranch(name: "active", force: true) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.appendingPathComponent("base").path))
+    }
     func testRemoteCreationTracksWithAutoSetupDisabledAndDeletionTargetsSelectedRemote() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }

@@ -452,7 +452,7 @@ final class NativeBranchTableTests: XCTestCase {
             return coordinator.menu(row: row)?.items.first { ($0.representedObject as? NativeBranchTable.Coordinator.MenuAction)?.action == action }
         }
         XCTAssertFalse(try XCTUnwrap(item(.checkout, id: "branch:main")).isEnabled)
-        XCTAssertFalse(try XCTUnwrap(item(.delete, id: "branch:topic")).isEnabled)
+        XCTAssertTrue(try XCTUnwrap(item(.delete, id: "branch:topic")).isEnabled)
         XCTAssertTrue(try XCTUnwrap(item(.checkout, id: "branch:topic")).isEnabled, "A linked worktree can be opened")
         XCTAssertNil(try item(.stopTracking, id: "branch:topic"))
         XCTAssertTrue(try XCTUnwrap(item(.deleteRemote, id: "remote:origin/main")).isEnabled)

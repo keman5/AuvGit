@@ -390,6 +390,13 @@ public actor GitRepository {
         try await validateBranch(name)
         let hash = try await validatedCommit("refs/heads/" + name)
         if let expectedHash, hash != expectedHash { throw GitError("Branch changed since deletion was confirmed. Review it before deleting.") }
+        let registrations = try await worktrees().filter { $0.branch == name }
+        for registration in registrations where registration.isPrunable && !registration.isLocked {
+            guard (try? FileManager.default.attributesOfItem(atPath: registration.path)) == nil else {
+                throw GitError("Worktree path exists; review it before deleting the branch: " + registration.path)
+            }
+            _ = try await run(["worktree", "remove", "--", registration.path])
+        }
         do { _ = try await run(["branch", force ? "-D" : "-d", "--", name]) }
         catch let error as GitError {
             if !force, error.message.contains("is not fully merged") { throw BranchDeletionNeedsForce(name: name, hash: hash) }

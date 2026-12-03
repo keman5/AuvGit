@@ -340,7 +340,7 @@ struct NativeBranchTable: NSViewRepresentable {
                 return upstream.hasPrefix(remote + "/") || upstream.hasPrefix("refs/remotes/" + remote + "/")
             case .createBranchFromLocal: return !remote && branch != nil
             case .checkout: return !remote && branch?.isCurrent == false
-            case .delete: return !remote && branch?.isCurrent == false && branch?.worktreePath == nil
+            case .delete: return !remote && branch?.isCurrent == false
             case .deleteRemote: return remote && branch != nil
             case .merge: return parent.branches.contains { !$0.isRemote && $0.isCurrent } && (remote || branch?.isCurrent == false)
             case .stopTracking:
