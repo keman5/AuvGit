@@ -103,6 +103,7 @@ final class RepositoryStore: ObservableObject {
     private let persistsSession: Bool
     let commitHistory: CommitMessageHistory
     private var accessedURL: URL?
+    var branchSwitchPreparation: Task<Void, Never>?
     private let fileRefresh = RepositoryFileRefresh()
     private var automaticRefreshTask: Task<Void, Never>?
     private var automaticRefreshWorktreeOnly = false
@@ -158,6 +159,7 @@ final class RepositoryStore: ObservableObject {
     /// A Log window owns this transient store, not the main workspace session.
     func closeTransientSession() {
         guard !persistsSession else { return }
+        cancelBranchSwitchPreparation()
         cancelAutomaticRefresh()
         projectPreparationTask?.cancel(); projectPreparationTask = nil
         recentSyncTask?.cancel(); recentSyncTask = nil
@@ -574,6 +576,7 @@ final class RepositoryStore: ObservableObject {
     func requestOpenInSession(_ url: URL, promptsIfUnavailable: Bool = true) -> Task<Void, Never>? {
         pauseProjectPreparation()
         guard canOpenRepository else { return nil }
+        cancelBranchSwitchPreparation()
         openingTask?.cancel()
         let version = UUID(); openingVersion = version
         let path = url.standardizedFileURL.path

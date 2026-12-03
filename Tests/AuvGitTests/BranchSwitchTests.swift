@@ -169,6 +169,89 @@ final class BranchSwitchTests: XCTestCase {
         try await checkBranchOwnedByLinkedWorktree(isRemote: true)
     }
 
+    func testNewerBranchSelectionSupersedesPendingWorktreeLookup() async throws {
+        let repo = try await fixture()
+        defer { try? FileManager.default.removeItem(at: repo.url) }
+        _ = try await GitProcess.run(at: repo.url, arguments: ["branch", "latest"])
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        await store.open(repo.url)
+        try await whileLookingUpWorktrees(in: repo, store: store) {
+            let newer = try XCTUnwrap(store.switchBranch(to: "latest"))
+            await newer.value
+            try await waitForBranchOperation(in: store)
+            let current = try await repo.currentBranch()
+            XCTAssertEqual(current, "latest")
+        }
+
+        let current = try await repo.currentBranch()
+        XCTAssertEqual(current, "latest")
+        XCTAssertNil(store.error)
+    }
+
+    func testOpeningAnotherProjectSupersedesPendingBranchSelection() async throws {
+        let repo = try await fixture()
+        defer { try? FileManager.default.removeItem(at: repo.url) }
+        let otherProject = try await fixture()
+        defer { try? FileManager.default.removeItem(at: otherProject.url) }
+        let store = RepositoryStore(persistsSession: false)
+        let projects = WorkspaceProjects(initial: store)
+        defer { for session in projects.sessions { session.closeTransientSession() } }
+        await store.open(repo.url)
+        try await whileLookingUpWorktrees(in: repo, store: store) {
+            await store.open(otherProject.url)
+            XCTAssertTrue(RepositoryLocation.matches(try XCTUnwrap(projects.active.repositoryURL), otherProject.url))
+        }
+
+        let current = try await repo.currentBranch()
+        XCTAssertEqual(current, "main")
+        XCTAssertTrue(RepositoryLocation.matches(try XCTUnwrap(projects.active.repositoryURL), otherProject.url))
+        XCTAssertNil(store.error)
+    }
+
+    private func whileLookingUpWorktrees(in repo: GitRepository, store: RepositoryStore, select: () async throws -> Void) async throws {
+        let wrapper = repo.url.appendingPathComponent(".git/git-wrapper")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" worktree list "*)
+                if [ -f .git/hold-branch-lookup ] && mkdir .git/blocked-branch-lookup 2>/dev/null; then
+                    while [ ! -f .git/release-branch-lookup ]; do sleep 0.01; done
+                fi ;;
+        esac
+        exec /usr/bin/git "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let key = "auvgit.git.executablePath"
+        let previous = UserDefaults.standard.object(forKey: key)
+        let release = repo.url.appendingPathComponent(".git/release-branch-lookup")
+        try Data().write(to: repo.url.appendingPathComponent(".git/hold-branch-lookup"))
+        UserDefaults.standard.set(wrapper.path, forKey: key)
+        defer {
+            try? Data().write(to: release)
+            UserDefaults.standard.set(previous, forKey: key)
+        }
+        let request = try XCTUnwrap(store.switchBranch(to: "other"))
+        let started = repo.url.appendingPathComponent(".git/blocked-branch-lookup").path
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: started), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: started))
+        try await select()
+        try Data().write(to: release)
+        await request.value
+        try await waitForBranchOperation(in: store)
+    }
+
+    private func waitForBranchOperation(in store: RepositoryStore) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while store.isBusy, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(store.isBusy)
+    }
+
     func testMissingLinkedWorktreePreservesRegistrationAndReportsItsPath() async throws {
         let repo = try await fixture()
         let linked = repo.url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)

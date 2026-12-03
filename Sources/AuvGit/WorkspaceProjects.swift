@@ -61,6 +61,7 @@ final class WorkspaceProjects: ObservableObject {
         let shouldActivate = active === source
         source.flushSession()
         if shouldActivate {
+            if target !== source { source.cancelBranchSwitchPreparation() }
             residentOrder.removeAll { $0 == target.sessionIdentity }; residentOrder.append(target.sessionIdentity)
             residentOrder = Array(residentOrder.suffix(3))
             residentSessionIDs = Set(residentOrder)
