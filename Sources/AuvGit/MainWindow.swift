@@ -21,6 +21,7 @@ struct MainWindow: View {
     @State private var repositoryFocusRequest: UUID?
     @StateObject private var branchesFocus = WorkspaceFileFocus()
     @StateObject private var changesFocus = WorkspaceFileFocus()
+    @StateObject private var conflictEdits = WorkspaceConflictEdits()
     @StateObject private var terminals = TerminalSessions()
     @StateObject private var authentication = RemoteAuthenticationCoordinator()
     @AppStorage("preferences.filterCase") private var preferenceFilterCase = "insensitive"
@@ -843,8 +844,13 @@ struct MainWindow: View {
     }
     var diffPane: some View {
         VStack(spacing: 0) {
-            if let snapshot = store.conflictPreview {
-                WorkspaceConflictPreview(snapshot: snapshot, repositoryPath: store.repositoryURL?.path ?? "", onOpenEditorSearch: { options, replacement in
+            if let snapshot = store.conflictPreview, let repository = store.repository {
+                WorkspaceConflictPreview(snapshot: snapshot, repository: repository, edits: conflictEdits,
+                    permitsEditing: !store.isBusy && store.canMutateDisplayedDiff && store.selectedFile?.path == snapshot.path,
+                    reload: {
+                        guard store.repository === repository, store.selectedFile?.path == snapshot.path else { return }
+                        await store.loadDiff()
+                    }, onOpenEditorSearch: { options, replacement in
                     guard !store.isBusy, store.canMutateDisplayedDiff, store.selectedFile?.path == snapshot.path, let repository = store.repository else { return }
                     ComparePresenter.show(title: (snapshot.path as NSString).lastPathComponent, repository: repository,
                         target: .worktree(path: snapshot.path, untracked: false), searchOptions: options, replacement: replacement)
@@ -852,7 +858,7 @@ struct MainWindow: View {
                     guard !store.isBusy, store.canMutateDisplayedDiff, store.selectedFile?.path == snapshot.path, let repository = store.repository else { return }
                     ComparePresenter.show(title: (snapshot.path as NSString).lastPathComponent, repository: repository,
                         target: .worktree(path: snapshot.path, untracked: false), initialLine: line, initialPaneID: pane)
-                })
+                }).id(repository.url.appendingPathComponent(snapshot.path))
             } else {
                 DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, extraMenuItems: AnyView(workspaceDiffMenuItems), preview: store.staticPreview,
                     leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle,
