@@ -14,8 +14,9 @@ struct NativeBranchTable: NSViewRepresentable {
     @Binding var stashesExpanded: Bool
     @Binding var selection: String?
     let onAction: (SidebarAction, String) -> Void
-    let onRenameStash: (String) -> Void
+    let onRenameStash: (GitStash) -> Void
     let onShortcut: (NSEvent) -> Bool
+    var onApplyStash: (GitStash, Bool) -> Void = { _, _ in }
     var onDropStashes: (([GitStash]) -> Void)? = nil
 
     struct Row: Equatable {
@@ -311,7 +312,9 @@ struct NativeBranchTable: NSViewRepresentable {
             let value = rows[row]
             if value.id.hasPrefix("branch:") { parent.onAction(.checkout, value.target) }
             else if value.id.hasPrefix("remote:") { parent.onAction(.checkoutRemote, value.target) }
-            else if value.id.hasPrefix("stash:") { parent.onAction(.stashApplyImmediately, value.target) }
+            else if value.id.hasPrefix("stash:"), let stash = parent.stashes.first(where: { $0.ref == value.target }) {
+                parent.onApplyStash(stash, false)
+            }
         }
         struct MenuAction {
             let repositoryPath: String?
@@ -319,6 +322,7 @@ struct NativeBranchTable: NSViewRepresentable {
             let row: Row
             let action: SidebarAction?
             let renameStash: Bool
+            var stash: GitStash? = nil
             var stashes: [GitStash] = []
             var copyNames: [String]? = nil
         }
@@ -354,11 +358,12 @@ struct NativeBranchTable: NSViewRepresentable {
             let selectedStashes = selectedRows.filter { $0.id.hasPrefix("stash:") }.compactMap { row in
                 parent.stashes.first { $0.ref == row.target }
             }
+            let stash = value.id.hasPrefix("stash:") ? parent.stashes.first { $0.ref == target } : nil
             func add(_ title: String, _ action: SidebarAction?, enabled: Bool = true, rename: Bool = false, copyNames: [String]? = nil) {
                 let item = NSMenuItem(title: title, action: #selector(performMenuAction(_:)), keyEquivalent: "")
                 item.target = self; item.isEnabled = enabled && (action.map { permits($0, row: value) } ?? !parent.isBusy)
                 item.representedObject = MenuAction(repositoryPath: parent.repositoryPath, repositoryIdentity: parent.repositoryIdentity,
-                    row: value, action: action, renameStash: rename, stashes: action == .stashDrop ? selectedStashes : [], copyNames: copyNames)
+                    row: value, action: action, renameStash: rename, stash: stash, stashes: action == .stashDrop ? selectedStashes : [], copyNames: copyNames)
                 menu.addItem(item)
             }
             if value.remoteRoot == nil, selectedRows.count > 1 {
@@ -416,7 +421,15 @@ struct NativeBranchTable: NSViewRepresentable {
             guard item.isEnabled, let payload = item.representedObject as? MenuAction,
                   payload.repositoryPath == parent.repositoryPath, payload.repositoryIdentity == parent.repositoryIdentity,
                   let value = rows.first(where: { $0.id == payload.row.id }) else { return }
-            if payload.renameStash { guard !parent.isBusy else { return }; parent.onRenameStash(payload.row.target); return }
+            if payload.renameStash || payload.action == .stashApply || payload.action == .stashShow || payload.action == .stashDrop {
+                guard let stash = payload.stash, parent.stashes.contains(where: { $0.ref == stash.ref && $0.hash == stash.hash }) else { return }
+                if payload.renameStash || payload.action == .stashApply {
+                    guard !parent.isBusy else { return }
+                    if payload.renameStash { parent.onRenameStash(stash) }
+                    else { parent.onApplyStash(stash, true) }
+                    return
+                }
+            }
             guard let action = payload.action else { return }
             guard permits(action, row: value) else { return }
             if let copyNames = payload.copyNames {

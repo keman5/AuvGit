@@ -188,7 +188,7 @@ struct MainWindow: View {
                         toolbarLabel(refinementText("Apply"), systemImage: "archivebox.fill")
                     } menu: {
                         ForEach(store.stashes) { stash in
-                            Button { sidebarAction(.stashApply, stash.ref) } label: { Text(stashMenuTitle(stash)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading) }
+                            Button { applyStash(stash, confirms: true) } label: { Text(stashMenuTitle(stash)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading) }
                         }
                     }
                     .boundedMenu(width: 230)
@@ -297,7 +297,7 @@ struct MainWindow: View {
             UnifiedToolbarSplitButton(title: interactionText("Apply Stash…"), action: command.action) {
                 shellCommandLabel(command, showsText: showsText)
             } menu: {
-                ForEach(store.stashes) { stash in Button { sidebarAction(.stashApply, stash.ref) } label: { Text(stashMenuTitle(stash)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading) } }
+                ForEach(store.stashes) { stash in Button { applyStash(stash, confirms: true) } label: { Text(stashMenuTitle(stash)).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading) } }
             }.boundedMenu(width: 230)
         } else if command.id == "tools" {
             Menu {
@@ -343,7 +343,7 @@ struct MainWindow: View {
         case "unstage": fileAction(.unstage, toolbarSelection)
         case "discard": fileAction(.discard, toolbarSelection)
         case "stash": confirm(mainText("stashTitle"), mainText("stashMessage")) { store.operation("贮藏") { try await $0.stash(message: "AuvGit stash") } }
-        case "applyStash": if let stash = store.stashes.first { sidebarAction(.stashApply, stash.ref) }
+        case "applyStash": if let stash = store.stashes.first { applyStash(stash, confirms: true) }
         case "refresh": Task { await store.refresh() }
         case "create": store.creationOperation.present()
         case "open": store.chooseRepository()
@@ -738,7 +738,7 @@ struct MainWindow: View {
             store.error = OperationFailure.message(error, repository: repository.url)
         }
     }
-    var sidebar: some View { RepositorySidebar(store: store, onAction: sidebarAction, onDropStashes: dropStashes, repositoryFocusRequest: repositoryFocusRequest, branchFocus: branchesFocus, isActiveProject: isActiveProject).background(WorkspaceFileFocusRegion(focus: sidebarFocus).allowsHitTesting(false).accessibilityHidden(true)) }
+    var sidebar: some View { RepositorySidebar(store: store, onAction: sidebarAction, onApplyStash: applyStash, onDropStashes: dropStashes, repositoryFocusRequest: repositoryFocusRequest, branchFocus: branchesFocus, isActiveProject: isActiveProject).background(WorkspaceFileFocusRegion(focus: sidebarFocus).allowsHitTesting(false).accessibilityHidden(true)) }
     var welcome: some View {
         VStack(spacing: 16) {
             Image(systemName: "arrow.triangle.branch").font(.system(size: 32, weight: .medium)).foregroundStyle(Color.accentColor)
@@ -1182,6 +1182,16 @@ extension MainWindow {
         case .revert: confirm(interactionText("Revert Commit"), interactionText("Revert Message", commit.shortHash)) { store.operation(interactionText("Revert Commit")) { try await $0.revert(hash: commit.hash) } }
         }
     }
+    private func applyStash(_ stash: GitStash, confirms: Bool) {
+        guard let repository = store.repository, !store.isBusy else { return }
+        let apply = {
+            guard store.repository === repository else { return }
+            store.operation("应用贮藏") { try await $0.applyStash(stash) }
+        }
+        if confirms { confirm(mainText("applyTitle", stash.ref), mainText("applyMessage"), action: apply) }
+        else { apply() }
+    }
+
     private func dropStashes(_ stashes: [GitStash]) {
         guard !stashes.isEmpty, let repository = store.repository, !store.isBusy else { return }
         let title = stashes.count > 1 ? interactionText("Drop %@ Stashes…", String(stashes.count)) : interactionText("Drop Stash…")
@@ -1256,8 +1266,8 @@ extension MainWindow {
                 executeRemoteBranchDeletion(repository, reference: value)
             }
         case .stashShow: store.showStashHistory(ref: value)
-        case .stashApply: confirm(mainText("applyTitle", value), mainText("applyMessage")) { store.operation("应用贮藏") { try await $0.applyStash(ref: value) } }
-        case .stashApplyImmediately: store.operation("应用贮藏") { try await $0.applyStash(ref: value) }
+        case .stashApply:
+            if let stash = store.stashes.first(where: { $0.ref == value }) { applyStash(stash, confirms: true) }
         case .stashDrop:
             if let stash = store.stashes.first(where: { $0.ref == value }) { dropStashes([stash]) }
         }

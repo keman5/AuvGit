@@ -266,7 +266,7 @@ private struct LogWindowContent: View {
                             scopeRow(HistoryBranchScope.stashRef(stash), title: stash.datedTitle, symbol: "archivebox")
                                 .onTapGesture(count: 2) {
                                     guard !store.isBusy else { return }
-                                    store.operation(interactionText("Apply Stash…")) { try await $0.applyStash(ref: stash.ref) }
+                                    store.operation(interactionText("Apply Stash…")) { try await $0.applyStash(stash) }
                                 }
                         }
                     }

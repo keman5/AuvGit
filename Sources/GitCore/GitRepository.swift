@@ -478,6 +478,12 @@ public actor GitRepository {
         _ = try await GitProcess.run(at: url, arguments: ["stash", "push", "--include-untracked", "-m", message], literalPathspecs: false)
     }
     public func applyStash(ref: String) async throws { _ = try await run(["stash", "apply", ref]) }
+    public func applyStash(_ selected: GitStash) async throws {
+        guard let current = try await stashes().first(where: { $0.ref == selected.ref && $0.hash == selected.hash }) else {
+            throw GitError("Stash selection changed. Refresh and select the stashes again.")
+        }
+        try await applyStash(ref: current.hash)
+    }
 }
 
 extension GitRepository {
