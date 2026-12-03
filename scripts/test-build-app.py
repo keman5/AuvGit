@@ -1,11 +1,28 @@
 #!/usr/bin/env python3
-"""Check installation ordering without building or touching /Applications."""
+"""Check packaging and installation commands without installing an app."""
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 
 class BuildAppInstallTests(unittest.TestCase):
+    def test_icon_compiler_receives_the_absolute_repository_path(self):
+        script = Path(__file__).with_name("build.sh").read_text()
+        compile_icon = script[script.index("xcrun actool "):script.index("swift build --build-system")]
+        stub = '''
+set -euo pipefail
+ICON_BUILD_DIR="$PWD"
+function xcrun() {
+  [[ "$1" == actool && "$2" == "$PWD/Resources/AppIcon.icon" ]]
+  print asset > "$ICON_BUILD_DIR/Assets.car"
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="AuvGit build ") as directory:
+            result = subprocess.run(["/bin/zsh", "-f", "-c", stub + compile_icon], cwd=directory,
+                                    text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_installation_stops_on_failure_and_can_be_skipped(self):
         script = Path(__file__).with_name("build.sh").read_text()
         install = script[script.index('codesign --force --sign - "$APP"'):]

@@ -79,7 +79,7 @@ rm -rf -- "$PWD/.artifacts"
 # Compile the native icon so macOS 26+ does not wrap the legacy icns in a gray tile.
 ICON_BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/auvgit-app-icon.XXXXXX")"
 trap 'rm -rf -- "$ICON_BUILD_DIR"; kill "$BUILD_CAFFEINATE_PID" 2>/dev/null || true' EXIT
-xcrun actool Resources/AppIcon.icon \
+xcrun actool "$PWD/Resources/AppIcon.icon" \
   --compile "$ICON_BUILD_DIR" \
   --app-icon AppIcon \
   --platform macosx \
