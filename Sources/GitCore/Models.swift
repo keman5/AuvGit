@@ -6,7 +6,7 @@ public struct GitFile: Identifiable, Hashable, Sendable, Codable {
     public let originalPath: String?
     public let indexStatus: String
     public let worktreeStatus: String
-    public var isUntracked: Bool { indexStatus == "?" }
+    public var isUntracked: Bool { indexStatus == "?" || worktreeStatus == "?" }
     public var isStaged: Bool { ![" ", "?", "!"].contains(indexStatus) }
     public var isUnstaged: Bool { ![" ", "!"].contains(worktreeStatus) }
     public var isConflict: Bool { indexStatus == "U" || worktreeStatus == "U" || ["AA", "DD"].contains(indexStatus + worktreeStatus) }
@@ -29,7 +29,30 @@ public struct GitFile: Identifiable, Hashable, Sendable, Codable {
             }
             files.append(GitFile(path: path, originalPath: originalPath, indexStatus: String(status[0]), worktreeStatus: String(status[1])))
         }
-        return files
+        return mergingWorktreeStatuses(files)
+    }
+
+    public static func mergingWorktreeStatuses(_ files: [GitFile]) -> [GitFile] {
+        var rows: [GitFile] = []
+        rows.reserveCapacity(files.count)
+        var positions: [String: Int] = [:]
+        for file in files {
+            guard let position = positions[file.path] else {
+                positions[file.path] = rows.count
+                rows.append(file)
+                continue
+            }
+            // A staged removal and an untracked file at the same path are separate
+            // porcelain records, but share a single selectable workspace row.
+            let previous = rows[position]
+            let tracked = previous.indexStatus == "?" ? file : previous
+            let untracked = previous.indexStatus == "?" ? previous : file
+            if tracked.indexStatus == "D", untracked.indexStatus == "?" {
+                rows[position] = GitFile(path: tracked.path, originalPath: tracked.originalPath,
+                                         indexStatus: tracked.indexStatus, worktreeStatus: "?")
+            }
+        }
+        return rows
     }
 }
 public struct GitBranch: Identifiable, Hashable, Sendable, Codable {

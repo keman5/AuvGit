@@ -17,7 +17,7 @@ struct WorkspaceContextEligibility {
     var canIgnore: Bool { allExisting && rows.count == paths.count && rows.allSatisfy(\.isUntracked) }
     func canHistory(allowCleanFile: Bool) -> Bool {
         guard paths.count == 1 else { return false }
-        if let row = rows.first { return !row.isUntracked && row.indexStatus != "A" }
+        if let row = rows.first { return (!row.isUntracked || row.isStaged) && row.indexStatus != "A" }
         return allowCleanFile && allExisting
     }
     func canGit(_ action: FileAction) -> Bool {

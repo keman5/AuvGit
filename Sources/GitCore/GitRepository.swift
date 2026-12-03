@@ -420,11 +420,23 @@ public actor GitRepository {
     }
     public func createBranch(name: String, startPoint: String, switchAfterCreation: Bool = false) async throws {
         try await validateBranch(name)
-        if startPoint.hasPrefix("refs/remotes/") {
-            _ = try await validatedCommit(startPoint)
+        let tracksRemote = startPoint.hasPrefix("refs/remotes/")
+        let commit = try await validatedCommit(startPoint)
+        // Creating the ref for an unborn HEAD first makes Git compare the empty
+        // index to that commit even when the following checkout is refused.
+        let symbolicHead = try await run(["symbolic-ref", "--quiet", "HEAD"], allowedCodes: [0, 1])
+        if symbolicHead.text.trimmingCharacters(in: .newlines) == "refs/heads/" + name {
+            guard switchAfterCreation else { throw GitError("Cannot create the current branch without checking it out.") }
+            if tracksRemote {
+                _ = try await run(["switch", "--track=direct", "-c", name, "--", startPoint])
+            } else {
+                _ = try await run(["switch", "-c", name, "--", commit])
+            }
+            return
+        }
+        if tracksRemote {
             _ = try await run(["branch", "--track=direct", "--", name, startPoint])
         } else {
-            let commit = try await validatedCommit(startPoint)
             _ = try await run(["branch", "--", name, commit])
         }
         if switchAfterCreation {

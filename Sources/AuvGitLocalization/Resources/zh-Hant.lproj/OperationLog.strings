@@ -164,6 +164,7 @@
 "Invalid blob identifier." = "無效的檔案物件 ID。";
 "Invalid branch" = "無效的分支。";
 "Invalid branch name" = "無效的分支名稱。";
+"Cannot create the current branch without checking it out." = "建立目前分支時必須同時取出。";
 "Invalid clone source" = "無效的複製來源。";
 "Invalid commit object ID" = "無效的提交 ID。";
 "Invalid external tool argument." = "外部工具參數無效。";

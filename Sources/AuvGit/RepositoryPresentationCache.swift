@@ -73,7 +73,9 @@ final class RepositoryPresentationCache: @unchecked Sendable {
                   let entry = try? JSONDecoder().decode(Entry.self, from: data), entry.version == 1,
                   entry.repository == repository.standardizedFileURL.path else { return nil }
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
-            return entry.snapshot
+            var snapshot = entry.snapshot
+            snapshot.files = GitFile.mergingWorktreeStatuses(snapshot.files)
+            return snapshot
         }.value
     }
     @discardableResult

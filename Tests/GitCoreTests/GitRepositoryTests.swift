@@ -151,6 +151,75 @@ final class GitRepositoryTests: XCTestCase {
         _ = try await GitProcess.run(at: url, arguments: ["config", "user.email", "test@example.invalid"])
         return (url, try await GitRepository.open(url))
     }
+    func testCreatingCurrentUnbornBranchFromRemotePreservesDraftOnRefusal() async throws {
+        let (source, sourceRepo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let (local, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let path = "shared.txt"
+        try "remote".write(to: source.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        try await sourceRepo.stage(paths: [path])
+        try await sourceRepo.commit(message: "Remote root")
+        _ = try await GitProcess.run(at: local, arguments: ["remote", "add", "origin", source.path])
+        _ = try await GitProcess.run(at: local, arguments: ["fetch", "origin"])
+
+        let draft = local.appendingPathComponent(path)
+        try "local draft".write(to: draft, atomically: true, encoding: .utf8)
+        let ref = "refs/remotes/origin/main"
+        do {
+            try await repo.createBranch(name: "main", startPoint: ref, switchAfterCreation: true)
+            XCTFail("Git must refuse to overwrite the draft")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("would be overwritten"))
+        }
+        let branchesAfterRefusal = try await repo.branches()
+        XCTAssertFalse(branchesAfterRefusal.contains { !$0.isRemote })
+        let status = try await repo.status()
+        XCTAssertEqual(status, [GitFile(path: path, indexStatus: "?", worktreeStatus: "?")])
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "local draft")
+
+        let savedDraft = local.appendingPathComponent("draft.txt")
+        try FileManager.default.moveItem(at: draft, to: savedDraft)
+        try await repo.createBranch(name: "main", startPoint: ref, switchAfterCreation: true)
+        let branchesAfterRetry = try await repo.branches()
+        XCTAssertEqual(branchesAfterRetry.first(where: \.isCurrent)?.upstream, "origin/main")
+        let statusAfterRetry = try await repo.status()
+        XCTAssertEqual(statusAfterRetry, [GitFile(path: "draft.txt", indexStatus: "?", worktreeStatus: "?")])
+        XCTAssertEqual(try String(contentsOf: draft, encoding: .utf8), "remote")
+        XCTAssertEqual(try String(contentsOf: savedDraft, encoding: .utf8), "local draft")
+    }
+
+    func testStagedRemovalAndRecreatedFileShareASelectablePath() async throws {
+        let (url, repo) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let path = "recreated.txt"
+        let file = url.appendingPathComponent(path)
+        try "original".write(to: file, atomically: true, encoding: .utf8)
+        try await repo.stage(paths: [path])
+        try await repo.commit(message: "Original")
+        _ = try await GitProcess.run(at: url, arguments: ["rm", "--cached", "--", path])
+        try "replacement".write(to: file, atomically: true, encoding: .utf8)
+
+        let status = try await repo.status()
+        let scopedStatus = try await repo.status(paths: [path])
+        let row = try XCTUnwrap(status.first)
+        XCTAssertEqual(status.count, 1)
+        XCTAssertEqual(scopedStatus, status)
+        XCTAssertEqual(row.id, path)
+        XCTAssertTrue(row.isStaged && row.isUnstaged && row.isUntracked)
+        XCTAssertTrue(WorkspaceStatusFilter.deleted.includes(row))
+        XCTAssertTrue(WorkspaceStatusFilter.untracked.includes(row))
+        let staged = try await repo.diff(target: .staged(path: path))
+        let unstaged = try await repo.diff(target: .worktree(path: path, untracked: row.isUntracked))
+        XCTAssertTrue(staged.contains("-original"))
+        XCTAssertTrue(unstaged.contains("+replacement"))
+
+        try await repo.unstage(paths: [path])
+        let restored = try await repo.status()
+        XCTAssertEqual(restored, [GitFile(path: path, indexStatus: " ", worktreeStatus: "M")])
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "replacement")
+    }
+
     func testUnbornStageUnstageRootHistoryAndDiff() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }

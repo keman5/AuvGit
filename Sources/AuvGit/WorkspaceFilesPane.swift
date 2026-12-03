@@ -120,7 +120,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
         switch action {
         case .compare: return true
         case .open: return file.worktreeStatus != "D" && !(file.indexStatus == "D" && !file.isUnstaged)
-        case .history: return !file.isUntracked && file.indexStatus != "A"
+        case .history: return (!file.isUntracked || file.isStaged) && file.indexStatus != "A"
         case .stage, .stageAll: return file.isUnstaged && !file.isConflict
         case .unstage, .unstageAll: return file.isStaged && !file.isConflict
         case .discard: return file.isUnstaged || file.isConflict

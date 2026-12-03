@@ -20,7 +20,7 @@ extension FileComparisonSnapshot {
         let staged: Bool, unstaged: Bool
         if let status {
             // Git status includes mode changes and staged rename identity even when bytes match.
-            staged = status.isStaged && !status.isUntracked
+            staged = status.isStaged
             unstaged = status.isUnstaged
         } else {
             // A snapshot assembled by a caller can still use existence, mode, and exact bytes.

@@ -12,6 +12,7 @@ final class WorkspaceFileStatusTests: XCTestCase {
         XCTAssertEqual(WorkspaceFileStatus(file("M", "M")).keys, ["stagedStatus", "modified"])
         XCTAssertEqual(WorkspaceFileStatus(file("A", "D")).keys, ["stagedStatus", "deleted"])
         XCTAssertEqual(WorkspaceFileStatus(file("D", " ")).keys, ["stagedStatus", "deleted"])
+        XCTAssertEqual(WorkspaceFileStatus(file("D", "?")).keys, ["stagedStatus", "deleted", "untracked"])
         XCTAssertEqual(WorkspaceFileStatus(file(" ", "D")).keys, ["deleted"])
         XCTAssertEqual(WorkspaceFileStatus(file("?", "?")).keys, ["untracked"])
         XCTAssertEqual(WorkspaceFileStatus(file("A", "A")).keys, ["conflict"])

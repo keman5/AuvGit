@@ -164,6 +164,7 @@
 "Invalid blob identifier." = "ファイルオブジェクトの ID が無効です。";
 "Invalid branch" = "ブランチが無効です。";
 "Invalid branch name" = "ブランチ名が無効です。";
+"Cannot create the current branch without checking it out." = "現在のブランチを作成するには、同時にチェックアウトする必要があります。";
 "Invalid clone source" = "クローン元が無効です。";
 "Invalid commit object ID" = "コミット ID が無効です。";
 "Invalid external tool argument." = "外部ツールの引数が無効です。";

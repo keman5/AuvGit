@@ -1019,7 +1019,7 @@ extension MainWindow {
             case .editFile: fileAction(.open, selection)
             case .showChanges: fileAction(.compare, selection)
             case .blame:
-                guard selection.count == 1, let file = store.selectedFile, !file.isUntracked else { return true }
+                guard selection.count == 1, let file = store.selectedFile, (!file.isUntracked || file.isStaged) else { return true }
                 blamePath = file.path
             default: return false
             }

@@ -7,7 +7,10 @@ struct WorkspaceFileStatus {
     var kind: String { keys.last ?? "none" }
     init(_ file: GitFile) {
         if file.isConflict { keys = ["conflict"]; return }
-        if file.isUntracked { keys = ["untracked"]; return }
+        if file.isUntracked {
+            keys = file.isStaged ? ["stagedStatus", "deleted", "untracked"] : ["untracked"]
+            return
+        }
         func key(_ code: String) -> String {
             ["M": "modified", "A": "added", "D": "deleted", "R": "renamed", "C": "copied", "T": "type"][code] ?? "none"
         }

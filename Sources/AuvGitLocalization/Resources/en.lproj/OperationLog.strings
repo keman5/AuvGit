@@ -164,6 +164,7 @@
 "Invalid blob identifier." = "Invalid blob identifier.";
 "Invalid branch" = "Invalid branch";
 "Invalid branch name" = "Invalid branch name";
+"Cannot create the current branch without checking it out." = "Cannot create the current branch without checking it out.";
 "Invalid clone source" = "Invalid clone source";
 "Invalid commit object ID" = "Invalid commit object ID";
 "Invalid external tool argument." = "Invalid external tool argument.";
