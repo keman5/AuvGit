@@ -1534,14 +1534,14 @@ final class RepositoryStore: ObservableObject {
         let requestedCount = requestedReset ? max(AuvGitPreferences.historyPageSize, historyRestoreDepth ?? 0) : AuvGitPreferences.historyPageSize
         do {
             for attempt in 0..<2 {
-                let references = try await repository.historyReferenceState()
+                let references = try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable)
                 guard isCurrent() else { return false }
                 let source = HistoryPageSource(query: query, references: references)
                 let reset = requestedReset || attempt > 0 || loadedHistoryPageSource != source
                 let skip = reset ? 0 : historyLoadedCount
                 let previousIncoming = reset ? [] : incomingHistory
                 let readIncoming = reset || incomingHistoryHasMore
-                async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip)
+                async let localRows = query.localPage(in: repository, limit: requestedCount + 1, skip: skip, references: references)
                 async let incomingPage = query.incomingPage(in: repository, limit: requestedCount + 1, skip: previousIncoming.count, hasMore: readIncoming)
                 let (rows, incomingRows) = try await (localRows, incomingPage)
                 guard isCurrent() else { return false }
@@ -1560,7 +1560,7 @@ final class RepositoryStore: ObservableObject {
                 let unpushed = try await repository.unpublishedCommitHashes(in: updatedCommits)
                 guard isCurrent() else { return false }
                 // Both streams must still describe the same repository history.
-                guard try await repository.historyReferenceState() == references else { continue }
+                guard try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable) == references else { continue }
                 guard isCurrent() else { return false }
                 graphHeadCommitID = references.head
                 incomingHistory = incoming; incomingHistoryHasMore = hasMoreIncoming

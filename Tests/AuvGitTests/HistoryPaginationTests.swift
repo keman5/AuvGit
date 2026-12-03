@@ -156,6 +156,43 @@ final class HistoryPaginationTests: XCTestCase {
         XCTAssertFalse(store.hasMore)
     }
 
+    func testRecyclablePaginationRestartsWhenOnlyReflogChanges() async throws {
+        let defaults = UserDefaults.standard, key = "preferences.historyPageSize"
+        let previous = defaults.object(forKey: key)
+        defaults.set(25, forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try await makeRepository(root, commits: 1)
+        _ = try await GitProcess.run(at: root, arguments: ["switch", "-c", "discarded"])
+        for index in 0..<26 {
+            _ = try await GitProcess.run(at: root, arguments: ["commit", "--allow-empty", "-m", "Discarded \(index)"])
+        }
+        _ = try await GitProcess.run(at: root, arguments: ["switch", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["branch", "-D", "discarded"])
+
+        let store = RepositoryStore(persistsSession: false, usesCheckedHistoryScope: true)
+        defer { store.closeTransientSession() }
+        await store.open(root)
+        store.setApplicationActive(false)
+        store.checkedHistoryRefs = [HistoryBranchScope.recyclable]
+        let loaded = await store.loadHistory(reset: true)
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(store.commits.count, 25)
+        XCTAssertTrue(store.hasMore)
+        let repository = try XCTUnwrap(store.repository)
+        let refs = try await repository.historyReferenceState()
+
+        _ = try await GitProcess.run(at: root, arguments: ["reflog", "expire", "--expire=all", "--expire-unreachable=all", "HEAD"])
+        let unchangedRefs = try await repository.historyReferenceState()
+        XCTAssertEqual(unchangedRefs, refs)
+        let restarted = await store.loadHistory(reset: false)
+        XCTAssertTrue(restarted)
+        XCTAssertTrue(store.commits.isEmpty)
+        XCTAssertFalse(store.hasMore)
+    }
+
     private func makeRepository(_ url: URL, commits: Int) async throws {
         for arguments in [
             ["init", "-b", "main"],
