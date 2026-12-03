@@ -201,6 +201,17 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         var appliedSelection: String?
         var rangeSelection = ListSelectionState<String>()
         var gate = HistoryPaginationGate(prefetchDistance: 10)
+        lazy var pasteboard = NSPasteboard.general
+        struct MenuScope: Equatable {
+            let repository: UUID?
+            let navigation: UUID?
+        }
+        struct MenuCommand {
+            let action: HistoryAction
+            let commit: GitCommit
+            let scope: MenuScope
+            let batchText: String?
+        }
         init(_ parent: NativeCompactHistoryTable) { self.parent = parent }
         func numberOfRows(in tableView: NSTableView) -> Int { parent.rowIDs.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -246,6 +257,9 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             guard let table else { return }
             let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
             guard let commit = parent.commit(at: row) else { return }
+            let actionRows = table.selectedRowIndexes.rowsForAction(at: row)
+            let isBatch = actionRows.count > 1
+            let selected = isBatch ? actionRows.compactMap { parent.commit(at: $0) } : []
             let actions: [HistoryAction] = [.viewLog, .show, .reset, .resetAdvanced, .createBranch, .createTag, .checkout, .rebase, .cherryPick, .revert, .copyHash, .copyMessage, .useCommitMessage]
             for action in actions {
                 if [.reset, .copyHash].contains(action) { menu.addItem(.separator()) }
@@ -266,21 +280,27 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
                         item.keyEquivalentModifierMask = binding.eventModifiers
                     }
                 }
-                item.representedObject = (action, commit, menuContext(for: action))
-                item.isEnabled = (!action.isMutation || !parent.isBusy)
-                    && (table.selectedRowIndexes.count <= 1 || [.copyHash, .copyMessage].contains(action))
+                let batchText: String?
+                switch action {
+                case .copyHash where isBatch: batchText = selected.map(\.hash).joined(separator: "\n")
+                case .copyMessage where isBatch: batchText = selected.map(\.subject).joined(separator: "\n")
+                default: batchText = nil
+                }
+                item.representedObject = MenuCommand(action: action, commit: commit, scope: menuScope(for: action), batchText: batchText)
+                item.isEnabled = (!action.isMutation || !parent.isBusy) && (!isBatch || batchText != nil)
                 menu.addItem(item)
             }
             if commit.parents.count > 1, parent.onToggleMerge != nil {
                 menu.addItem(.separator())
                 let item = NSMenuItem(title: graphFeatureText(parent.collapsedMerges.contains(commit.hash) ? "Expand merge path" : "Collapse merge path"), action: #selector(toggleMerge(_:)), keyEquivalent: "")
-                item.target = self; item.representedObject = (commit.hash, parent.navigationGeneration)
+                item.target = self
+                item.representedObject = (commit.hash, menuScope(for: .show))
                 menu.addItem(item)
             }
             menu.autoenablesItems = false
         }
         @objc func toggleMerge(_ item: NSMenuItem) {
-            guard let (hash, generation) = item.representedObject as? (String, UUID?), generation == parent.navigationGeneration,
+            guard let (hash, scope) = item.representedObject as? (String, MenuScope), scope == menuScope(for: .show),
                   parent.commits.contains(where: { $0.hash == hash }) else { return }
             parent.onToggleMerge?(hash)
         }
@@ -329,29 +349,26 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             parent.onGraphDrop?(HistoryGraphDropRequest(source: payload.source, targetCommitID: commit.hash, operation: operation))
             return true
         }
-        private func menuContext(for action: HistoryAction) -> UUID? {
+        private func menuScope(for action: HistoryAction) -> MenuScope {
             // Refresh can rebuild history while a reset menu is open. The
             // confirmation still checks the current branch and HEAD before writing.
-            switch action {
-            case .reset, .resetAdvanced: return parent.repositoryIdentity ?? parent.navigationGeneration
-            default: return parent.navigationGeneration
-            }
+            let isReset = action == .reset || action == .resetAdvanced
+            return MenuScope(repository: parent.repositoryIdentity,
+                navigation: isReset && parent.repositoryIdentity != nil ? nil : parent.navigationGeneration)
         }
 
         @objc func performAction(_ item: NSMenuItem) {
             guard item.isEnabled,
-                  let (action, commit, context) = item.representedObject as? (HistoryAction, GitCommit, UUID?),
-                  context == menuContext(for: action),
-                  parent.commits.contains(where: { $0.hash == commit.hash }),
-                  !action.isMutation || !parent.isBusy else { return }
-            if let table, table.selectedRowIndexes.count > 1 {
-                guard [.copyHash, .copyMessage].contains(action) else { return }
-                let selected = table.selectedRowIndexes.compactMap { parent.commit(at: $0) }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(selected.map { action == .copyHash ? $0.hash : $0.subject }.joined(separator: "\n"), forType: .string)
+                  let command = item.representedObject as? MenuCommand,
+                  command.scope == menuScope(for: command.action),
+                  parent.commits.contains(where: { $0.hash == command.commit.hash }),
+                  !command.action.isMutation || !parent.isBusy else { return }
+            if let batchText = command.batchText {
+                pasteboard.clearContents()
+                pasteboard.setString(batchText, forType: .string)
                 return
             }
-            parent.onAction(action, commit)
+            parent.onAction(command.action, command.commit)
         }
     }
 }

@@ -151,6 +151,38 @@ final class NativeBranchTableTests: XCTestCase {
         coordinator.performMenuAction(batch)
         XCTAssertEqual(received.count, 2)
     }
+    func testBranchMenuCopyKeepsCapturedNamesAndRejectsAnotherRepository() throws {
+        let app = NSApplication.shared
+        let view = pane()
+        let coordinator = view.makeCoordinator()
+        let board = NSPasteboard.withUniqueName()
+        coordinator.pasteboard = board
+        let table = NSTableView()
+        table.allowsMultipleSelection = true
+        table.addTableColumn(NSTableColumn(identifier: .init("branch")))
+        table.dataSource = coordinator
+        coordinator.table = table
+        coordinator.update(view)
+        let branch = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "branch:main" })
+        let stash = try XCTUnwrap(coordinator.rows.firstIndex { $0.id.hasPrefix("stash:") })
+        let expected = [branch, stash].sorted().map { index in
+            index == branch ? "main" : coordinator.rows[index].title
+        }.joined(separator: "\n")
+        table.selectRowIndexes(IndexSet([branch, stash]), byExtendingSelection: false)
+        let menu = try XCTUnwrap(coordinator.menu(row: branch))
+        let copy = try XCTUnwrap(menu.item(withTitle: interactionText("Copy Name")))
+        let action = try XCTUnwrap(copy.action)
+        table.selectRowIndexes(IndexSet(integer: branch), byExtendingSelection: false)
+        XCTAssertTrue(app.sendAction(action, to: copy.target, from: copy))
+        XCTAssertEqual(board.string(forType: .string), expected)
+
+        board.clearContents()
+        coordinator.update(pane(path: "/another"))
+        table.selectRowIndexes(IndexSet([branch, stash]), byExtendingSelection: false)
+        XCTAssertTrue(app.sendAction(action, to: copy.target, from: copy))
+        XCTAssertNil(board.string(forType: .string))
+    }
+
     func testSelectedStashKeepsWhiteTextWhenAppKitRemovesEmphasis() throws {
         let parent = pane()
         let coordinator = parent.makeCoordinator()
