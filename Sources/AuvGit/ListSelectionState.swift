@@ -6,15 +6,22 @@ struct ListSelectionState<ID: Hashable>: Equatable {
     private(set) var ids: Set<ID> = []
     private(set) var primary: ID?
     private var anchor: ID?
-    private var deferringDetail = false
-    private var previousDetail: ID?
-    private var detailRequest: UUID?
+    private struct DetailRequest: Equatable {
+        let id = UUID()
+        let previous: ID?
+    }
+    private var detailRequest: DetailRequest?
 
     mutating func synchronizePrimaryForDetails(_ id: ID?) { primary = id }
 
+    private func isAwaitingDetail(_ external: ID?) -> Bool {
+        guard let detailRequest else { return false }
+        return detailRequest.previous == external
+    }
+
     func selected(primary external: ID?, orderedIDs: [ID]) -> Set<ID> {
         let available = Set(orderedIDs)
-        if external != primary, !(deferringDetail && external == previousDetail) {
+        if external != primary, !isAwaitingDetail(external) {
             return external.map { available.contains($0) ? [$0] : [] } ?? []
         }
         return ids.intersection(available)
@@ -22,10 +29,12 @@ struct ListSelectionState<ID: Hashable>: Equatable {
 
     mutating func synchronize(primary external: ID?, orderedIDs: [ID]) {
         let next = selected(primary: external, orderedIDs: orderedIDs)
-        let awaitingDetail = deferringDetail && external == previousDetail
-        if external != primary, !awaitingDetail { anchor = external }
         ids = next
-        if !awaitingDetail { primary = external; deferringDetail = false; previousDetail = nil; detailRequest = nil }
+        if !isAwaitingDetail(external) {
+            if external != primary { anchor = external }
+            primary = external
+            detailRequest = nil
+        }
         if let anchor, !orderedIDs.contains(anchor) { self.anchor = nil }
     }
 
@@ -67,17 +76,18 @@ struct ListSelectionState<ID: Hashable>: Equatable {
             let external = primary.wrappedValue
             value.synchronize(primary: external, orderedIDs: orderedIDs)
             let selected = value.select(ids, orderedIDs: orderedIDs)
-            let request = UUID()
-            if selected != external { value.deferringDetail = true; value.previousDetail = external; value.detailRequest = request }
+            let request = selected == external ? nil : DetailRequest(previous: external)
+            value.detailRequest = request
             if state.wrappedValue != value { state.wrappedValue = value }
-            guard selected != external else { return }
+            guard let request else { return }
             // SwiftUI can call a List's selection setter while reconciling rows.
             // Publish detail changes after that update, keeping the range intact
             // until the detail catches up and rejecting superseded selections.
             DispatchQueue.main.async {
-                guard state.wrappedValue.detailRequest == request else { return }
-                if primary.wrappedValue == external { primary.wrappedValue = selected }
+                guard state.wrappedValue.detailRequest?.id == request.id else { return }
+                if primary.wrappedValue == request.previous { primary.wrappedValue = selected }
                 var current = state.wrappedValue
+                guard current.detailRequest?.id == request.id else { return }
                 current.synchronize(primary: primary.wrappedValue, orderedIDs: orderedIDs)
                 if state.wrappedValue != current { state.wrappedValue = current }
             }
