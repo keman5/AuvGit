@@ -13,7 +13,20 @@ enum PatchPreviewRows {
         while index < diff.lines.count {
             let line = diff.lines[index]
             if line.kind == .hunk { hunk = (hunk ?? -1) + 1; index += 1; continue }
-            if line.kind == .metadata || (compact && line.kind == .context) { index += 1; continue }
+            if line.kind == .metadata {
+                if line.text.hasPrefix("rename from "), sideBySide, diff.lines.indices.contains(index + 1),
+                   diff.lines[index + 1].kind == .metadata, diff.lines[index + 1].text.hasPrefix("rename to ") {
+                    result.append(PatchPreviewRow(left: line, right: diff.lines[index + 1], hunk: nil))
+                    index += 2
+                    continue
+                }
+                if line.text.hasPrefix("rename from ") || line.text.hasPrefix("rename to ") {
+                    result.append(PatchPreviewRow(left: line, right: nil, hunk: nil))
+                }
+                index += 1
+                continue
+            }
+            if compact && line.kind == .context { index += 1; continue }
             if sideBySide && (line.kind == .addition || line.kind == .deletion) {
                 var removed: [DiffLine] = [], added: [DiffLine] = []
                 while index < diff.lines.count {

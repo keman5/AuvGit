@@ -41,6 +41,7 @@ private final class Capture: @unchecked Sendable {
     func result() -> (Data, Bool) { lock.lock(); defer { lock.unlock() }; return (bytes, overflow) }
 }
 enum GitProcess {
+    private static let workers = DispatchQueue(label: "AuvGit.GitProcess", attributes: .concurrent)
     static let defaultSSHCommand = "ssh -oBatchMode=yes"
     static func run(at directory: URL, arguments: [String], allowedCodes: Set<Int32> = [0], timeout: TimeInterval? = nil, executable: String? = nil, progress: (@Sendable (String) -> Void)? = nil, outputFile: URL? = nil, outputPrefixBytes: Int? = nil, inputFile: URL? = nil, literalPathspecs: Bool = true, environmentOverrides: [String: String] = [:], noninteractive: Bool = false, sshCommand: String? = nil) async throws -> GitOutput {
         let cancellation = SubprocessCancellation()
@@ -66,9 +67,19 @@ enum GitProcess {
         return try await withTaskCancellationHandler {
             do {
                 try Task.checkCancellation()
-                let result = try await Task.detached(priority: Task.currentPriority) {
-                    try runBlocking(at: directory, arguments: actualArguments, allowedCodes: allowedCodes, timeout: timeout ?? GitRuntimePreferences.shared.timeout, executable: commandExecutable, progress: streamedProgress, outputFile: outputFile, outputPrefixBytes: outputPrefixBytes, inputFile: inputFile, literalPathspecs: literalPathspecs, environmentOverrides: environmentOverrides, noninteractive: noninteractive, sshCommand: sshCommand, cancellation: cancellation)
-                }.value
+                let qos: DispatchQoS = Task.currentPriority >= .userInitiated ? .userInitiated : .utility
+                // Waiting for the process and its pipes blocks. Keep that work off Swift's cooperative executor.
+                let result: GitOutput = try await withCheckedThrowingContinuation { continuation in
+                    workers.async(qos: qos) {
+                        continuation.resume(with: Result {
+                            try runBlocking(at: directory, arguments: actualArguments, allowedCodes: allowedCodes,
+                                timeout: timeout ?? GitRuntimePreferences.shared.timeout, executable: commandExecutable,
+                                progress: streamedProgress, outputFile: outputFile, outputPrefixBytes: outputPrefixBytes,
+                                inputFile: inputFile, literalPathspecs: literalPathspecs, environmentOverrides: environmentOverrides,
+                                noninteractive: noninteractive, sshCommand: sshCommand, cancellation: cancellation)
+                        })
+                    }
+                }
                 if logCommand { GitCommandLog.record(directory: directory, executable: commandExecutable, arguments: actualArguments, output: result.text + "\n" + result.error, error: nil, exitCode: result.code, started: started) }
                 return result
             } catch {

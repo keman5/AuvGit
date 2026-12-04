@@ -50,6 +50,7 @@ struct AICommitConfiguration {
     var model = UserDefaults.standard.string(forKey: "aiCommit.model") ?? "gpt-6.1-sol"
     var executable = UserDefaults.standard.string(forKey: "aiCommit.executable") ?? Self.defaultExecutable
     var maximumPatchKB = AICommitInputPolicy.loadLimit()
+    var message = AICommitMessagePreferences()
     private static var defaultExecutable: String {
         let paths = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/pnpm/bin/codex").path, "/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
         return paths.first { FileManager.default.isExecutableFile(atPath: $0) }.map { resolvedExecutable($0) } ?? "/opt/homebrew/bin/codex"
@@ -74,6 +75,7 @@ struct AICommitConfiguration {
     static var isConfigured: Bool { ["codex", "api"].contains(Self().provider) }
     func save() {
         AICommitInputPolicy.saveLimit(maximumPatchKB)
+        message.save()
         UserDefaults.standard.set(provider, forKey: "aiCommit.provider")
         UserDefaults.standard.set(endpoint, forKey: "aiCommit.endpoint")
         UserDefaults.standard.set(model, forKey: "aiCommit.model")
@@ -119,13 +121,15 @@ final class AICommitController: ObservableObject {
     private var task: Task<Void, Never>?
     private var requestID = UUID()
     func cancel() { requestID = UUID(); task?.cancel(); task = nil; if isLoading { isLoading = false } }
+    private let loadConfiguration: () -> AICommitConfiguration
     private let generateMessage: (String, AICommitConfiguration) async throws -> String
-    init(generateMessage: @escaping (String, AICommitConfiguration) async throws -> String = { try await AICommitService.generate(prompt: $0, configuration: $1) }) {
+    init(loadConfiguration: @escaping () -> AICommitConfiguration = { AICommitConfiguration() }, generateMessage: @escaping (String, AICommitConfiguration) async throws -> String = { try await AICommitService.generate(prompt: $0, configuration: $1) }) {
+        self.loadConfiguration = loadConfiguration
         self.generateMessage = generateMessage
     }
     func generate(store: RepositoryStore, scope: AICommitScope = .staged, summaryOnly: Bool = false) {
         guard !isLoading, let repository = store.repository, !store.isBusy else { return }
-        let configuration = AICommitConfiguration(), original = store.commitMessage, token = UUID(), root = repository.url
+        let configuration = loadConfiguration(), original = store.commitMessage, token = UUID(), root = repository.url
         self.scope = scope
         requestID = token; isLoading = true; error = nil; canGenerateSummary = false
         task = Task { [weak self, weak store] in
@@ -143,18 +147,30 @@ final class AICommitController: ObservableObject {
                     }
                 }
                 var input = try await readInput()
+                let preferences = configuration.message
+                let template = preferences.format == .custom ? AICommitTemplate(preferences.template) : nil
+                if preferences.format == .custom, template == nil {
+                    throw AICommitFailure("Enter a valid commit template containing $1")
+                }
+                let convention = preferences.format == .automatic ? await AICommitConvention.detect(in: repository) : nil
+                let format = AICommitMessageFormat(language: preferences.language, template: template, convention: convention)
                 while true {
                     try Task.checkCancellation()
                     guard let self, let store, self.requestID == token else { return }
                     if let rejection = draftGuard.rejection(repository: store.repositoryURL, draft: store.commitMessage, isBusy: store.isBusy) { throw AICommitFailure(rejection) }
-                    let prompt = summaryOnly ? AICommitInputPolicy.summaryPrompt(status: input, stat: "", scope: scope) : AICommitInputPolicy.patchPrompt(input, scope: scope)
+                    let prompt = summaryOnly
+                        ? AICommitInputPolicy.summaryPrompt(status: input, stat: "", scope: scope, outputInstructions: format.instructions)
+                        : AICommitInputPolicy.patchPrompt(input, scope: scope, outputInstructions: format.instructions)
                     let generated = try await generateMessage(prompt, configuration)
                     try Task.checkCancellation()
                     let latest = try await readInput()
                     guard self.requestID == token else { return }
                     if let rejection = draftGuard.rejection(repository: store.repositoryURL, draft: store.commitMessage, isBusy: store.isBusy) { throw AICommitFailure(rejection) }
                     if latest != input { input = latest; continue }
-                    store.commitMessage = generated
+                    guard let draft = format.draft(from: generated) else {
+                        throw AICommitFailure("AI output does not match the requested commit format")
+                    }
+                    store.commitMessage = draft
                     break
                 }
             } catch is CancellationError {} catch {
@@ -288,7 +304,7 @@ enum AICommitCLI {
         var environment = ProcessInfo.processInfo.environment
         environment["CODEX_HOME"] = isolatedHome.path
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
-        let arguments = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--model", configuration.model, "--enable", "skip_host_skill_discovery", "--disable", "skill_search", "--disable", "apps", "--disable", "shell_tool", "--disable", "unified_exec", "--config", "web_search=\"disabled\"", "--config", "developer_instructions=\"Return only the commit message. Do not call any tools or access files.\"", "--output-last-message", output.path, "-"]
+        let arguments = ["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--model", configuration.model, "--enable", "skip_host_skill_discovery", "--disable", "skill_search", "--disable", "apps", "--disable", "shell_tool", "--disable", "unified_exec", "--config", "web_search=\"disabled\"", "--config", "developer_instructions=\"Return only the requested commit message or structured fields. Do not call any tools or access files.\"", "--output-last-message", output.path, "-"]
         let status: Int32
         do { status = try await BoundedProcess().run(executable: URL(fileURLWithPath: executable), arguments: arguments, directory: temporary, environment: environment, input: input) }
         catch BoundedProcessError.timedOut { throw AICommitFailure("Generation timed out") }
@@ -303,9 +319,12 @@ struct AICommitSettingsSheet: View {
     @State private var configuration = AICommitConfiguration()
     @State private var key = ""
     @State private var error = ""
+    private var template: AICommitTemplate? { AICommitTemplate(configuration.message.template) }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(aiCommitText("Settings")).font(.headline)
+            messageSettings
+            Divider()
             Text(aiCommitText("Only changes in the selected scope are sent to your service. Generated text fills the draft and never stages or commits.")).font(.caption).foregroundStyle(.secondary)
             Picker(aiCommitText("Service"), selection: $configuration.provider) {
                 Text(aiCommitText("Choose a service")).tag("")
@@ -332,7 +351,44 @@ struct AICommitSettingsSheet: View {
             HStack { if !error.isEmpty { FloatingNotice(message: error) }; DialogButton(aiCommitText("Cancel"), role: .cancel) { dismiss() }; DialogButton(aiCommitText("Save"), prominent: true) {
                 do { if !key.isEmpty { try AICommitSecret.save(key) }; configuration.save(); dismiss() }
                 catch { self.error = OperationFailure.message(error) }
-            }.disabled(configuration.provider.isEmpty || configuration.model.trimmingCharacters(in: .whitespaces).isEmpty || !(30...4000).contains(configuration.maximumPatchKB)) }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
+            }.disabled(configuration.provider.isEmpty || configuration.model.trimmingCharacters(in: .whitespaces).isEmpty || !(30...4000).contains(configuration.maximumPatchKB)
+                       || (configuration.message.format == .custom && template == nil)) }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
         }.textFieldStyle(.roundedBorder).padding(22).frame(width: 520)
     }
+
+    private var messageSettings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker(aiCommitText("Commit message language"), selection: $configuration.message.language) {
+                ForEach(AICommitMessagePreferences.Language.allCases, id: \.self) { language in
+                    Text(aiCommitText(language.label)).tag(language)
+                }
+            }
+            Picker(aiCommitText("Commit message format"), selection: $configuration.message.format) {
+                ForEach(AICommitMessagePreferences.Format.allCases, id: \.self) { format in
+                    Text(aiCommitText(format.label)).tag(format)
+                }
+            }
+            if configuration.message.format == .automatic {
+                Text(aiCommitText("Looks for Commitlint settings and conventions in recent commits."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if configuration.message.format == .custom {
+                StableTextField(aiCommitText("Commit template"), text: $configuration.message.template)
+                    .font(.system(.body, design: .monospaced))
+                Text(aiCommitText("Commit template placeholders")).font(.caption).foregroundStyle(.secondary)
+                if let template {
+                    let chinese = configuration.message.language == .chinese
+                    Text(template.render(type: "fix", subject: chinese ? "修复加载问题" : "Fix loading issue",
+                                         body: chinese ? "加载失败时允许重试。" : "Allow retrying after a load failure."))
+                        .font(.system(.caption, design: .monospaced))
+                        .lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        .accessibilityLabel(aiCommitText("Commit template preview"))
+                } else {
+                    Text(aiCommitText("Enter a valid commit template containing $1")).font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
 }

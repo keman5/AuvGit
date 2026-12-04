@@ -285,6 +285,44 @@ final class GitRepositoryTests: XCTestCase {
         let restored = try await repo.status()
         XCTAssertEqual(restored.first?.path, "new name.txt")
     }
+    func testHistoricalRenamePatchMatchesGitAndKeepsCommaInBranchName() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await GitRepository.initialize(at: root)
+        for args in [["config", "user.name", "Test"], ["config", "user.email", "test@example.invalid"],
+                     ["config", "commit.gpgsign", "false"], ["switch", "-c", "release,rc"]] {
+            _ = try await repository.workflowRead(args)
+        }
+        let original = "old name.txt", renamed = "new name.txt"
+        try (1...30).map { "line \($0)\n" }.joined().write(to: root.appendingPathComponent(original), atomically: true, encoding: .utf8)
+        try await repository.stage(paths: [original])
+        try await repository.commit(message: "Initial file")
+        _ = try await repository.workflowRead(["mv", original, renamed])
+        let staged = try await repository.diff(target: .staged(path: renamed))
+        let expectedStaged = try await repository.workflowRead(["diff", "--cached", "--no-ext-diff", "--no-textconv",
+                                                                 "--no-color", "-M", "--", original, renamed])
+        XCTAssertTrue(expectedStaged.contains("rename from " + original))
+        XCTAssertEqual(staged, expectedStaged)
+        try await repository.commit(message: "Rename file")
+        _ = try await repository.workflowRead(["tag", "v1,rc"])
+
+        let hash = try await repository.workflowRevision("HEAD")
+        let files = try await repository.commitFiles(hash: hash)
+        XCTAssertEqual(files, [.init(path: renamed, status: "R100", originalPath: original)])
+        let target = DiffTarget.commit(hash: hash, path: renamed)
+        let expected = try await repository.workflowRead(["show", "--format=", "--root", "--first-parent",
+                                                            "--no-ext-diff", "--no-textconv", "--no-color", "-M",
+                                                            hash, "--", original, renamed])
+        XCTAssertTrue(expected.contains("rename from " + original))
+        let patch = try await repository.diff(target: target)
+        XCTAssertEqual(patch, expected)
+        let display = try await repository.displayDiff(target: target)
+        XCTAssertTrue(display.text.contains("rename from " + original))
+        XCTAssertFalse(display.text.contains("new file mode"))
+        let history = try await repository.log(ref: "HEAD")
+        XCTAssertEqual(Set(history.first?.refs ?? []), ["HEAD -> refs/heads/release,rc", "tag: refs/tags/v1,rc"])
+    }
+
     func testMergeFilesUseFirstParentAndDetachedHistory() async throws {
         let (url, repo) = try await fixture()
         defer { try? FileManager.default.removeItem(at: url) }

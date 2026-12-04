@@ -33,6 +33,7 @@
 
 "Choose which changes AI should describe." = "Choose which changes AI should describe.";
 "Generation scope" = "Generation scope";
+"AI Commit Settings…" = "AI Commit Settings…";
 "Generation scope…" = "Generation scope…";
 "Staged files only" = "Staged files only";
 "All workspace changes" = "All workspace changes";
@@ -50,3 +51,17 @@
 "API request failed (%@): %@" = "API request failed (%@): %@";
 "Invalid response (%@)" = "Invalid response (%@)";
 "Unknown content type" = "Unknown content type";
+"Commit message language" = "Commit message language";
+"Commit message format" = "Commit message format";
+"Automatic" = "Automatic";
+"Simplified Chinese" = "Simplified Chinese";
+"English" = "English";
+"Detect repository convention" = "Detect repository convention";
+"Plain message" = "Plain message";
+"Custom template" = "Custom template";
+"Looks for Commitlint settings and conventions in recent commits." = "Looks for Commitlint settings and conventions in recent commits.";
+"Commit template" = "Commit template";
+"Commit template placeholders" = "$0 type, $1 subject (required), $2 body, \\n new line, $$ dollar sign.";
+"Commit template preview" = "Commit template preview";
+"Enter a valid commit template containing $1" = "Enter a valid commit template containing $1";
+"AI output does not match the requested commit format" = "AI output does not match the requested commit format";

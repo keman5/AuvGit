@@ -59,7 +59,7 @@ final class RepositoryPresentationCacheTests: XCTestCase {
         XCTAssertEqual(migrated?.branch, "main")
         XCTAssertNil(migrated?.historyState)
         XCTAssertNil(migrated?.localUnpushedCommitHashes)
-        payload["version"] = 3
+        payload["version"] = 4
         try JSONSerialization.data(withJSONObject: payload).write(to: file)
         let wrongVersion = await cache.load(repository: repository)
         XCTAssertNil(wrongVersion)

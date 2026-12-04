@@ -33,6 +33,45 @@ final class HistoryRemoteScopeTests: XCTestCase {
         XCTAssertEqual(commits[1].refs.count, 4)
     }
 
+    func testRemoteHistoryDistinguishesSharedAndIncomingCommitsWhenLocalTipIsHidden() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await GitRepository.initialize(at: root)
+        for args in [
+            ["config", "user.name", "Test"], ["config", "user.email", "test@example.invalid"],
+            ["config", "commit.gpgsign", "false"], ["commit", "--allow-empty", "-m", "Shared"],
+            ["update-ref", "refs/remotes/origin/main", "HEAD"],
+            ["commit", "--allow-empty", "-m", "Local tip"],
+            ["switch", "--detach", "HEAD^"], ["commit", "--allow-empty", "-m", "Incoming"],
+            ["update-ref", "refs/remotes/origin/review", "HEAD"], ["switch", "main"]
+        ] {
+            _ = try await repository.workflowRead(args)
+        }
+        let refs = ["refs/remotes/origin/main", "refs/remotes/origin/review"]
+        let branches = try await repository.branches()
+        let remoteNames: Set<String> = ["origin/main", "origin/review"]
+        let store = RepositoryStore(persistsSession: false, usesCheckedHistoryScope: true)
+        defer { store.closeTransientSession() }
+        store.repository = repository
+        store.repositoryURL = root
+        store.branches = branches
+        store.checkedHistoryRefs = Set(refs)
+
+        let loaded = await store.loadHistory(reset: true)
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(store.commits.map(\.subject), ["Incoming", "Shared"])
+        let incoming = try await repository.workflowRevision(refs[1])
+        let shared = try await repository.workflowRevision(refs[0])
+        let expected = try await repository.workflowRead(["rev-list", "--remotes", "--not", "--branches", "HEAD", "--"])
+        XCTAssertEqual(expected.split(separator: "\n").map(String.init), [incoming])
+        let plan = HistoryGraphStylePlan(commits: store.commits, remoteBranchNames: remoteNames,
+                                         currentBranch: branches.first(where: \.isCurrent), visibleRemoteBranchNames: remoteNames)
+        XCTAssertEqual(plan.nodeStyle(for: incoming).kind, .remoteOnly)
+        XCTAssertEqual(plan.nodeStyle(for: shared).kind, .ordinary)
+        XCTAssertEqual(plan.nodeStyle(for: shared).color, .gray)
+        XCTAssertFalse(plan.isCurrentCommit(shared))
+    }
+
     func testIncomingQueriesAndMainAndLogScopesExcludeUncheckedRemoteOnlyCommits() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-remote-scope-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

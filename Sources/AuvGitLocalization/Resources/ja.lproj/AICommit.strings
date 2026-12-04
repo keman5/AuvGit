@@ -33,6 +33,7 @@
 
 "Choose which changes AI should describe." = "AI が説明する変更の範囲を選択してください。";
 "Generation scope" = "生成範囲";
+"AI Commit Settings…" = "AI コミット設定…";
 "Generation scope…" = "AI の生成範囲…";
 "Staged files only" = "ステージ済みファイルのみ";
 "All workspace changes" = "作業ツリー内のすべての変更";
@@ -50,3 +51,17 @@
 "API request failed (%@): %@" = "API リクエストに失敗しました（%1$@）：%2$@";
 "Invalid response (%@)" = "応答の形式が無効です（%@）";
 "Unknown content type" = "不明なコンテンツタイプ";
+"Commit message language" = "コミットメッセージの言語";
+"Commit message format" = "コミットメッセージの形式";
+"Automatic" = "自動";
+"Simplified Chinese" = "簡体字中国語";
+"English" = "英語";
+"Detect repository convention" = "リポジトリの規約を自動検出";
+"Plain message" = "プレーンテキスト";
+"Custom template" = "カスタムテンプレート";
+"Looks for Commitlint settings and conventions in recent commits." = "Commitlint の設定と最近のコミット形式を確認します。";
+"Commit template" = "コミットテンプレート";
+"Commit template placeholders" = "$0 は種類、$1 は件名（必須）、$2 は本文、\\n は改行、$$ はドル記号です。";
+"Commit template preview" = "コミットテンプレートのプレビュー";
+"Enter a valid commit template containing $1" = "$1 を含む有効なテンプレートを入力してください";
+"AI output does not match the requested commit format" = "AI の出力がコミット形式に合わなかったため、下書きを保持しました";

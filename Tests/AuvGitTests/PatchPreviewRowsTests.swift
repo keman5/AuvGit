@@ -3,6 +3,15 @@ import GitCore
 @testable import AuvGit
 
 final class PatchPreviewRowsTests: XCTestCase {
+    func testPureRenameShowsBothPathsEvenWithoutHunks() {
+        let patch = DiffParser.parse("diff --git a/old b/new\nsimilarity index 100%\nrename from old\nrename to new\n")
+        for sideBySide in [true, false] {
+            let rows = PatchPreviewRows.make(patch, sideBySide: sideBySide, compact: true)
+            let visible = rows.flatMap { [$0.left?.text, $0.right?.text].compactMap { $0 } }
+            XCTAssertEqual(visible, ["rename from old", "rename to new"])
+        }
+    }
+
     func testMissingFinalNewlineMetadataDoesNotSplitReplacementAlignment() {
         let patch = "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n"
         let rows = PatchPreviewRows.make(DiffParser.parse(patch), sideBySide: true, compact: true)

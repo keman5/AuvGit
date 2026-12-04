@@ -349,7 +349,8 @@ final class GitInteractionTests: XCTestCase {
         }
         let expected = try await repo.workflowRevision("HEAD")
         for path in ["original.git", "replacement.git"] {
-            let remaining = try await GitRepository(url: url.appendingPathComponent(path)).workflowRevision("refs/heads/topic")
+            let remaining = try await repo.workflowRead(["--git-dir=" + path, "rev-parse", "refs/heads/topic"])
+                .trimmingCharacters(in: .newlines)
             XCTAssertEqual(remaining, expected)
         }
     }

@@ -33,6 +33,7 @@
 
 "Choose which changes AI should describe." = "選擇 AI 需要描述的變更範圍。";
 "Generation scope" = "生成範圍";
+"AI Commit Settings…" = "AI 提交設定…";
 "Generation scope…" = "AI 生成範圍…";
 "Staged files only" = "僅已暫存檔案";
 "All workspace changes" = "工作區所有變更檔案";
@@ -50,3 +51,17 @@
 "API request failed (%@): %@" = "API 要求失敗（%1$@）：%2$@";
 "Invalid response (%@)" = "回應格式無效（%@）";
 "Unknown content type" = "未知內容類型";
+"Commit message language" = "提交訊息語言";
+"Commit message format" = "提交訊息格式";
+"Automatic" = "自動";
+"Simplified Chinese" = "簡體中文";
+"English" = "英文";
+"Detect repository convention" = "自動辨識儲存庫規範";
+"Plain message" = "純文字";
+"Custom template" = "自訂範本";
+"Looks for Commitlint settings and conventions in recent commits." = "檢查 Commitlint 設定與近期提交的格式。";
+"Commit template" = "提交範本";
+"Commit template placeholders" = "佔位符號：$0 類型、$1 標題（必填）、$2 正文、\\n 換行、$$ 美元符號。";
+"Commit template preview" = "提交範本預覽";
+"Enter a valid commit template containing $1" = "請輸入包含 $1 的有效範本";
+"AI output does not match the requested commit format" = "AI 產生的內容不符合提交格式，已保留草稿";

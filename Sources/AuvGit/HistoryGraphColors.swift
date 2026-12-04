@@ -93,7 +93,10 @@ struct HistoryGraphStylePlan {
 
         let localReachable = Self.reachable(from: local.map(\.tip) + current.sorted(), parents: parents)
         let remoteReachable = Self.reachable(from: remote.map(\.tip), parents: parents)
-        let remoteOnly = remoteReachable.subtracting(localReachable)
+        let inferredRemoteOnly = remoteReachable.subtracting(localReachable)
+        let remoteOnly = Set(commits.compactMap { commit in
+            (commit.isRemoteOnly ?? inferredRemoteOnly.contains(commit.hash)) ? commit.hash : nil
+        })
         remoteOnlyHashes = remoteOnly
 
         var styles: [String: HistoryGraphLineStyle] = [:]

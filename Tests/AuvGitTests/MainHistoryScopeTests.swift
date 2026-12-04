@@ -93,8 +93,10 @@ final class MainHistoryScopeTests: XCTestCase {
         await store.open(root)
         store.checkedHistoryRefs = ["refs/heads/main"]
         store.historyRef = unrelated; store.historyPinnedCommit = unrelated; store.selectedCommit = unrelated
-        await store.loadHistory(reset: true)
-        XCTAssertEqual(store.commits.first?.hash, unrelated); XCTAssertEqual(store.selectedCommit, unrelated)
+        let loaded = await store.loadHistory(reset: true)
+        XCTAssertTrue(loaded, store.error ?? "Pinned history did not load")
+        XCTAssertEqual(store.commits.first?.subject, "unrelated")
+        XCTAssertEqual(store.selectedCommit, unrelated)
     }
     func testUnbornHEADHistoryIsEmpty() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

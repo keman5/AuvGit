@@ -906,6 +906,7 @@ struct MainWindow: View {
                         .disabled(store.isBusy || store.repository == nil)
                 }
                 Menu {
+                    Button(aiCommitText("AI Commit Settings…")) { showAISettings = true }
                     Button(aiCommitText("Generation scope…")) { aiScopeRepository = store.repository }
                         .disabled(store.repository == nil || aiCommit.isLoading)
                     Divider()

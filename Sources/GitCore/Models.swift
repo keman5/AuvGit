@@ -117,19 +117,21 @@ public struct GitCommit: Identifiable, Hashable, Sendable, Codable {
     public let refs: [String]
     /// Actual parents stay intact; filtered graphs use these visible ancestors.
     public let graphParents: [String]?
+    public let isRemoteOnly: Bool?
     public let signatureStatus: String
     public var shortHash: String { String(hash.prefix(8)) }
-    public init(hash: String, parents: [String], author: String, date: Date, subject: String, body: String, refs: [String], authorEmail: String = "", committer: String? = nil, committerEmail: String? = nil, committedDate: Date? = nil, signatureStatus: String = "N", graphParents: [String]? = nil) {
+    public init(hash: String, parents: [String], author: String, date: Date, subject: String, body: String, refs: [String], authorEmail: String = "", committer: String? = nil, committerEmail: String? = nil, committedDate: Date? = nil, signatureStatus: String = "N", graphParents: [String]? = nil, isRemoteOnly: Bool? = nil) {
         self.hash = hash; self.parents = parents; self.author = author; self.authorEmail = authorEmail
         self.committer = committer ?? author; self.committerEmail = committerEmail ?? authorEmail
         self.date = date; self.committedDate = committedDate ?? date
         self.subject = subject; self.body = body; self.refs = refs
         self.signatureStatus = signatureStatus; self.graphParents = graphParents
+        self.isRemoteOnly = isRemoteOnly
     }
 }
 extension GitCommit {
     private enum CodingKeys: String, CodingKey {
-        case hash, parents, author, authorEmail, committer, committerEmail, committedDate, date, subject, body, refs, graphParents, signatureStatus
+        case hash, parents, author, authorEmail, committer, committerEmail, committedDate, date, subject, body, refs, graphParents, signatureStatus, isRemoteOnly
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -139,7 +141,8 @@ extension GitCommit {
                   refs: try c.decode([String].self, forKey: .refs), authorEmail: try c.decodeIfPresent(String.self, forKey: .authorEmail) ?? "",
                   committer: try c.decodeIfPresent(String.self, forKey: .committer), committerEmail: try c.decodeIfPresent(String.self, forKey: .committerEmail),
                   committedDate: try c.decodeIfPresent(Date.self, forKey: .committedDate), signatureStatus: try c.decodeIfPresent(String.self, forKey: .signatureStatus) ?? "N",
-                  graphParents: try c.decodeIfPresent([String].self, forKey: .graphParents))
+                  graphParents: try c.decodeIfPresent([String].self, forKey: .graphParents),
+                  isRemoteOnly: try c.decodeIfPresent(Bool.self, forKey: .isRemoteOnly))
     }
 }
 public struct GitCommitFile: Identifiable, Hashable, Sendable, Codable {
@@ -166,10 +169,11 @@ public enum DiffTarget: Equatable, Sendable {
 
 public extension GitCommit {
     func historyPresentation(parents: [String]? = nil, graphParents: [String]? = nil,
-                             refs: [String]? = nil, signatureStatus: String? = nil) -> GitCommit {
+                             refs: [String]? = nil, signatureStatus: String? = nil, isRemoteOnly: Bool? = nil) -> GitCommit {
         GitCommit(hash: hash, parents: parents ?? self.parents, author: author, date: date,
                   subject: subject, body: body, refs: refs ?? self.refs, authorEmail: authorEmail,
                   committer: committer, committerEmail: committerEmail, committedDate: committedDate,
-                  signatureStatus: signatureStatus ?? self.signatureStatus, graphParents: graphParents ?? self.graphParents)
+                  signatureStatus: signatureStatus ?? self.signatureStatus, graphParents: graphParents ?? self.graphParents,
+                  isRemoteOnly: isRemoteOnly ?? self.isRemoteOnly)
     }
 }

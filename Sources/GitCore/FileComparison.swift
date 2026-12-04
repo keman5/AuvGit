@@ -238,10 +238,14 @@ extension GitRepository {
         }
         let snapshot = try await comparisonPreview(target: target)
         if snapshot.requiresStaticPreview { return ("", snapshot) }
-        if case .between = target, !snapshot.head.isBinary, !snapshot.worktree.isBinary,
+        if case let .between(_, _, path, originalPath) = target, !snapshot.head.isBinary, !snapshot.worktree.isBinary,
            !snapshot.head.exists || snapshot.head.text != nil, !snapshot.worktree.exists || snapshot.worktree.text != nil {
             let patch = try await LargeTextComparison.patch(source: snapshot.head.text ?? "", target: snapshot.worktree.text ?? "", ignoreWhitespace: ignoreWhitespace)
-            return (snapshot.includingModeChange(in: patch), nil)
+            let content = snapshot.includingModeChange(in: patch)
+            if let originalPath, originalPath != path {
+                return ("rename from \(String(reflecting: originalPath))\nrename to \(String(reflecting: path))\n" + content, nil)
+            }
+            return (content, nil)
         }
         let patch: String
         if let raw { patch = raw }

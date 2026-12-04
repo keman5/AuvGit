@@ -1621,9 +1621,14 @@ final class RepositoryStore: ObservableObject {
                 if !query.search.isEmpty || !query.author.isEmpty || query.path != nil {
                     updatedCommits = try await repository.projectedHistory(updatedCommits)
                 }
-                let signatures = try await repository.historySignatureStatuses(updatedCommits.map(\.hash))
-                updatedCommits = updatedCommits.map { $0.historyPresentation(signatureStatus: signatures[$0.hash]) }
-                let unpushed = try await repository.graphUnpushedCommitHashes(in: updatedCommits, references: references)
+                let displayedPage = updatedCommits
+                async let signatureRead = repository.historySignatureStatuses(displayedPage.map(\.hash))
+                async let remoteOnlyRead = repository.remoteOnlyCommitHashes(references: references)
+                async let unpushedRead = repository.graphUnpushedCommitHashes(in: displayedPage, references: references)
+                let (signatures, remoteOnly, unpushed) = try await (signatureRead, remoteOnlyRead, unpushedRead)
+                updatedCommits = displayedPage.map {
+                    $0.historyPresentation(signatureStatus: signatures[$0.hash], isRemoteOnly: remoteOnly?.contains($0.hash))
+                }
                 guard isCurrent() else { return false }
                 // Both streams must still describe the same repository history.
                 guard try await repository.historyReferenceState(includeRecyclable: query.includeRecyclable) == references else { continue }
@@ -1645,7 +1650,9 @@ final class RepositoryStore: ObservableObject {
                     let selected = query.retainsSelectedCommit ? try? await repository.log(limit: 1, ref: selectedCommit).first : nil
                     guard isCurrent() else { return false }
                     if self.selectedCommit == selectedCommit {
-                        if let selected { commits.append(selected) }
+                        if let selected {
+                            commits.append(selected.historyPresentation(isRemoteOnly: remoteOnly?.contains(selected.hash)))
+                        }
                         else if !isRestoringViewState { self.selectedCommit = nil; clearHistoryFileSelection() }
                     }
                 }

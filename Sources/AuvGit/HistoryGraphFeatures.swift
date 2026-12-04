@@ -90,10 +90,7 @@ enum HistoryMergeCollapse {
             return result
         }
         let projected = commits.filter { !hidden.contains($0.hash) }.map { commit in
-            GitCommit(hash: commit.hash, parents: commit.parents, author: commit.author, date: commit.date,
-                subject: commit.subject, body: commit.body, refs: commit.refs, authorEmail: commit.authorEmail,
-                committer: commit.committer, committerEmail: commit.committerEmail, committedDate: commit.committedDate,
-                signatureStatus: commit.signatureStatus, graphParents: visibleParents(commit.graphParents ?? commit.parents))
+            commit.historyPresentation(graphParents: visibleParents(commit.graphParents ?? commit.parents))
         }
         return Projection(commits: projected, hiddenCounts: counts)
     }

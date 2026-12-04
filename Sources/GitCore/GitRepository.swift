@@ -22,6 +22,7 @@ public actor GitRepository {
     private var signatureCache: [String: String] = [:]
     private var historyProjectionCache: (identity: String, parents: [String: [String]], refs: [String: [String]])?
     private var publicationCache: (identity: String, hashes: Set<String>)?
+    private var remoteOnlyCache: (identity: String, hashes: Set<String>)?
     private var shallowFile: URL?
     private(set) var fileHistoryTraversalCount = 0
     private(set) var publicationTraversalCount = 0
@@ -128,6 +129,19 @@ public actor GitRepository {
         publicationTraversalCount += 1
         publicationCache = (identity, hashes)
         return hashes.intersection(commits.map(\.hash))
+    }
+
+    /// Include local commits even when their branches or tips are hidden by a log filter.
+    public func remoteOnlyCommitHashes(references: HistoryReferenceState) async throws -> Set<String>? {
+        guard references.refs.contains(" refs/remotes/") else { return nil }
+        let identity = references.identity
+        if let cached = remoteOnlyCache, cached.identity == identity { return cached.hashes }
+        let head = references.head.map { [$0] } ?? []
+        let output = try await run(["rev-list", "--remotes", "--not", "--branches"] + head + ["--"])
+        try Task.checkCancellation()
+        let hashes = Set(output.text.split(separator: "\n").map(String.init))
+        remoteOnlyCache = (identity, hashes)
+        return hashes
     }
 
     public func worktrees() async throws -> [GitWorktree] {
@@ -263,7 +277,7 @@ public actor GitRepository {
         let tokens = fields(output.data)
         var result: [GitCommit] = []
         for i in stride(from: 0, to: max(0, tokens.count - 10), by: 11) {
-            result.append(GitCommit(hash: tokens[i], parents: tokens[i+1].split(separator: " ").map(String.init), author: tokens[i+2], date: Date(timeIntervalSince1970: Double(tokens[i+3]) ?? 0), subject: tokens[i+4], body: tokens[i+5], refs: tokens[i+6].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, authorEmail: tokens[i+7], committer: tokens[i+8], committerEmail: tokens[i+9], committedDate: Date(timeIntervalSince1970: Double(tokens[i+10]) ?? 0)))
+            result.append(GitCommit(hash: tokens[i], parents: tokens[i+1].split(separator: " ").map(String.init), author: tokens[i+2], date: Date(timeIntervalSince1970: Double(tokens[i+3]) ?? 0), subject: tokens[i+4], body: tokens[i+5], refs: tokens[i+6].components(separatedBy: ", ").filter { !$0.isEmpty }, authorEmail: tokens[i+7], committer: tokens[i+8], committerEmail: tokens[i+9], committedDate: Date(timeIntervalSince1970: Double(tokens[i+10]) ?? 0)))
         }
         return result
     }
@@ -301,12 +315,18 @@ public actor GitRepository {
         case let .worktree(path, untracked):
             if untracked { args += ["--no-index", "--", "/dev/null", path]; return try await run(args, allowedCodes: [0,1]).text }
             args += ["--", path]
-        case let .staged(path): args += ["--cached", "--", path]
+        case let .staged(path):
+            let originalPath = try await status(paths: [path]).first { $0.path == path && $0.isStaged }?.originalPath
+            args += ["--cached", "-M", "--", path] + (originalPath.map { [$0] } ?? [])
         case let .between(from, to, path, originalPath):
             let paths = Array(Set([path] + (originalPath.map { [$0] } ?? []))).sorted()
             args += ["-M"] + (try await historyDiffArguments(from: from, to: to)) + ["--"] + paths
         case let .commit(hash, path):
-            args = ["show", "--format=", "--root", "--first-parent", "--no-ext-diff", "--no-textconv", "--no-color"] + (ignoreWhitespace ? ["--ignore-all-space"] : []) + [hash, "--", path]
+            let revision = try await workflowRevision(hash)
+            let originalPath = try await commitFiles(hash: revision).first { $0.path == path }?.originalPath
+            args = ["show", "--format=", "--root", "--first-parent", "--no-ext-diff", "--no-textconv", "--no-color", "-M"]
+                + (ignoreWhitespace ? ["--ignore-all-space"] : []) + [revision, "--", path]
+                + (originalPath.map { [$0] } ?? [])
         }
         return try await run(args).text
     }
