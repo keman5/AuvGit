@@ -303,3 +303,19 @@
 "Invalid Git configuration count." = "Git 的暫時設定項目數量無效。";
 
 "The selected folder now belongs to another Git repository." = "所選資料夾現在屬於另一個 Git 儲存庫。";
+"Invalid tag object hash" = "標籤物件雜湊無效";
+"The local tag changed after confirmation. Confirm its deletion again." = "本機標籤在確認後發生變更。請重新確認刪除。";
+"The remote tag no longer exists. Preview the tag operation again." = "遠端標籤已不存在。請重新預覽標籤操作。";
+"The tag or remote changed. Preview the tag operation again." = "標籤或遠端發生變更。請重新預覽標籤操作。";
+"The tag or remote changed after confirmation. Preview the tag operation again." = "標籤或遠端在確認後發生變更。請重新預覽標籤操作。";
+"Tag synchronization requires exactly one push endpoint." = "標籤同步要求遠端只有一個推送位址。";
+"Force push requires a guarded preview. Preview the push again." = "強制推送需要受保護的預覽。請重新預覽推送。";
+"Reset target changed. Reopen the reset confirmation." = "重設目標已變更。請重新開啟重設確認。";
+"Stash selection changed. Reopen the rename confirmation." = "暫存項目選擇已變更。請重新開啟重新命名確認。";
+"Repository changed. Reopen the operation confirmation." = "儲存庫已變更。請重新開啟操作確認。";
+"Invalid force-push confirmation" = "強制推送確認無效";
+"Invalid reset confirmation" = "重設確認無效";
+"Reset target is missing. Reopen the confirmation." = "缺少重設目標。請重新開啟確認。";
+"Invalid tag confirmation" = "標籤確認無效";
+"Invalid stash confirmation" = "暫存項目確認無效";
+"Tag synchronization requires a confirmed preview. Preview the tag operation again." = "標籤同步需要已確認的預覽。請重新預覽標籤操作。";

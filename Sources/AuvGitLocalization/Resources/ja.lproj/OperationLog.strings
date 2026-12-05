@@ -303,3 +303,19 @@
 "Invalid Git configuration count." = "Git の一時的な設定項目数が無効です。";
 
 "The selected folder now belongs to another Git repository." = "選択したフォルダは現在、別の Git リポジトリに属しています。";
+"Invalid tag object hash" = "タグオブジェクトのハッシュが無効です";
+"The local tag changed after confirmation. Confirm its deletion again." = "確認後にローカルタグが変更されました。削除を再確認してください。";
+"The remote tag no longer exists. Preview the tag operation again." = "リモートタグは存在しません。タグ操作を再度プレビューしてください。";
+"The tag or remote changed. Preview the tag operation again." = "タグまたはリモートが変更されました。タグ操作を再度プレビューしてください。";
+"The tag or remote changed after confirmation. Preview the tag operation again." = "確認後にタグまたはリモートが変更されました。タグ操作を再度プレビューしてください。";
+"Tag synchronization requires exactly one push endpoint." = "タグ同期には単一のプッシュ先が必要です。";
+"Force push requires a guarded preview. Preview the push again." = "強制プッシュには保護付きプレビューが必要です。再度プッシュをプレビューしてください。";
+"Reset target changed. Reopen the reset confirmation." = "リセット先が変更されました。リセットの確認を開き直してください。";
+"Stash selection changed. Reopen the rename confirmation." = "スタッシュの選択が変更されました。名前変更の確認を開き直してください。";
+"Repository changed. Reopen the operation confirmation." = "リポジトリが変更されました。操作の確認を開き直してください。";
+"Invalid force-push confirmation" = "強制プッシュの確認が無効です";
+"Invalid reset confirmation" = "リセットの確認が無効です";
+"Reset target is missing. Reopen the confirmation." = "リセット先がありません。確認を開き直してください。";
+"Invalid tag confirmation" = "タグの確認が無効です";
+"Invalid stash confirmation" = "スタッシュの確認が無効です";
+"Tag synchronization requires a confirmed preview. Preview the tag operation again." = "タグの同期には確認済みのプレビューが必要です。タグ操作を再度プレビューしてください。";

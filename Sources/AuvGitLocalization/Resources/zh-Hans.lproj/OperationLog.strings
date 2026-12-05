@@ -303,3 +303,19 @@
 "Invalid Git configuration count." = "Git 的临时配置项数量无效。";
 
 "The selected folder now belongs to another Git repository." = "所选文件夹现在属于另一个 Git 仓库。";
+"Invalid tag object hash" = "标签对象哈希无效";
+"The local tag changed after confirmation. Confirm its deletion again." = "本地标签在确认后发生变化。请重新确认删除。";
+"The remote tag no longer exists. Preview the tag operation again." = "远端标签已不存在。请重新预览标签操作。";
+"The tag or remote changed. Preview the tag operation again." = "标签或远端发生变化。请重新预览标签操作。";
+"The tag or remote changed after confirmation. Preview the tag operation again." = "标签或远端在确认后发生变化。请重新预览标签操作。";
+"Tag synchronization requires exactly one push endpoint." = "标签同步要求远端只有一个推送地址。";
+"Force push requires a guarded preview. Preview the push again." = "强制推送需要带保护的预览。请重新预览推送。";
+"Reset target changed. Reopen the reset confirmation." = "重置目标已变化。请重新打开重置确认。";
+"Stash selection changed. Reopen the rename confirmation." = "暂存项选择已变化。请重新打开重命名确认。";
+"Repository changed. Reopen the operation confirmation." = "仓库已变化。请重新打开操作确认。";
+"Invalid force-push confirmation" = "强制推送确认无效";
+"Invalid reset confirmation" = "重置确认无效";
+"Reset target is missing. Reopen the confirmation." = "缺少重置目标。请重新打开确认。";
+"Invalid tag confirmation" = "标签确认无效";
+"Invalid stash confirmation" = "暂存项确认无效";
+"Tag synchronization requires a confirmed preview. Preview the tag operation again." = "标签同步需要已确认的预览。请重新预览标签操作。";

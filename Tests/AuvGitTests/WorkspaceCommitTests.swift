@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 import GitCore
 @testable import AuvGit
@@ -124,5 +126,61 @@ final class WorkspaceCommitTests: XCTestCase {
         XCTAssertFalse(store.canCommit)
         store.files = [GitFile(path: "conflict", indexStatus: "U", worktreeStatus: "U")]
         XCTAssertFalse(store.canCommit)
+    }
+
+    func testHiddenWorkspaceCommitSheetButtonCommitsTrackedChangesAndKeepsUntrackedFile() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("AuvGit-Commit-Button-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try await GitRepository.initialize(at: root)
+        for (key, value) in [("user.name", "Commit Button Audit"), ("user.email", "commit-button@example.test"), ("commit.gpgsign", "false"), ("core.hooksPath", "/dev/null")] {
+            _ = try await repo.workflowRead(["config", key, value])
+        }
+        try "base\n".write(to: root.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try await repo.stage(paths: ["tracked.txt"])
+        try await repo.commit(message: "base")
+        try "tracked update\n".write(to: root.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try "leave untracked\n".write(to: root.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
+
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        store.repository = repo
+        store.repositoryURL = repo.url
+        store.files = try await repo.status()
+        store.commitMessage = "commit tracked from hidden sheet"
+        store.commit()
+        try await waitForCommit(store)
+        let request = try XCTUnwrap(store.workspaceCommitRequest)
+
+        let host = NSHostingView(rootView: WorkspaceCommitSheet(store: store, request: request).nativeFocusRoot())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 240), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        for _ in 0..<10 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        func controls(_ view: NSView) -> [KeyViewProxy.Button] {
+            (view as? KeyViewProxy.Button).map { [$0] } ?? view.subviews.flatMap(controls)
+        }
+        let buttons = controls(host)
+        let includeUntracked = try XCTUnwrap(buttons.first { $0.isCheckbox && $0.title == workflowText("Include untracked files") })
+        XCTAssertEqual(includeUntracked.state, .on)
+        includeUntracked.performClick(nil)
+        XCTAssertEqual(includeUntracked.state, .off)
+        let commitButton = try XCTUnwrap(buttons.first { $0.isPrimaryAction })
+        XCTAssertTrue(commitButton.isEnabled)
+        XCTAssertFalse(window.isVisible, "This button test must remain in the background")
+        commitButton.performClick(nil)
+        try await waitForCommit(store)
+
+        XCTAssertFalse(window.isVisible)
+        let committedFile = try await repo.workflowRead(["show", "HEAD:tracked.txt"])
+        XCTAssertEqual(committedFile, "tracked update\n")
+        let remaining = try await repo.status()
+        XCTAssertTrue(remaining.contains { $0.path == "new.txt" && $0.isUntracked })
+        XCTAssertFalse(remaining.contains { $0.path == "tracked.txt" })
+        XCTAssertNil(store.workspaceCommitRequest)
     }
 }

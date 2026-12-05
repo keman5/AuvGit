@@ -303,3 +303,19 @@
 "Invalid Git configuration count." = "Invalid Git configuration count.";
 
 "The selected folder now belongs to another Git repository." = "The selected folder now belongs to another Git repository.";
+"Invalid tag object hash" = "Invalid tag object hash";
+"The local tag changed after confirmation. Confirm its deletion again." = "The local tag changed after confirmation. Confirm its deletion again.";
+"The remote tag no longer exists. Preview the tag operation again." = "The remote tag no longer exists. Preview the tag operation again.";
+"The tag or remote changed. Preview the tag operation again." = "The tag or remote changed. Preview the tag operation again.";
+"The tag or remote changed after confirmation. Preview the tag operation again." = "The tag or remote changed after confirmation. Preview the tag operation again.";
+"Tag synchronization requires exactly one push endpoint." = "Tag synchronization requires exactly one push endpoint.";
+"Force push requires a guarded preview. Preview the push again." = "Force push requires a guarded preview. Preview the push again.";
+"Reset target changed. Reopen the reset confirmation." = "Reset target changed. Reopen the reset confirmation.";
+"Stash selection changed. Reopen the rename confirmation." = "Stash selection changed. Reopen the rename confirmation.";
+"Repository changed. Reopen the operation confirmation." = "Repository changed. Reopen the operation confirmation.";
+"Invalid force-push confirmation" = "Invalid force-push confirmation";
+"Invalid reset confirmation" = "Invalid reset confirmation";
+"Reset target is missing. Reopen the confirmation." = "Reset target is missing. Reopen the confirmation.";
+"Invalid tag confirmation" = "Invalid tag confirmation";
+"Invalid stash confirmation" = "Invalid stash confirmation";
+"Tag synchronization requires a confirmed preview. Preview the tag operation again." = "Tag synchronization requires a confirmed preview. Preview the tag operation again.";

@@ -266,7 +266,7 @@ public extension GitRepository {
         case .annotatedTag: try name(first); args = ["tag", "-a", first, "-m", second]
         case .aheadBehind: return try await upstreamDivergenceOutput()
         case .pushPreview: args = ["push", "--dry-run", "--porcelain"]
-        case .forcePush: args = ["push", "--force-with-lease"]
+        case .forcePush: throw GitError("Force push requires a guarded preview. Preview the push again.")
         case .merge: args = ["merge", "--no-edit", try await workflowRevision(first)]
         case .resetSoft, .resetMixed, .resetHard: return try await reset(to: first, mode: operation == .resetSoft ? .soft : operation == .resetMixed ? .mixed : .hard)
         case .mergeContinue: args = ["-c", "core.editor=true", "merge", "--continue"]
@@ -307,20 +307,31 @@ public struct GitResetContext: Equatable, Sendable {
     public let repositoryURL: URL
     public let head: String
     public let reference: String
+    public let targetCommit: String?
 }
 public extension GitRepository {
-    func resetContext() async throws -> GitResetContext {
+    func resetContext(for revision: String? = nil) async throws -> GitResetContext {
         for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"] {
             let path = try await workflowRead(["rev-parse", "--git-path", marker]).trimmingCharacters(in: .newlines)
             let target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : url.appendingPathComponent(path)
             guard !FileManager.default.fileExists(atPath: target.path) else { throw GitError("Finish or abort the active Git operation before resetting") }
         }
-        return GitResetContext(repositoryURL: url.standardizedFileURL, head: try await workflowRevision("HEAD"), reference: try await workflowRead(["rev-parse", "--symbolic-full-name", "HEAD"]).trimmingCharacters(in: .newlines))
+        let targetCommit: String?
+        if let revision { targetCommit = try await workflowRevision(revision) }
+        else { targetCommit = nil }
+        return GitResetContext(repositoryURL: url.standardizedFileURL, head: try await workflowRevision("HEAD"), reference: try await workflowRead(["rev-parse", "--symbolic-full-name", "HEAD"]).trimmingCharacters(in: .newlines), targetCommit: targetCommit)
     }
     func reset(to revision: String, mode: GitResetMode, expected: GitResetContext? = nil) async throws -> String {
         let hash = try await workflowRevision(revision)
         let current = try await resetContext()
-        guard expected == nil || expected == current else { throw GitError("Repository or HEAD changed. Reopen the reset confirmation.") }
+        if let expected {
+            guard expected.repositoryURL == current.repositoryURL, expected.head == current.head, expected.reference == current.reference else {
+                throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
+            }
+            guard expected.targetCommit == nil || expected.targetCommit == hash else {
+                throw GitError("Reset target changed. Reopen the reset confirmation.")
+            }
+        }
         return try await workflowRead(["reset", "--" + mode.rawValue, hash, "--"])
     }
 }

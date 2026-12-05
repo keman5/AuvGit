@@ -32,6 +32,8 @@ struct TagManagementView: View {
         let remote: String
         let delete: Bool
         let local: Bool
+        let objectHash: String?
+        let synchronization: TagSynchronizationPreview?
     }
     private var filteredTags: [ManagedTag] {
         tags.filter { tag in
@@ -105,7 +107,7 @@ struct TagManagementView: View {
                         Spacer()
                         Button { preview(delete: false) } label: { Label(workflowText("Preview tag push"), systemImage: "square.and.arrow.up") }.disabled(singleSelection == nil || remotes.isEmpty)
                         Button(workflowText("Delete local tag"), role: .destructive) {
-                            if let repo = store.repository, let selected = singleSelection { pending = TagRequest(repo: repo, name: selected, remote: "", delete: true, local: true) }
+                            if let repo = store.repository, let selected = singleSelection, let tag = tags.first(where: { $0.name == selected }) { output = tag.objectHash; pending = TagRequest(repo: repo, name: selected, remote: "", delete: true, local: true, objectHash: tag.objectHash, synchronization: nil) }
                         }.disabled(singleSelection == nil)
                         Button(workflowText("Preview remote deletion"), role: .destructive) { preview(delete: true) }.disabled(singleSelection == nil || remotes.isEmpty)
                     }
@@ -191,18 +193,23 @@ struct TagManagementView: View {
     }
     private func preview(delete: Bool) {
         guard let repo = store.repository, let selected = singleSelection, !store.isBusy else { return }
-        let request = TagRequest(repo: repo, name: selected, remote: remote, delete: delete, local: false)
+        let target = remote
         store.isBusy = true
         Task {
             await store.cancelBackgroundRepositorySync()
-            do { output = try await repo.synchronizeTag(name: request.name, remote: request.remote, delete: delete, preview: true); pending = request } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }; store.isBusy = false }
+            do {
+                let preview = try await repo.prepareTagSynchronization(name: selected, remote: target, delete: delete)
+                guard store.repositoryURL == repo.url else { store.isBusy = false; return }
+                output = preview.output
+                pending = TagRequest(repo: repo, name: selected, remote: target, delete: delete, local: false, objectHash: nil, synchronization: preview)
+            } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }; store.isBusy = false }
     }
     private func publish(_ request: TagRequest) {
         guard store.repositoryURL == request.repo.url, !store.isBusy else { return }
         pending = nil
         store.operation(request.delete ? "Delete tag" : "Push") { active in
-            if request.local { _ = try await active.advancedOperation(.tagDelete, first: request.name, second: "") }
-            else { _ = try await active.synchronizeTag(name: request.name, remote: request.remote, delete: request.delete, preview: false) }
+            if let hash = request.objectHash { try await active.deleteManagedTag(name: request.name, expectedObjectHash: hash) }
+            else if let preview = request.synchronization { _ = try await active.synchronizeTag(preview) }
         }
         dismiss()
     }

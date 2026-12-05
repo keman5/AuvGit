@@ -7,7 +7,7 @@ import AuvGitLocalization
 
 @MainActor
 final class HistoryResetSelectionTests: XCTestCase {
-    func testCurrentCommitOffersParentResetAndPreservesWorkingFiles() async throws {
+    func testCurrentCommitMixedResetKeepsSelectedCommitAndUnstagesChanges() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -21,7 +21,8 @@ final class HistoryResetSelectionTests: XCTestCase {
             try await repo.stage(paths: ["file.txt"])
             try await repo.commit(message: content)
         }
-        let parent = try await repo.workflowRevision("HEAD^")
+        try "staged".write(to: file, atomically: true, encoding: .utf8)
+        try await repo.stage(paths: ["file.txt"])
         let commits = try await repo.log(limit: 1, ref: "HEAD")
         let current = try XCTUnwrap(commits.first)
         let store = RepositoryStore(persistsSession: false)
@@ -37,21 +38,24 @@ final class HistoryResetSelectionTests: XCTestCase {
             return view.subviews.lazy.compactMap { button(title, in: $0) }.first
         }
         let deadline = ContinuousClock.now + .seconds(10)
-        while button(L10n.text("selectParent", table: "HistoryReset"), in: host) == nil, ContinuousClock.now < deadline {
+        while button(L10n.text("confirm", table: "HistoryReset"), in: host)?.isEnabled != true, ContinuousClock.now < deadline {
             host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20))
         }
-        let selectParent = try XCTUnwrap(button(L10n.text("selectParent", table: "HistoryReset"), in: host))
-        selectParent.performClick(nil)
-        try await Task.sleep(for: .milliseconds(100))
-        try XCTUnwrap(button(L10n.text("confirm", table: "HistoryReset"), in: host)).performClick(nil)
-        while (try await repo.workflowRevision("HEAD")) != parent, ContinuousClock.now < deadline {
+        for title in ["Select parent to undo this commit", "选择父提交，撤销当前提交", "選擇父提交，撤銷目前的提交", "親コミットを選択して現在のコミットを取り消す"] {
+            XCTAssertNil(button(title, in: host))
+        }
+        let confirm = try XCTUnwrap(button(L10n.text("confirm", table: "HistoryReset"), in: host))
+        XCTAssertTrue(confirm.isEnabled)
+        confirm.performClick(nil)
+        while (store.isBusy || !store.files.contains(where: { $0.path == "file.txt" && $0.isUnstaged })) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
         let head = try await repo.workflowRevision("HEAD")
         let status = try await repo.status()
-        XCTAssertEqual(head, parent)
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "tip")
+        XCTAssertEqual(head, current.hash)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "staged")
         XCTAssertTrue(status.contains { $0.path == "file.txt" && $0.isUnstaged && !$0.isStaged })
+        XCTAssertNil(store.error)
     }
     func testMixedResetFromHistoryMenuSurvivesSameRepositoryRefresh() async throws {
         _ = NSApplication.shared

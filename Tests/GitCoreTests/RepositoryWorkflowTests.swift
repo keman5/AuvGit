@@ -157,8 +157,11 @@ extension RepositoryWorkflowTests {
         }
         let rows = try await repo.log(); XCTAssertEqual(rows[0].parents.count, 2)
         let base = rows.last!.hash
+        let headBeforePlan = try await repo.workflowRevision("HEAD")
         let plan = try await repo.advancedOperation(.rebasePlan, first: base, second: "")
+        let headAfterPlan = try await repo.workflowRevision("HEAD")
         XCTAssertTrue(plan.contains("merge -C"))
+        XCTAssertEqual(headAfterPlan, headBeforePlan, "Generating a rebase plan must leave HEAD unchanged")
     }
     func testAuthorFilterPrecedesPagination() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -207,13 +210,13 @@ extension RepositoryWorkflowTests {
         _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "base"])
         try await repo.createManagedTag(name: "v1", revision: "HEAD", message: "release", signed: false)
         let tags = try await repo.managedTags(); XCTAssertEqual(tags.map(\.name), ["v1"]); XCTAssertEqual(tags[0].message, "release")
-        _ = try await repo.synchronizeTag(name: "v1", remote: "origin", delete: false, preview: true)
+        let push = try await repo.prepareTagSynchronization(name: "v1", remote: "origin", delete: false)
         let absent = try await GitProcess.run(at: bare, arguments: ["--git-dir=" + bare.path, "show-ref", "--verify", "refs/tags/v1"], allowedCodes: [0, 128]); XCTAssertNotEqual(absent.code, 0)
-        _ = try await repo.synchronizeTag(name: "v1", remote: "origin", delete: false, preview: false)
+        _ = try await repo.synchronizeTag(push)
         _ = try await GitProcess.run(at: bare, arguments: ["--git-dir=" + bare.path, "show-ref", "--verify", "refs/tags/v1"])
-        _ = try await repo.synchronizeTag(name: "v1", remote: "origin", delete: true, preview: true)
+        let deletion = try await repo.prepareTagSynchronization(name: "v1", remote: "origin", delete: true)
         _ = try await GitProcess.run(at: bare, arguments: ["--git-dir=" + bare.path, "show-ref", "--verify", "refs/tags/v1"])
-        _ = try await repo.synchronizeTag(name: "v1", remote: "origin", delete: true, preview: false)
+        _ = try await repo.synchronizeTag(deletion)
         let deleted = try await GitProcess.run(at: bare, arguments: ["--git-dir=" + bare.path, "show-ref", "--verify", "refs/tags/v1"], allowedCodes: [0, 128]); XCTAssertNotEqual(deleted.code, 0)
     }
 }

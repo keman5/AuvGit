@@ -48,8 +48,6 @@ struct HistoryResetSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mode = GitResetMode.mixed
     @State private var context: GitResetContext?
-    @State private var parentCommit: GitCommit?
-    @State private var targetCommit: GitCommit?
     @State private var error: String?
     @State private var resetting = false
     private var selectedMode: GitResetMode { request.advanced ? mode : .hard }
@@ -57,8 +55,8 @@ struct HistoryResetSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(historyActionText(request.advanced ? "resetAdvanced" : "reset")).font(.title3.weight(.semibold))
-            Text((targetCommit ?? request.commit).subject).lineLimit(3)
-            Text((targetCommit ?? request.commit).hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            Text(request.commit.subject).lineLimit(3)
+            Text(request.commit.hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             if let context {
                 Text(context.reference).font(.caption).foregroundStyle(.secondary)
             } else if error == nil {
@@ -70,18 +68,11 @@ struct HistoryResetSheet: View {
                     ForEach(GitResetMode.allCases, id: \.self) { option in
                         KeyViewProxy(label: text(option.rawValue), checked: mode == option, radio: true) {
                             mode = option
-                            if option != .mixed { targetCommit = nil }
                         }.disabled(resetting)
                     }
                 }
             }
             Text(text(selectedMode.rawValue + "Message")).font(.caption).foregroundStyle(.secondary)
-            if selectedMode == .mixed, context?.head == (targetCommit ?? request.commit).hash {
-                Text(text("mixedAtCurrentCommit")).font(.caption).foregroundStyle(.secondary)
-                if let parentCommit {
-                    KeyViewProxy(label: text("selectParent")) { targetCommit = parentCommit }.disabled(resetting)
-                }
-            }
             if resetting { ProgressView(text("resetting")).controlSize(.small).font(.caption) }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             HStack {
@@ -90,8 +81,7 @@ struct HistoryResetSheet: View {
                     guard let context, !resetting else { return }
                     error = nil
                     do {
-                        let target = HistoryResetRequest(commit: targetCommit ?? request.commit, repositoryURL: request.repositoryURL, advanced: request.advanced)
-                        try store.startHistoryReset(target, mode: selectedMode, context: context, onFailure: { failure in
+                        try store.startHistoryReset(request, mode: selectedMode, context: context, onFailure: { failure in
                             resetting = false
                             error = OperationFailure.display(failure.localizedDescription)
                         }, onSuccess: { dismiss() })
@@ -108,9 +98,6 @@ struct HistoryResetSheet: View {
                     throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
                 }
                 context = try await repository.resetContext()
-                if context?.head == request.commit.hash, let parent = request.commit.parents.first {
-                    parentCommit = try await repository.log(limit: 1, ref: parent).first
-                }
             } catch {
                 self.error = OperationFailure.display(error.localizedDescription)
             }

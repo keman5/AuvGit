@@ -5,6 +5,68 @@ import AuvGitLocalization
 func workflowText(_ key: String) -> String { L10n.text(key, table: "Workflow") }
 func panelText(_ key: String) -> String { L10n.text(key, table: "VisualPanels") }
 
+struct RepositoryToolsConfirmationRequest {
+    let repository: GitRepository
+    let operation: RepositoryWorkflow
+    let first: String
+    let second: String
+    let resetContext: GitResetContext?
+    let stash: GitStash?
+    let forcePushPreview: ForcePushPreview?
+    let tag: ManagedTag?
+
+    static func capture(repository: GitRepository, operation: RepositoryWorkflow, first: String, second: String) async throws -> Self {
+        let resetContext: GitResetContext?
+        if operation == .resetSoft || operation == .resetMixed || operation == .resetHard {
+            resetContext = try await repository.resetContext(for: first)
+        } else { resetContext = nil }
+        let stash: GitStash?
+        if operation == .stashRename {
+            guard let selected = try await repository.stashes().first(where: { $0.ref == first }) else {
+                throw GitError("Stash selection changed. Reopen the rename confirmation.")
+            }
+            stash = selected
+        } else { stash = nil }
+        let tag: ManagedTag?
+        if operation == .tagDelete {
+            guard let selected = try await repository.managedTags().first(where: { $0.name == first }) else {
+                throw GitError("The local tag changed after confirmation. Confirm its deletion again.")
+            }
+            tag = selected
+        } else { tag = nil }
+        let forcePushPreview = operation == .forcePush ? try await repository.prepareForcePush() : nil
+        return Self(repository: repository, operation: operation, first: first, second: second, resetContext: resetContext, stash: stash, forcePushPreview: forcePushPreview, tag: tag)
+    }
+
+    func perform(on activeRepository: GitRepository) async throws {
+        guard activeRepository.url.standardizedFileURL == repository.url.standardizedFileURL else {
+            throw GitError("Repository changed. Reopen the operation confirmation.")
+        }
+        if let forcePushPreview {
+            guard operation == .forcePush else { throw GitError("Invalid force-push confirmation") }
+            _ = try await activeRepository.forcePush(forcePushPreview, progress: { _ in })
+        } else if let context = resetContext {
+            let mode: GitResetMode
+            switch operation {
+            case .resetSoft: mode = .soft
+            case .resetMixed: mode = .mixed
+            case .resetHard: mode = .hard
+            default: throw GitError("Invalid reset confirmation")
+            }
+            guard let target = context.targetCommit else { throw GitError("Reset target is missing. Reopen the confirmation.") }
+            _ = try await activeRepository.reset(to: target, mode: mode, expected: context)
+        } else if let tag {
+            guard operation == .tagDelete else { throw GitError("Invalid tag confirmation") }
+            try await activeRepository.deleteManagedTag(name: tag.name, expectedObjectHash: tag.objectHash)
+        } else if let stash {
+            guard operation == .stashRename else { throw GitError("Invalid stash confirmation") }
+            _ = try await activeRepository.renameStash(stash, message: second)
+        } else {
+            _ = try await activeRepository.advancedOperation(operation, first: first, second: second)
+        }
+    }
+}
+
 struct RepositoryTools: View {
     @ObservedObject var store: RepositoryStore
     @Environment(\.dismiss) private var dismiss
@@ -15,9 +77,10 @@ struct RepositoryTools: View {
     @State private var resultFailed = false
     @State private var busy = false
     @State private var confirm = false
+    @State private var confirmForcePush = false
     @State private var compared: (String, String)?
     @State private var inspected: (String?, String)?
-    @State private var pending: (GitRepository, RepositoryWorkflow, String, String)?
+    @State private var pending: RepositoryToolsConfirmationRequest?
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(workflowText("Repository Tools")).font(.title2.weight(.semibold))
@@ -61,7 +124,7 @@ struct RepositoryTools: View {
                     DialogButton(workflowText("Close"), role: .cancel) { dismiss() }
                         .disabled(busy || store.isBusy)
                     DialogButton(workflowText(operation.writes ? "Run change…" : "Read"), prominent: true) {
-                        if operation.writes, let repo = store.repository { pending = (repo, operation, first, second); confirm = true }
+                        if operation.writes, let repo = store.repository { prepareConfirmation(repo, operation, first, second) }
                         else if let repo = store.repository { run(repo, operation, first, second) }
                     }
                     .disabled(busy || store.isBusy || store.repository == nil || (!firstLabel.isEmpty && first.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || (operation == .partialStash && first.isEmpty))
@@ -71,12 +134,45 @@ struct RepositoryTools: View {
         .controlSize(.small)
         .onChange(of: confirm) { _, value in if !value { pending = nil } }
         .interactiveDismissDisabled(busy || store.isBusy).padding(20).frame(width: operation == .interactiveRebase ? 1100 : 850, height: operation == .interactiveRebase ? 850 : 640)
+        .auvGitSheet(isPresented: $confirmForcePush) {
+            if let request = pending, let preview = request.forcePushPreview {
+                ForcePushConfirmation(preview: preview) {
+                    confirmForcePush = false; pending = nil
+                } execute: {
+                    confirmForcePush = false; pending = nil; runConfirmed(request)
+                }
+            }
+        }
         .auvGitAlert(workflowText("Confirm repository change"), isPresented: $confirm) {
             AuvGitAlertButton(workflowText("Cancel"), role: .cancel) { pending = nil }
             AuvGitAlertButton(workflowText("Continue"), role: operation == .resetHard ? .destructive : nil) {
-                if let request = pending { pending = nil; run(request.0, request.1, request.2, request.3) }
+                if let request = pending { pending = nil; runConfirmed(request) }
             }
         } message: { Text(workflowText(operation.rawValue) + "\n" + first + "\n" + second + "\n" + workflowText(operation.rawValue + ".help")) }
+    }
+    private func prepareConfirmation(_ repository: GitRepository, _ operation: RepositoryWorkflow, _ first: String, _ second: String) {
+        busy = true
+        resultFailed = false
+        output = ""
+        Task {
+            do {
+                let request = try await RepositoryToolsConfirmationRequest.capture(repository: repository, operation: operation, first: first, second: second)
+                guard store.repository === repository, store.repositoryURL == repository.url else { busy = false; return }
+                pending = request
+                busy = false
+                if request.forcePushPreview != nil { confirmForcePush = true }
+                else { confirm = true }
+            } catch {
+                busy = false
+                resultFailed = true
+                output = OperationFailure.message(error, repository: store.repositoryURL)
+            }
+        }
+    }
+    private func runConfirmed(_ request: RepositoryToolsConfirmationRequest) {
+        guard !store.isBusy, store.repository === request.repository else { return }
+        store.operation(request.operation.rawValue) { repository in try await request.perform(on: repository) }
+        dismiss()
     }
     private func field(_ label: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -153,17 +249,12 @@ struct RepositoryTools: View {
     }
     private func run(_ repository: GitRepository, _ op: RepositoryWorkflow, _ a: String, _ b: String) {
         guard !store.isBusy, store.repositoryURL == repository.url else { return }
-        if op.writes {
-            store.operation(op.rawValue) { active in _ = try await active.advancedOperation(op, first: a, second: b) }
-            dismiss()
-            return
-        }
         busy = true; store.isBusy = true; output = ""; resultFailed = false
         Task {
             await store.cancelBackgroundRepositorySync()
             do { if op == .blame || op == .reflog { inspected = (op == .blame ? a : nil, b.isEmpty ? "HEAD" : b); output = "" } else { output = try await repository.advancedOperation(op, first: a, second: b) }; if op == .compare { compared = (a, b) }; if output.isEmpty { output = workflowText("Completed") };  }
             catch { resultFailed = true; output = OperationFailure.message(error, repository: store.repositoryURL) }
-            busy = false; store.isBusy = false; if op.writes { await store.refresh() }
+            busy = false; store.isBusy = false
         }
     }
 }

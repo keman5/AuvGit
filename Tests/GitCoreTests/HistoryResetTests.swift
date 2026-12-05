@@ -46,4 +46,35 @@ final class HistoryResetTests: XCTestCase {
         do { _ = try await repo.reset(to: target, mode: .hard, expected: context); XCTFail("Stale HEAD accepted") } catch { }
         current = try await repo.workflowRevision("HEAD"); XCTAssertNotEqual(current, context.head)
     }
+
+    func testResetConfirmationBindsResolvedTargetEvenIfTargetBranchMoves() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = try await GitRepository.initialize(at: root)
+        _ = try await repo.workflowRead(["config", "user.name", "Tester"])
+        _ = try await repo.workflowRead(["config", "user.email", "test@example.invalid"])
+        _ = try await repo.workflowRead(["branch", "-M", "main"])
+        _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "base"])
+        _ = try await repo.workflowRead(["branch", "target"])
+        _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "target one"])
+        _ = try await repo.workflowRead(["switch", "main"])
+        _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "main one"])
+        let context = try await repo.resetContext(for: "target")
+        let capturedTarget = try XCTUnwrap(context.targetCommit)
+
+        _ = try await repo.workflowRead(["switch", "target"])
+        _ = try await repo.workflowRead(["commit", "--allow-empty", "-m", "target two"])
+        _ = try await repo.workflowRead(["switch", "main"])
+        let changedTarget = try await repo.workflowRevision("target")
+        XCTAssertNotEqual(changedTarget, capturedTarget)
+        let headBefore = try await repo.workflowRevision("HEAD")
+        do {
+            _ = try await repo.reset(to: "target", mode: .hard, expected: context)
+            XCTFail("A moved target branch must invalidate the confirmation")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Reset target changed"))
+        }
+        let headAfter = try await repo.workflowRevision("HEAD")
+        XCTAssertEqual(headAfter, headBefore)
+    }
 }
