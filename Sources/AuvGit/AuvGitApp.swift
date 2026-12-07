@@ -30,7 +30,13 @@ struct AuvGitApp: App {
                 .nativeFocusRoot()
                 .environment(\.locale, L10n.locale)
                 .frame(minWidth: 1000)
-                .task { appDelegate.store = store; store.setApplicationActive(NSApp.isActive); AuvGitPreferences.applyAppearance(); await store.restore() }
+                .task {
+                    let owner = projects.sessions[0]
+                    appDelegate.store = owner
+                    owner.setApplicationActive(NSApp.isActive)
+                    AuvGitPreferences.applyAppearance()
+                    await owner.restore()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in AuvGitPreferences.applyAppearance() }
         }
         .windowToolbarStyle(.unified)
@@ -527,6 +533,7 @@ final class RepositoryStore: ObservableObject {
 
     func restore() async {
         guard !restored else { return }; restored = true
+        defer { refreshRecentRepositoryStates() }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--repo"), args.indices.contains(i + 1) {
             await open(URL(fileURLWithPath: args[i + 1]), promptsIfUnavailable: false)
@@ -807,8 +814,8 @@ final class RepositoryStore: ObservableObject {
             openingRepositoryPath = nil; pendingRepositoryPath = nil; isBusy = false; isRestoringViewState = false
             cacheCurrentHistory(for: repo.url.path)
             observeRepository(repo.url)
-            refreshRecentRepositoryStates()
-            Self.stores.allObjects.first(where: { $0.persistsSession })?.refreshRecentRepositoryStates()
+            let owner = workspaceProjects?.sessions.first ?? self
+            owner.refreshRecentRepositoryStates()
             if persistsSession { prepareRecentProjects() }
             if needsWorkspaceComparison {
                 await loadDiff()
@@ -1059,7 +1066,7 @@ final class RepositoryStore: ObservableObject {
     static func setApplicationActiveForAllStores(_ active: Bool) {
         stores.allObjects.forEach { $0.setApplicationActive(active) }
     }
-    static func checkRemoteUpdatesForActivePanel() {
+    static func checkRecentRepositoryRemotes() {
         for store in stores.allObjects where store.persistsSession { store.refreshRecentRepositoryStates() }
     }
     static func pollAllRepositories() async {
@@ -1083,7 +1090,7 @@ final class RepositoryStore: ObservableObject {
         activationTask?.cancel(); activationTask = nil
         if !active {
             cancelAutomaticRefresh()
-            recentSyncTask?.cancel(); projectPreparationTask?.cancel()
+            projectPreparationTask?.cancel()
             fileRefresh.pause()
             return
         }
@@ -1096,15 +1103,13 @@ final class RepositoryStore: ObservableObject {
             lastPoll = Date(); fileRefresh.markRefreshed()
             await refreshIfChanged()
             guard !Task.isCancelled, applicationActive else { return }
-            Self.checkRemoteUpdatesForActivePanel()
             if persistsSession { prepareRecentProjects() }
         }
     }
     private var lastPoll = Date.distantPast
     func pollForChanges() async {
-        guard applicationActive else { return }
         if persistsSession { refreshRecentRepositoryStates() }
-        else { Self.checkRemoteUpdatesForActivePanel() }
+        guard applicationActive else { return }
         guard AuvGitPreferences.backgroundRefresh, Date().timeIntervalSince(lastPoll) >= max(30, AuvGitPreferences.pollInterval) else { return }
         lastPoll = Date(); await refreshIfChanged()
     }
@@ -1379,14 +1384,21 @@ final class RepositoryStore: ObservableObject {
     func refreshRecentRepositoryStates(now: Date = Date(), addedPaths: [String] = []) {
         for path in addedPaths where !immediateRemoteSyncPaths.contains(path) { immediateRemoteSyncPaths.append(path) }
         let immediate = !immediateRemoteSyncPaths.isEmpty
-        guard applicationActive, immediate || (persistsSession && AuvGitPreferences.backgroundRefresh), recentSyncTask == nil,
+        let scheduled = persistsSession && AuvGitPreferences.backgroundRefresh
+        guard immediate || scheduled, recentSyncTask == nil,
               !Self.stores.allObjects.contains(where: { $0.isBusy && $0.repositoryURL == nil }),
               immediate || now.timeIntervalSince(recentSyncDate) >= 30 else { return }
-        recentSyncDate = now
         var seen = Set<String>()
-        let paths = ([workspaceProjects?.active.repositoryURL?.path, repositoryURL?.path].compactMap { $0 } + openRepositories + recentPaths).filter { seen.insert($0).inserted }
+        let paths = ([workspaceProjects?.active.repositoryURL?.path, repositoryURL?.path].compactMap { $0 } + openRepositories + recentPaths)
+            .filter { seen.insert($0).inserted && !sidebarState.isOrdinaryProject($0) }
         nextRemoteSync = nextRemoteSync.filter { paths.contains($0.key) }
-        recentSyncTask = Task {
+        guard !paths.isEmpty || immediate else { return }
+        recentSyncDate = now
+        recentSyncTask = Task(priority: .utility) {
+            defer {
+                if Task.isCancelled { recentSyncDate = .distantPast }
+                recentSyncTask = nil
+            }
             // Populate every sidebar row from known refs before waiting on any
             // network request. A slow remote must not hide another project's updates.
             await withTaskGroup(of: Void.self) { group in
@@ -1402,15 +1414,15 @@ final class RepositoryStore: ObservableObject {
                     }
                 }
             }
-            var remaining = immediate ? [] : paths
+            var remaining = scheduled ? paths : []
             var postponed = Set<String>()
-            while applicationActive, !Task.isCancelled {
+            while !Task.isCancelled {
                 let queued = immediateRemoteSyncPaths.first { !postponed.contains($0) }
                 guard let path = queued ?? remaining.first else { break }
                 let isImmediate = queued != nil
                 guard isImmediate || AuvGitPreferences.backgroundRefresh else { break }
                 remaining.removeAll { $0 == path }
-                guard (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) else {
+                guard containsRecentRepository(path) else {
                     immediateRemoteSyncPaths.removeAll { $0 == path }
                     continue
                 }
@@ -1418,48 +1430,73 @@ final class RepositoryStore: ObservableObject {
                     postponed.insert(path)
                     continue
                 }
-                let repo = GitRepository(url: URL(fileURLWithPath: path))
-                var contactedRemote = false
                 if isImmediate || now >= (nextRemoteSync[path] ?? .distantPast) {
-                    contactedRemote = true
-                    do {
-                        let authentication = RemoteAuthenticationCoordinator()
-                        let remotes = (try await repo.workflowRead(["remote"])).split(separator: "\n").map(String.init)
-                        var credentials: [String: NetworkCredential] = [:]
-                        for remote in remotes {
-                            credentials[remote] = await authentication.credential(for: repo, operation: .fetch, remoteName: remote)
-                        }
-                        try await repo.backgroundFetch(credentialsByRemote: credentials)
-                        try Task.checkCancellation()
-                        nextRemoteSync[path] = Date().addingTimeInterval(Double.random(in: 90...150))
-                        for store in Self.stores.allObjects where store.repositoryURL == repo.url {
-                            await store.refreshIfChanged()
-                        }
-                    } catch {
-                        if Task.isCancelled { break }
-                        nextRemoteSync[path] = Date().addingTimeInterval(300)
-                    }
+                    await checkRecentRepositoryRemote(path: path)
                 }
                 if !Task.isCancelled { immediateRemoteSyncPaths.removeAll { $0 == path } }
-                if contactedRemote { await refreshRecentRepositoryLocalState(path: path) }
             }
-            recentSyncTask = nil
         }
     }
-    private func refreshRecentRepositoryLocalState(path: String) async {
+    private func containsRecentRepository(_ path: String) -> Bool {
+        !sidebarState.isOrdinaryProject(path) &&
+            (recentPaths.contains(path) || openRepositories.contains(path) ||
+             repositoryURL?.path == path || workspaceProjects?.active.repositoryURL?.path == path)
+    }
+    private func checkRecentRepositoryRemote(path: String) async {
+        let url = URL(fileURLWithPath: path)
+        let missing = await Task.detached(priority: .utility) { Self.repositoryRootIsMissing(url) }.value
+        guard !missing, !Task.isCancelled, containsRecentRepository(path) else { return }
+        let repo = GitRepository(url: url)
+        guard let output = try? await repo.workflowRead(["remote"]), !Task.isCancelled else { return }
+        let remotes = output.split(separator: "\n").map(String.init)
+        guard containsRecentRepository(path) else { return }
+        guard !remotes.isEmpty else {
+            nextRemoteSync[path] = Date().addingTimeInterval(120)
+            return
+        }
+
+        sidebarState.checkingRemotePath = path
+        defer { sidebarState.checkingRemotePath = nil }
+        let authentication = RemoteAuthenticationCoordinator()
+        var credentials: [String: NetworkCredential] = [:]
+        for remote in remotes {
+            guard !Task.isCancelled else { return }
+            credentials[remote] = await authentication.credential(for: repo, operation: .fetch, remoteName: remote)
+        }
+        let succeeded: Bool
+        do {
+            try await repo.backgroundFetch(credentialsByRemote: credentials)
+            succeeded = true
+        } catch {
+            succeeded = false
+        }
+        guard !Task.isCancelled, containsRecentRepository(path) else { return }
+        let checkedAt = Date()
+        nextRemoteSync[path] = checkedAt.addingTimeInterval(succeeded ? Double.random(in: 90...150) : 300)
+        // A check can fetch from one remote even when another fails.
+        for store in Self.stores.allObjects where store.repositoryURL == repo.url {
+            await store.refreshIfChanged()
+        }
+        await refreshRecentRepositoryLocalState(path: path, afterRemoteCheck: true)
+        if !Task.isCancelled, containsRecentRepository(path) {
+            sidebarState.recordRemoteCheck(path: path, date: checkedAt, succeeded: succeeded)
+        }
+    }
+    private func refreshRecentRepositoryLocalState(path: String, afterRemoteCheck: Bool = false) async {
         func mayPublish() -> Bool {
-            applicationActive && !Task.isCancelled &&
-            (recentPaths + openRepositories + [repositoryURL?.path].compactMap { $0 }).contains(path) &&
+            (applicationActive || afterRemoteCheck) && !Task.isCancelled && containsRecentRepository(path) &&
             !Self.stores.allObjects.contains(where: { $0.isBusy && ($0.repositoryURL == nil || $0.repositoryURL?.path == path) })
         }
         guard mayPublish() else { return }
         let repo = GitRepository(url: URL(fileURLWithPath: path))
-        guard let files = try? await RepositoryReadCoordinator.shared.status(repository: repo) else { return }
+        let files = applicationActive ? (try? await RepositoryReadCoordinator.shared.status(repository: repo)) : nil
+        guard files != nil || afterRemoteCheck, mayPublish() else { return }
         let divergence = await RepositoryReadCoordinator.shared.upstreamDivergence(repository: repo)
         guard mayPublish() else { return }
-        sidebarState.updateChangeCount(files.count, path: path)
+        if applicationActive, let files { sidebarState.updateChangeCount(files.count, path: path) }
+        let conflicts = applicationActive ? files?.filter(\.isConflict).count : nil
         sidebarState.updateSyncState(RepositorySyncState(ahead: divergence?.ahead,
-            behind: divergence?.behind, conflicts: files.filter(\.isConflict).count), path: path)
+            behind: divergence?.behind, conflicts: conflicts ?? sidebarState.syncStates[path]?.conflicts ?? 0), path: path)
     }
     private func resetMainHistorySelection() {
         historyRef = nil; historyPath = nil
@@ -1981,7 +2018,6 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         startRepositoryPolling()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
     }
     // The borderless shell hides the bootstrap SwiftUI window. App lifecycle
     // and periodic work must not depend on that scene's subscriptions staying live.
@@ -2008,11 +2044,9 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
     @objc private func didWake(_ notification: Notification) {
         RepositoryStore.setApplicationActiveForAllStores(false)
         RepositoryStore.setApplicationActiveForAllStores(NSApp.isActive)
+        store?.refreshRecentRepositoryStates()
     }
-    @objc private func windowBecameKey(_ notification: Notification) {
-        RepositoryStore.checkRemoteUpdatesForActivePanel()
-    }
-    deinit { refreshTimer?.invalidate(); pollingTask?.cancel(); NSWorkspace.shared.notificationCenter.removeObserver(self); NotificationCenter.default.removeObserver(self) }
+    deinit { refreshTimer?.invalidate(); pollingTask?.cancel(); NSWorkspace.shared.notificationCenter.removeObserver(self) }
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate(); pollingTask?.cancel()
         store?.stopBackgroundRepositorySync(); store?.flushSession()

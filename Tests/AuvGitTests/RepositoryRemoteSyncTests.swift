@@ -151,7 +151,7 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         XCTAssertEqual(store.remoteNames, ["upstream"])
     }
 
-    func testSlowRemoteCannotHideAlreadyKnownIncomingUpdatesInLaterProjects() async throws {
+    func testSlowRemotePublishesKnownUpdatesFirstAndFinishesWhenAppLosesFocus() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -168,12 +168,13 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         _ = try await GitProcess.run(at: producer, arguments: ["push", "origin", "HEAD"])
         _ = try await GitProcess.run(at: ready, arguments: ["fetch", "origin"])
         let wrapper = root.appendingPathComponent("test-git"), started = root.appendingPathComponent("started")
+        let resume = root.appendingPathComponent("resume")
         try """
         #!/bin/sh
         for arg in "$@"; do
-            if [ "$arg" = "ls-remote" ]; then
+            if [ "$arg" = "ls-remote" ] && [ "${PWD##*/}" = slow ]; then
                 touch '\(started.path)'
-                sleep 30
+                while [ ! -f '\(resume.path)' ]; do sleep 0.02; done
             fi
         done
         exec /usr/bin/git "$@"
@@ -189,11 +190,21 @@ final class RepositoryRemoteSyncTests: XCTestCase {
         let deadline = Date().addingTimeInterval(3)
         while !FileManager.default.fileExists(atPath: started.path), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: started.path))
+        XCTAssertEqual(store.sidebarState.checkingRemotePath, slow.path)
         XCTAssertEqual(store.sidebarState.syncStates[ready.path]?.behind, 1,
             "A project with known incoming commits must appear before any slow remote check completes")
         store.setApplicationActive(false)
+        try Data().write(to: resume)
+        let completed = Date().addingTimeInterval(5)
+        while store.sidebarState.remoteChecks[ready.path] == nil, Date() < completed {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         await store.cancelBackgroundRepositorySync()
-        XCTAssertEqual(store.sidebarState.syncStates[ready.path]?.behind, 1, "Switching apps must retain the known sidebar state")
+        XCTAssertEqual(store.sidebarState.syncStates[slow.path]?.behind, 1, "Fetch must update the sidebar even after losing focus")
+        XCTAssertEqual(store.sidebarState.syncStates[ready.path]?.behind, 1)
+        XCTAssertEqual(store.sidebarState.remoteChecks[slow.path]?.succeeded, true)
+        XCTAssertEqual(store.sidebarState.remoteChecks[ready.path]?.succeeded, true, "An unchanged remote still shows that it was checked")
+        XCTAssertNil(store.sidebarState.checkingRemotePath)
     }
 
     func testNewProjectFetchesImmediatelyWithBackgroundRefreshDisabled() async throws {

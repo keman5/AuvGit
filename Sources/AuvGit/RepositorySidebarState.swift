@@ -20,6 +20,13 @@ final class RepositorySidebarState: ObservableObject {
     private var ordinaryPaths: Set<String>
     @Published private(set) var changeCounts: [String: Int] = [:]
     @Published private(set) var syncStates: [String: RepositorySyncState] = [:]
+    @Published var checkingRemotePath: String?
+    @Published private(set) var remoteChecks: [String: RemoteCheck] = [:]
+
+    struct RemoteCheck {
+        let date: Date
+        let succeeded: Bool
+    }
 
     init(defaults: UserDefaults = .standard, persistsRecents: Bool) {
         self.defaults = defaults
@@ -44,12 +51,14 @@ final class RepositorySidebarState: ObservableObject {
 
     func removeRecentPath(_ path: String) {
         if recentPaths.contains(path) { recentPaths.removeAll { $0 == path } }
+        remoteChecks.removeValue(forKey: path)
         markInitialized(path)
         saveRecents()
     }
 
     func clearRecents() {
         recentPaths = []
+        remoteChecks = [:]
         ordinaryPaths = []
         defaults.removeObject(forKey: Self.recentKey)
         defaults.removeObject(forKey: Self.ordinaryKey)
@@ -81,5 +90,9 @@ final class RepositorySidebarState: ObservableObject {
     func updateSyncState(_ state: RepositorySyncState, path: String) {
         guard syncStates[path] != state else { return }
         syncStates[path] = state
+    }
+
+    func recordRemoteCheck(path: String, date: Date, succeeded: Bool) {
+        remoteChecks[path] = RemoteCheck(date: date, succeeded: succeeded)
     }
 }

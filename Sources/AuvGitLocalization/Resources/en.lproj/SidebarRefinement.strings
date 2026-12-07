@@ -42,3 +42,6 @@
 "Initialize Git repository?" = "Initialize Git repository?";
 "Initialize Git" = "Initialize Git";
 "Initialize existing folder message" = "The folder is in the project list. Initialize an empty Git repository here?\n\n%@";
+"Checking remote" = "Checking remote";
+"Remote checked at %@" = "Remote checked at %@";
+"Remote check failed at %@" = "Remote check failed at %@";

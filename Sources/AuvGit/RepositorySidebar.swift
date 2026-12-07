@@ -65,6 +65,22 @@ private struct RepositoryRowIcon: View {
     }
 }
 
+private struct RepositoryRowLoadingIndicator: View {
+    @Environment(\.repositoryRowSelected) private var selected
+    var label: String? = nil
+
+    var body: some View {
+        let indicator = ProgressView()
+            .controlSize(.mini)
+            .tint(selected ? Color.white : Color.secondary)
+        if let label {
+            indicator.help(label).accessibilityLabel(label)
+        } else {
+            indicator
+        }
+    }
+}
+
 private struct RepositoryRowButtonStyle: ButtonStyle {
     var selected: Bool
     var allowsSelection: Bool
@@ -249,7 +265,10 @@ struct RepositorySidebar: View {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if store.workspaceProjects?.isBusy(path: path) == true {
-                    ProgressView().controlSize(.mini)
+                    RepositoryRowLoadingIndicator()
+                } else if sidebarState.checkingRemotePath == path {
+                    let checking = sidebarRefinementText("Checking remote")
+                    RepositoryRowLoadingIndicator(label: checking)
                 }
                 if hasPull {
                     syncBadge("↓", count: behind, help: sidebarRefinementText("pull", behind))

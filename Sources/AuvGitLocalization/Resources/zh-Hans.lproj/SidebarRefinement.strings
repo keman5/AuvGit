@@ -42,3 +42,6 @@
 "Initialize Git repository?" = "初始化 Git 仓库？";
 "Initialize Git" = "初始化 Git";
 "Initialize existing folder message" = "此文件夹已加入项目列表。要在这里初始化一个空的 Git 仓库吗？\n\n%@";
+"Checking remote" = "正在检查远端";
+"Remote checked at %@" = "上次检查远端 %@";
+"Remote check failed at %@" = "远端检查于 %@ 失败";
