@@ -122,7 +122,7 @@ struct NativeBranchTable: NSViewRepresentable {
         weak var coordinator: Coordinator?
         override func menu(for event: NSEvent) -> NSMenu? { coordinator?.menu(row: row(at: convert(event.locationInWindow, from: nil))) }
         override func keyDown(with event: NSEvent) {
-            guard window?.attachedSheet == nil else { super.keyDown(with: event); return }
+            guard window?.hasActiveSheet != true else { super.keyDown(with: event); return }
             if selectedRowIndexes.count > 1, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
                event.charactersIgnoringModifiers?.lowercased() == "c" {
                 coordinator?.copySelectedNames(); return

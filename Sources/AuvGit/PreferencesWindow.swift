@@ -35,7 +35,7 @@ func preferencesDate(_ date: Date, style: String? = nil) -> String {
 
 struct PreferencesWindow: View {
     @ObservedObject var store: RepositoryStore
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var selected = "General"
     @State private var query = ""
     @State private var clearAction: String?

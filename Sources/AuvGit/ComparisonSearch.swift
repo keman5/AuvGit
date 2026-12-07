@@ -89,7 +89,7 @@ enum ComparisonSearch {
 
 struct ComparisonSearchPopover: View {
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @Binding var options: ComparisonSearchOptions
     @Binding var replacement: String
     let matchCount: Int

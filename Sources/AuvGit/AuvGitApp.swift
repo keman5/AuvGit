@@ -13,7 +13,7 @@ struct AuvGitApp: App {
     @AppStorage(L10n.preferenceKey) private var languageCode = AppLanguage.system.rawValue
     @StateObject private var shortcuts = KeyboardShortcuts.shared
     private var workspaceActive: Bool {
-        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return false }
+        guard let window = NSApp.keyWindow, !window.hasActiveSheet else { return false }
         return window.contentView.map { containsWorkspaceRegion($0) } ?? false
     }
     private func containsWorkspaceRegion(_ view: NSView) -> Bool {

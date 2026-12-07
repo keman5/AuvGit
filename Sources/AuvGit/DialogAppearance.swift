@@ -34,6 +34,33 @@ struct DialogButton: View {
     }
 }
 
+private struct AuvGitDismissKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var auvGitDismiss: (() -> Void)? {
+        get { self[AuvGitDismissKey.self] }
+        set { self[AuvGitDismissKey.self] = newValue }
+    }
+}
+
+@propertyWrapper
+struct SheetDismiss: DynamicProperty {
+    @Environment(\.auvGitDismiss) private var sheetDismiss
+    @Environment(\.dismiss) private var systemDismiss
+    var wrappedValue: () -> Void {
+        { (sheetDismiss ?? { systemDismiss() })() }
+    }
+}
+
+extension NSWindow {
+    @MainActor
+    var hasActiveSheet: Bool {
+        attachedSheet != nil || DialogAppearance.hasPresentedSheet(in: self)
+    }
+}
+
 extension View {
     func auvGitPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
                                       @ViewBuilder content: @escaping () -> Content) -> some View {
@@ -45,31 +72,30 @@ extension View {
     }
     func auvGitSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
                                     @ViewBuilder content: @escaping () -> Content) -> some View {
-        sheet(isPresented: isPresented, onDismiss: onDismiss) {
-            content().nativeFocusRoot().environment(\.isEnabled, true)
-                .background(AuvGitStyle.chrome)
-                .background(DialogFrameStyle(forceClose: { isPresented.wrappedValue = false }))
-                .presentationCornerRadius(AuvGitStyle.windowCornerRadius)
-        }
-        // animationBehavior only affects AppKit's window ordering. Disable the
-        // SwiftUI sheet transition too, before it starts the native modal sheet.
-        .transaction(value: isPresented.wrappedValue) {
-            $0.animation = nil
-            $0.disablesAnimations = true
-        }
+        background(
+            DialogSheetAnchor(
+                itemID: isPresented.wrappedValue ? AnyHashable(true) : nil,
+                focusesOnPresentation: false,
+                onDismiss: onDismiss,
+                forceClose: { isPresented.wrappedValue = false },
+                makeContent: { AnyView(content()) }
+            )
+        )
     }
     func auvGitSheet<Item: Identifiable, Content: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil, focusesOnPresentation: Bool = false,
                                                        @ViewBuilder content: @escaping (Item) -> Content) -> some View {
-        sheet(item: item, onDismiss: onDismiss) { value in
-            content(value).nativeFocusRoot(focusesOnPresentation: focusesOnPresentation).environment(\.isEnabled, true)
-                .background(AuvGitStyle.chrome)
-                .background(DialogFrameStyle(forceClose: { item.wrappedValue = nil }))
-                .presentationCornerRadius(AuvGitStyle.windowCornerRadius)
-        }
-        .transaction(value: item.wrappedValue?.id) {
-            $0.animation = nil
-            $0.disablesAnimations = true
-        }
+        background(
+            DialogSheetAnchor(
+                itemID: item.wrappedValue.map { AnyHashable($0.id) },
+                focusesOnPresentation: focusesOnPresentation,
+                onDismiss: onDismiss,
+                forceClose: { item.wrappedValue = nil },
+                makeContent: {
+                    if let value = item.wrappedValue { AnyView(content(value)) }
+                    else { AnyView(EmptyView()) }
+                }
+            )
+        )
     }
     func auvGitAlert<Message: View>(_ title: String, isPresented: Binding<Bool>,
                                     @AuvGitAlertActions actions: @escaping () -> [AuvGitAlertButton],
@@ -154,10 +180,42 @@ private struct AuvGitAlertView<Message: View>: View {
 
 @MainActor
 enum DialogAppearance {
-    private static var sheetShells: [ObjectIdentifier: DialogSheetShell] = [:]
+    private static var presentedSheets: [ObjectIdentifier: [DialogPanel]] = [:]
 
     static func visibleWindow(for sheet: NSWindow) -> NSWindow {
-        sheetShells[ObjectIdentifier(sheet)]?.panel ?? sheet
+        sheet
+    }
+
+    static func activeSheet(in window: NSWindow) -> NSWindow? {
+        window.attachedSheet ?? presentedSheets[ObjectIdentifier(window)]?.last
+    }
+
+    static func hasPresentedSheet(in window: NSWindow) -> Bool {
+        presentedSheets[ObjectIdentifier(window)]?.isEmpty == false
+    }
+
+    static func endActiveSheet(in window: NSWindow) {
+        if let sheet = window.attachedSheet {
+            window.endSheet(sheet)
+        } else if let panel = presentedSheets[ObjectIdentifier(window)]?.last {
+            panel.forceClose?()
+        }
+    }
+
+    fileprivate static func registerPresentedSheet(_ panel: DialogPanel, for parent: NSWindow) {
+        let key = ObjectIdentifier(parent)
+        var list = presentedSheets[key] ?? []
+        if !list.contains(where: { $0 === panel }) { list.append(panel) }
+        presentedSheets[key] = list
+    }
+
+    fileprivate static func unregisterPresentedSheet(_ panel: DialogPanel, for parent: NSWindow?) {
+        guard let parent else { return }
+        let key = ObjectIdentifier(parent)
+        guard var list = presentedSheets[key] else { return }
+        list.removeAll { $0 === panel }
+        if list.isEmpty { presentedSheets.removeValue(forKey: key) }
+        else { presentedSheets[key] = list }
     }
 
     static func boundedFrame(_ frame: NSRect, visibleFrame: NSRect) -> NSRect {
@@ -169,14 +227,20 @@ enum DialogAppearance {
                       width: size.width, height: size.height)
     }
 
+    static func centeredSheetFrame(size: NSSize, relativeTo parent: NSWindow) -> NSRect {
+        let screen = parent.screen?.visibleFrame ?? parent.frame
+        let clamped = boundedFrame(NSRect(origin: .zero, size: size), visibleFrame: screen).size
+        let origin = NSPoint(x: parent.frame.midX - clamped.width / 2,
+                             y: parent.frame.midY - clamped.height / 2)
+        return boundedFrame(NSRect(origin: origin, size: clamped), visibleFrame: screen)
+    }
+
     static func fileListSummary(_ paths: [String]) -> String {
         paths.count > 20 ? interactionText("File Count Summary", paths.count) : paths.joined(separator: "\n")
     }
 
     static func prepareSheet(_ window: NSWindow) {
         guard !(window is DialogPanel) else { return }
-        // Hide the native modal frame before its first display, not one main
-        // queue turn later when the borderless shell takes over.
         window.alphaValue = 0
         window.animationBehavior = .none
     }
@@ -188,20 +252,14 @@ enum DialogAppearance {
     }
 
     static func dismissSheet(in window: NSWindow?) {
-        guard let window else { return }
-        sheetShells.values.first { $0.panel === window }?.forceClose?()
+        guard let panel = window as? DialogPanel else { return }
+        panel.forceClose?()
     }
 
     static func style(_ window: NSWindow, forceClose: (() -> Void)? = nil) {
-        if window.sheetParent != nil, !(window is DialogPanel) {
-            let key = ObjectIdentifier(window)
-            if sheetShells[key] == nil {
-                sheetShells[key] = DialogSheetShell(original: window) { sheetShells.removeValue(forKey: key) }
-            }
-            if let forceClose { sheetShells[key]?.forceClose = forceClose }
-            return
+        if let panel = window as? DialogPanel, let forceClose {
+            panel.forceClose = forceClose
         }
-        if let forceClose { sheetShells.values.first { $0.panel === window }?.forceClose = forceClose }
         if !(window is DialogPanel) {
             window.styleMask.insert([.titled, .fullSizeContentView])
             window.titleVisibility = .hidden
@@ -209,10 +267,12 @@ enum DialogAppearance {
             for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(button)?.isHidden = true
             }
+            if window.sheetParent != nil, !NativeFocusAppearance.hasExplicitFocus(in: window) {
+                window.makeFirstResponder(window)
+            }
         }
         WindowFrameAppearance.clip(window)
         configureDefaultButton(in: window)
-        sheetShells.values.first { $0.panel === window }?.updateContentSize()
     }
 
     /// A default action is independent of the editor's first responder.
@@ -243,6 +303,7 @@ enum DialogAppearance {
         let cancel = compareText("Cancel")
         let window = DialogPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         let dismiss = { NSApp.stopModal(withCode: .alertThirdButtonReturn) }
         window.dismissAction = dismiss
         let buttons = [AuvGitAlertButton(save) { NSApp.stopModal(withCode: .alertFirstButtonReturn) },
@@ -262,6 +323,7 @@ enum DialogAppearance {
 
 private final class DialogPanel: NSPanel {
     var dismissAction: (() -> Void)?
+    var forceClose: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) {
         if let dismissAction { dismissAction() }
@@ -269,7 +331,7 @@ private final class DialogPanel: NSPanel {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-           attachedSheet == nil, let dismissAction {
+           !hasActiveSheet, let dismissAction {
             dismissAction()
             return true
         }
@@ -277,140 +339,193 @@ private final class DialogPanel: NSPanel {
     }
 }
 
-/// Keep SwiftUI's native sheet as the binding/dismiss anchor while presenting
-/// its existing content in the same key-capable rounded frame as the app.
-@MainActor
-private final class DialogSheetShell {
-    let panel: DialogPanel
-    private weak var original: NSWindow?
-    private var observers: [NSObjectProtocol] = []
-    private let closed: () -> Void
-    var forceClose: (() -> Void)?
-
-    init(original: NSWindow, closed: @escaping () -> Void) {
-        self.original = original
-        self.closed = closed
-        let visibleFrame = original.sheetParent?.screen?.visibleFrame ?? original.screen?.visibleFrame ?? original.frame
-        panel = DialogPanel(contentRect: DialogAppearance.boundedFrame(original.frame, visibleFrame: visibleFrame),
-                            styleMask: [.borderless], backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .none
-        panel.hasShadow = true
-        panel.dismissAction = { [weak self] in
-            guard let self else { return }
-            // Preserve cancellation cleanup, then close even when an operation
-            // blocks SwiftUI's interactive dismissal or only cancels its task.
-            @MainActor func cancelButton(in view: NSView) -> KeyViewProxy.Button? {
-                guard !view.isHiddenOrHasHiddenAncestor else { return nil }
-                if let button = view as? KeyViewProxy.Button, button.declaredKeyEquivalent == "\u{1b}" { return button }
-                return view.subviews.lazy.compactMap(cancelButton).first
-            }
-            if let content = self.panel.contentView, let cancel = cancelButton(in: content) { cancel.invoke(nil) }
-            else { self.forceClose?() }
-        }
-        let content = original.contentView
-        let preserveFocus = NativeFocusAppearance.hasExplicitFocus(in: original)
-        let keyboardFocus = NativeFocusAppearance.isVisible(in: original)
-        let responder = original.firstResponder as? NSView
-        let editor = responder as? NSTextView
-        let editingControl = editor?.delegate as? NSView
-        let selection = editor?.selectedRange()
-        original.contentView = NSView(frame: content?.frame ?? .zero)
-        panel.contentView = content
-        WindowFrameAppearance.clip(panel)
-        original.alphaValue = 0
-        original.addChildWindow(panel, ordered: .above)
-        panel.makeKeyAndOrderFront(nil)
-        if preserveFocus, let target = editingControl ?? responder, target.window === panel {
-            let appearance = NativeFocusAppearance.forWindow(panel)
-            if keyboardFocus { appearance.beginNavigation() }
-            else { appearance.preserveExplicitFocus() }
-            panel.makeFirstResponder(target)
-            if let selection, let editor = panel.firstResponder as? NSTextView { editor.setSelectedRange(selection) }
-        } else {
-            // AppKit may have automatically selected a control in the native
-            // sheet. Rehosting must not turn that into an explicit focus request.
-            panel.makeFirstResponder(panel)
-        }
-        DialogAppearance.configureDefaultButton(in: panel)
-        let center = NotificationCenter.default
-        for source in [original, original.sheetParent].compactMap({ $0 }) {
-            observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: source, queue: .main) { [weak self] _ in
-                // Sheet presentation can restore either the hidden sheet or
-                // its parent as key. Wait until AppKit finishes that transition.
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.panel.isVisible, let original = self.original,
-                          original.sheetParent?.attachedSheet === original,
-                          NSApp.keyWindow === original || NSApp.keyWindow === original.sheetParent else { return }
-                    self.panel.makeKey()
-                }
-            })
-        }
-        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
-            observers.append(center.addObserver(forName: name, object: original, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncFrame() }
-            })
-        }
-        observers.append(center.addObserver(forName: NSWindow.didEndSheetNotification, object: original.sheetParent, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish() }
-        })
-        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: original, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish() }
-        })
-    }
-
-    func updateContentSize() {
-        guard let original, let content = panel.contentView else { return }
-        let desired = content.fittingSize
-        let screen = original.sheetParent?.screen?.visibleFrame ?? panel.screen?.visibleFrame ?? original.frame
-        let size = DialogAppearance.boundedFrame(NSRect(origin: original.frame.origin, size: desired), visibleFrame: screen).size
-        guard desired.width > 0, desired.height > 0,
-              abs(size.width - panel.contentLayoutRect.width) > 0.5 || abs(size.height - panel.contentLayoutRect.height) > 0.5 else { return }
-        original.setContentSize(size)
-        syncFrame()
-    }
-
-    private func syncFrame() {
-        guard let original else { return }
-        let screen = original.sheetParent?.screen?.visibleFrame ?? panel.screen?.visibleFrame ?? original.frame
-        panel.setFrame(DialogAppearance.boundedFrame(original.frame, visibleFrame: screen), display: true)
-    }
-    private func finish() {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
-        original?.removeChildWindow(panel)
-        if let original {
-            let content = panel.contentView
-            panel.contentView = NSView()
-            original.contentView = content
-            original.alphaValue = 1
-        }
-        panel.orderOut(nil)
-        panel.close()
-        closed()
+private final class DialogHostingView: NSHostingView<AnyView> {
+    var onLayout: (() -> Void)?
+    override func layout() {
+        super.layout()
+        onLayout?()
     }
 }
 
-struct DialogFrameStyle: NSViewRepresentable {
-    var forceClose: (() -> Void)? = nil
-    func makeNSView(context: Context) -> FrameView { FrameView() }
-    func updateNSView(_ view: FrameView, context: Context) { view.forceClose = forceClose; view.scheduleStyle() }
-    final class FrameView: NSView {
+private struct DialogSheetAnchor: NSViewRepresentable {
+    let itemID: AnyHashable?
+    let focusesOnPresentation: Bool
+    let onDismiss: (() -> Void)?
+    let forceClose: () -> Void
+    let makeContent: () -> AnyView
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        update(view)
+    }
+
+    private func update(_ view: AnchorView) {
+        view.itemID = itemID
+        view.focusesOnPresentation = focusesOnPresentation
+        view.onDismiss = onDismiss
+        view.forceClose = forceClose
+        view.makeContent = makeContent
+        view.syncPresentation()
+    }
+
+    @MainActor
+    final class AnchorView: NSView {
+        var itemID: AnyHashable?
+        var focusesOnPresentation = false
+        var onDismiss: (() -> Void)?
         var forceClose: (() -> Void)?
-        private var scheduled = false
+        var makeContent: (() -> AnyView)?
+
+        private var presentedItemID: AnyHashable?
+        private var panel: DialogPanel?
+        private var hostingView: DialogHostingView?
+        private weak var parentWindow: NSWindow?
+        private var eventMonitor: Any?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== parentWindow, panel != nil {
+                dismissPanel(notifyOnDismiss: false)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { DialogAppearance.prepareSheet(window) }
-            scheduleStyle()
+            syncPresentation()
         }
-        func scheduleStyle() {
-            guard !scheduled else { return }
-            scheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.scheduled = false
-                if let window = self.window { DialogAppearance.style(window, forceClose: self.forceClose) }
+
+        func syncPresentation() {
+            guard let itemID else {
+                if panel != nil { dismissPanel(notifyOnDismiss: true) }
+                return
             }
+            if let panel {
+                if presentedItemID != itemID {
+                    dismissPanel(notifyOnDismiss: false)
+                } else {
+                    hostingView?.rootView = wrappedContent()
+                    updateContentSize()
+                    DialogAppearance.configureDefaultButton(in: panel)
+                    return
+                }
+            }
+            guard let window else { return }
+            present(in: window, itemID: itemID)
+        }
+
+        private func wrappedContent() -> AnyView {
+            let dismissAction: () -> Void = { [weak self] in self?.forceClose?() }
+            let body = makeContent?() ?? AnyView(EmptyView())
+            return AnyView(
+                body
+                    .environment(\.auvGitDismiss, dismissAction)
+                    .nativeFocusRoot(focusesOnPresentation: focusesOnPresentation)
+                    .environment(\.isEnabled, true)
+                    .background(AuvGitStyle.chrome)
+            )
+        }
+
+        private func present(in parent: NSWindow, itemID: AnyHashable) {
+            let host = DialogHostingView(rootView: wrappedContent())
+            host.onLayout = { [weak self] in self?.updateContentSize() }
+
+            let desired = host.fittingSize
+            let targetSize = NSSize(width: max(1, desired.width), height: max(1, desired.height))
+            let targetFrame = DialogAppearance.centeredSheetFrame(size: targetSize, relativeTo: parent)
+
+            let dialog = DialogPanel(contentRect: targetFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+            dialog.isReleasedWhenClosed = false
+            dialog.animationBehavior = .none
+            dialog.hasShadow = true
+            dialog.forceClose = { [weak self] in self?.forceClose?() }
+            dialog.dismissAction = { [weak self] in
+                guard let self, let dialog = self.panel else { return }
+                @MainActor func cancelButton(in view: NSView) -> KeyViewProxy.Button? {
+                    guard !view.isHiddenOrHasHiddenAncestor else { return nil }
+                    if let button = view as? KeyViewProxy.Button, button.declaredKeyEquivalent == "\u{1b}" { return button }
+                    return view.subviews.lazy.compactMap(cancelButton).first
+                }
+                if let content = dialog.contentView, let cancel = cancelButton(in: content) {
+                    cancel.invoke(nil)
+                } else {
+                    self.forceClose?()
+                }
+            }
+            dialog.contentView = host
+            WindowFrameAppearance.clip(dialog)
+
+            self.panel = dialog
+            self.hostingView = host
+            self.parentWindow = parent
+            self.presentedItemID = itemID
+
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
+                guard let self, let parent = self.parentWindow, let dialog = self.panel, dialog.isVisible else { return event }
+                if event.window === parent {
+                    if event.type != .scrollWheel { dialog.makeKey() }
+                    return nil
+                }
+                return event
+            }
+
+            DialogAppearance.registerPresentedSheet(dialog, for: parent)
+            parent.addChildWindow(dialog, ordered: .above)
+            dialog.makeKeyAndOrderFront(nil)
+            if !focusesOnPresentation {
+                dialog.makeFirstResponder(dialog)
+            }
+            DialogAppearance.configureDefaultButton(in: dialog)
+
+            let center = NotificationCenter.default
+            observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: parent, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let dialog = self.panel, dialog.isVisible, !dialog.hasActiveSheet else { return }
+                    dialog.makeKey()
+                }
+            })
+            observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: parent, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dismissPanel(notifyOnDismiss: false) }
+            })
+        }
+
+        private func updateContentSize() {
+            guard let parent = parentWindow, let dialog = panel, let host = hostingView else { return }
+            let desired = host.fittingSize
+            guard desired.width > 0, desired.height > 0 else { return }
+            let target = DialogAppearance.centeredSheetFrame(size: desired, relativeTo: parent)
+            guard abs(target.width - dialog.frame.width) > 0.5 || abs(target.height - dialog.frame.height) > 0.5 else { return }
+            dialog.setFrame(target, display: true)
+        }
+
+        private func dismissPanel(notifyOnDismiss: Bool) {
+            guard let dialog = panel else { return }
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers.removeAll()
+            if let eventMonitor { NSEvent.removeMonitor(eventMonitor); self.eventMonitor = nil }
+            DialogAppearance.unregisterPresentedSheet(dialog, for: parentWindow)
+            let wasKey = dialog.isKeyWindow || NSApp.keyWindow === dialog
+            parentWindow?.removeChildWindow(dialog)
+            dialog.orderOut(nil)
+            dialog.contentView = nil
+            dialog.close()
+
+            let parent = parentWindow
+            let callback = notifyOnDismiss ? onDismiss : nil
+            self.panel = nil
+            self.hostingView = nil
+            self.parentWindow = nil
+            self.presentedItemID = nil
+
+            if wasKey, let parent, parent.isVisible, NSApp.isActive, !parent.hasActiveSheet {
+                parent.makeKey()
+            }
+            callback?()
         }
     }
 }

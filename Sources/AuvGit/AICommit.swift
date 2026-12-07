@@ -19,7 +19,7 @@ enum AICommitScopeChoice {
 
 struct AICommitScopeSheet: View {
     let generate: (AICommitScope) -> Void
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var scope = AICommitScopeChoice.remembered() ?? .staged
     @State private var remember = true
     var body: some View {
@@ -315,7 +315,7 @@ enum AICommitCLI {
 }
 
 struct AICommitSettingsSheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var configuration = AICommitConfiguration()
     @State private var key = ""
     @State private var error = ""

@@ -6,7 +6,7 @@ func designWorkspaceText(_ key: String) -> String { L10n.text(key, table: "Desig
 
 struct WorkspaceSearchSheet: View {
     @ObservedObject var store: RepositoryStore
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var query = ""
     @State private var selectedResults: Set<String> = []
     private func matches(_ value: String) -> Bool { query.isEmpty || value.localizedCaseInsensitiveContains(query) }

@@ -45,11 +45,11 @@ final class DialogAppearanceTests: XCTestCase {
             let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false
             parent.contentView = NSHostingView(rootView: ResetSheetFixture(model: model, store: store))
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             try await self.activateFixture(parent)
             model.request = HistoryResetRequest(commit: commit, repositoryURL: try XCTUnwrap(store.repositoryURL), advanced: true)
             for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
-            let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let content = try XCTUnwrap(panel.contentView)
             @MainActor func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
             let actions = buttons(content)
@@ -82,7 +82,7 @@ final class DialogAppearanceTests: XCTestCase {
             // soft reset, keeping both staged and unstaged fixture contents.
             model.request = HistoryResetRequest(commit: commit, repositoryURL: try XCTUnwrap(store.repositoryURL), advanced: true)
             for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
-            let resetPanel = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let resetPanel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let resetContent = try XCTUnwrap(resetPanel.contentView)
             let resetActions = buttons(resetContent)
             let soft = try XCTUnwrap(resetActions.first { $0.title == L10n.text("soft", table: "HistoryReset") })
@@ -216,7 +216,7 @@ final class DialogAppearanceTests: XCTestCase {
             window.isReleasedWhenClosed = false
             let host = NSHostingView(rootView: MainWindow(store: store, usesBorderlessToolbar: true).nativeFocusRoot())
             window.contentView = host; window.center()
-            defer { if let sheet = window.attachedSheet { window.endSheet(sheet) }; window.close() }
+            defer { DialogAppearance.endActiveSheet(in: window); window.close() }
             try await self.activateFixture(window)
             host.layoutSubtreeIfNeeded(); window.displayIfNeeded()
             @MainActor func branchCoordinator(in view: NSView) -> NativeBranchTable.Coordinator? {
@@ -228,7 +228,7 @@ final class DialogAppearanceTests: XCTestCase {
             let menu = try XCTUnwrap(coordinator.menu(row: row))
             coordinator.performMenuAction(try XCTUnwrap(menu.items.first))
             for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
-            let sheet = try XCTUnwrap(window.attachedSheet)
+            let sheet = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
             let visible = DialogAppearance.visibleWindow(for: sheet)
             let button = try XCTUnwrap(visible.defaultButtonCell?.controlView as? KeyViewProxy.Button)
             XCTAssertTrue(button.isEnabled)
@@ -278,12 +278,12 @@ final class DialogAppearanceTests: XCTestCase {
             let host = NSHostingView(rootView: PullSheetFixture(model: model))
             let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false; parent.contentView = host
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             try await self.activateFixture(parent)
             model.presented = true
             for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
             try await self.ensureApplicationActive()
-            let visible = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let visible = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let primary = try XCTUnwrap(visible.defaultButtonCell?.controlView as? KeyViewProxy.Button)
             XCTAssertTrue(primary.showsDefaultActionFocus)
             XCTAssertTrue(visible.firstResponder === visible)
@@ -342,7 +342,7 @@ final class DialogAppearanceTests: XCTestCase {
             let host = NSHostingView(rootView: PullSheetFixture(model: model))
             let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false; parent.contentView = host
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             @MainActor func key(_ window: NSWindow, code: UInt16, characters: String, flags: NSEvent.ModifierFlags = []) -> NSEvent {
                 NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
@@ -353,7 +353,7 @@ final class DialogAppearanceTests: XCTestCase {
                 model.presented = true
                 for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
                 try await self.ensureApplicationActive()
-                let visible = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+                let visible = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
                 let primary = try XCTUnwrap(visible.defaultButtonCell?.controlView as? KeyViewProxy.Button)
                 XCTAssertEqual(primary.title, networkText("pull"))
                 XCTAssertTrue(visible.isKeyWindow)
@@ -395,7 +395,7 @@ final class DialogAppearanceTests: XCTestCase {
                 }
                 for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
                 XCTAssertFalse(model.presented)
-                XCTAssertNil(parent.attachedSheet)
+                XCTAssertNil(DialogAppearance.activeSheet(in: parent))
             }
             XCTAssertEqual(model.operations, [.pull])
             XCTAssertEqual(model.cancellations, 2)
@@ -414,7 +414,7 @@ final class DialogAppearanceTests: XCTestCase {
                 window.isReleasedWhenClosed = false
                 window.contentView = borderless ? EightPointFrameView(content: host) : host
                 window.center()
-                defer { if let sheet = window.attachedSheet { window.endSheet(sheet) }; window.close() }
+                defer { DialogAppearance.endActiveSheet(in: window); window.close() }
                 try await self.activateFixture(window)
                 @MainActor func luminance() throws -> CGFloat {
                     let output = URL(fileURLWithPath: "/tmp/auvgit-sheet-dimming-\(borderless ? "shell" : "native").png")
@@ -444,7 +444,7 @@ final class DialogAppearanceTests: XCTestCase {
                 }
                 model.presented = false
                 try await Task.sleep(for: .milliseconds(400))
-                XCTAssertNil(window.attachedSheet)
+                XCTAssertNil(DialogAppearance.activeSheet(in: window))
                 if captures { XCTAssertEqual(try luminance(), baseline, accuracy: 0.03) }
                 model.presented = true
                 try await Task.sleep(for: .milliseconds(75))
@@ -452,12 +452,12 @@ final class DialogAppearanceTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(75))
                 model.presented = true
                 try await Task.sleep(for: .milliseconds(500))
-                let reopened = try XCTUnwrap(window.attachedSheet)
+                let reopened = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
                 XCTAssertTrue(DialogAppearance.visibleWindow(for: reopened).isVisible)
                 if captures { XCTAssertLessThan(try luminance(), baseline - 0.12) }
                 model.presented = false
                 try await Task.sleep(for: .milliseconds(400))
-                XCTAssertNil(window.attachedSheet)
+                XCTAssertNil(DialogAppearance.activeSheet(in: window))
                 if captures { XCTAssertEqual(try luminance(), baseline, accuracy: 0.03) }
             }
         }
@@ -674,16 +674,16 @@ final class DialogAppearanceTests: XCTestCase {
                 styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false
             parent.contentView = NSHostingView(rootView: WorkspaceProjectsView(projects: projects, usesBorderlessToolbar: true))
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             try await self.activateFixture(parent)
             creation.isPresented = true
             try await Task.sleep(for: .milliseconds(500))
-            XCTAssertNotNil(parent.attachedSheet)
+            XCTAssertNotNil(DialogAppearance.activeSheet(in: parent))
             creation.create()
             try await Task.sleep(for: .milliseconds(800))
             XCTAssertTrue(creation.authenticationRequested)
             XCTAssertTrue(creation.isPresented)
-            let sheet = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let sheet = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             @MainActor func fields(_ view: NSView) -> [NSTextField] {
                 (view as? NSTextField).map { [$0] } ?? view.subviews.flatMap(fields)
             }
@@ -706,7 +706,7 @@ final class DialogAppearanceTests: XCTestCase {
             XCTAssertEqual(attempts, 2)
             XCTAssertEqual(supplied?.username, "fixture-user")
             XCTAssertEqual(supplied?.password, "fixture-token")
-            let reopened = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let reopened = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             XCTAssertTrue(creation.authenticationRequested)
             XCTAssertTrue(creation.password.isEmpty)
             let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -716,7 +716,7 @@ final class DialogAppearanceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(500))
             XCTAssertFalse(creation.isPresented)
             XCTAssertFalse(creation.authenticationRequested)
-            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(DialogAppearance.activeSheet(in: parent))
         }
     }
 
@@ -752,7 +752,7 @@ final class DialogAppearanceTests: XCTestCase {
                 styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false
             parent.contentView = NSHostingView(rootView: ClonePromptFixture(store: store, creation: creation))
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             @MainActor func settle() async throws { try await Task.sleep(for: .milliseconds(500)) }
             @MainActor func buttons(_ view: NSView) -> [NSButton] {
                 (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
@@ -768,10 +768,10 @@ final class DialogAppearanceTests: XCTestCase {
             try await self.activateFixture(parent)
             creation.isPresented = true
             try await settle()
-            let form = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let form = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             creation.create()
             try await settle()
-            let replacement = DialogAppearance.visibleWindow(for: try XCTUnwrap(form.attachedSheet))
+            let replacement = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: form)))
             XCTAssertFalse(NativeFocusAppearance.isVisible(in: replacement))
             _ = try action("Move to Trash and Clone Again", in: replacement)
             try escape(replacement)
@@ -781,12 +781,12 @@ final class DialogAppearanceTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: target.appendingPathComponent("keep.txt").path))
             creation.create()
             try await settle()
-            let confirmed = DialogAppearance.visibleWindow(for: try XCTUnwrap(form.attachedSheet))
+            let confirmed = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: form)))
             try action("Move to Trash and Clone Again", in: confirmed).performClick(nil)
             try await settle()
             XCTAssertFalse(creation.isPresented)
             XCTAssertEqual(attempts, 1)
-            let retry = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let retry = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             XCTAssertFalse(NativeFocusAppearance.isVisible(in: retry))
             let retryButton = try action("Retry Clone", in: retry)
             XCTAssertTrue(retryButton.isEnabled, "A background project's failure alert must remain interactive")
@@ -795,7 +795,7 @@ final class DialogAppearanceTests: XCTestCase {
             XCTAssertEqual(attempts, 2)
             XCTAssertFalse(creation.busy)
             XCTAssertNil(creation.prompt)
-            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(DialogAppearance.activeSheet(in: parent))
             XCTAssertNotNil(store.repository)
             XCTAssertEqual(try String(contentsOf: trash.appendingPathComponent("keep.txt")), "keep")
         }
@@ -831,7 +831,7 @@ final class DialogAppearanceTests: XCTestCase {
         window.contentView = host
         window.center()
         window.makeKeyAndOrderFront(nil)
-        defer { if let sheet = window.attachedSheet { window.endSheet(sheet) }; window.close() }
+        defer { DialogAppearance.endActiveSheet(in: window); window.close() }
         try await activateFixture(window)
         model.presented = true
         for _ in 0..<40 {
@@ -839,18 +839,18 @@ final class DialogAppearanceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         try await ensureApplicationActive()
-        let sheet = try XCTUnwrap(window.attachedSheet)
-        XCTAssertTrue(sheet.sheetParent === window)
+        let sheet = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
+        XCTAssertTrue(sheet.parent === window)
         XCTAssertTrue(sheet.canBecomeKey)
         let visible = DialogAppearance.visibleWindow(for: sheet)
-        XCTAssertFalse(visible === sheet)
+        XCTAssertTrue(visible === sheet)
         XCTAssertTrue(visible.canBecomeKey)
         print("REAL_SHEET_KEY active=\(app.isActive) policy=\(app.activationPolicy().rawValue) running=\(app.isRunning) visibleKey=\(visible.isKeyWindow) anchorKey=\(sheet.isKeyWindow) parentKey=\(window.isKeyWindow) appKey=\(String(describing: app.keyWindow)) panel=\(visible)")
         XCTAssertTrue(visible.isKeyWindow)
         XCTAssertFalse(visible.styleMask.contains(.titled))
         XCTAssertEqual(visible.animationBehavior, .none)
         XCTAssertEqual(sheet.animationBehavior, .none)
-        XCTAssertEqual(sheet.alphaValue, 0)
+        XCTAssertEqual(sheet.alphaValue, 1)
         XCTAssertNotNil(visible.defaultButtonCell)
         XCTAssertEqual(model.draft, "Unfinished draft")
 
@@ -908,7 +908,7 @@ final class DialogAppearanceTests: XCTestCase {
             characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
         NSApplication.shared.sendEvent(escape)
         for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertNil(window.attachedSheet)
+        XCTAssertNil(DialogAppearance.activeSheet(in: window))
         XCTAssertFalse(visible.isVisible)
         XCTAssertFalse(model.presented)
         XCTAssertEqual(model.dismissals, 1)
@@ -917,14 +917,14 @@ final class DialogAppearanceTests: XCTestCase {
         model.presented = true
         for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
         try await ensureApplicationActive()
-        let reopenedAnchor = try XCTUnwrap(window.attachedSheet)
+        let reopenedAnchor = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
         let reopened = DialogAppearance.visibleWindow(for: reopenedAnchor)
         XCTAssertFalse(reopened === visible)
         XCTAssertTrue(reopened.isVisible)
         XCTAssertTrue(reopened.isKeyWindow)
         model.presented = false
         for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertNil(window.attachedSheet)
+        XCTAssertNil(DialogAppearance.activeSheet(in: window))
         XCTAssertFalse(reopened.isVisible)
         XCTAssertEqual(model.dismissals, 2)
     }
@@ -982,12 +982,25 @@ final class DialogAppearanceTests: XCTestCase {
             let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
             parent.isReleasedWhenClosed = false
             parent.contentView = NSHostingView(rootView: PullNoticeFixture(model: model))
-            defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+            defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             try await self.activateFixture(parent)
+            let t0 = ContinuousClock.now
             model.notice = PullResultNotice(error: GitError("Local conflicts: shared.txt. Changes retained in stash."))
-            for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
+            var visibleAt: Duration?
+            for _ in 0..<200 {
+                try await Task.sleep(for: .milliseconds(2))
+                if let sheet = DialogAppearance.activeSheet(in: parent) {
+                    let vis = DialogAppearance.visibleWindow(for: sheet)
+                    if visibleAt == nil, vis.isVisible {
+                        visibleAt = t0.duration(to: .now)
+                        break
+                    }
+                }
+            }
+            let elapsed = try XCTUnwrap(visibleAt)
+            XCTAssertLessThan(elapsed, .milliseconds(100), "Alert sheet must become visible within 100ms")
             try await self.ensureApplicationActive()
-            let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             XCTAssertFalse(panel.firstResponder is NSControl)
             XCTAssertFalse(NativeFocusAppearance.isVisible(in: panel))
             func closeButton(in view: NSView) -> NSButton? {
@@ -999,16 +1012,16 @@ final class DialogAppearanceTests: XCTestCase {
             button.performClick(nil)
             for _ in 0..<30 { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertNil(model.notice)
-            XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(DialogAppearance.activeSheet(in: parent))
             model.notice = PullResultNotice(error: GitError("Local changes retained."))
             for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
-            let reopened = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+            let reopened = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: reopened.windowNumber, context: nil,
                 characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
             app.sendEvent(escape)
             for _ in 0..<30 { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertNil(model.notice); XCTAssertNil(parent.attachedSheet)
+            XCTAssertNil(model.notice); XCTAssertNil(DialogAppearance.activeSheet(in: parent))
         }
     }
 
@@ -1037,11 +1050,11 @@ final class DialogAppearanceTests: XCTestCase {
                 let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
                 parent.isReleasedWhenClosed = false
                 parent.contentView = NSHostingView(rootView: BusySheetFixture(model: model, showsCancel: mode != 2))
-                defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+                defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
                 try await self.activateFixture(parent)
                 model.presented = true
                 for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
-                let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+                let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
                 XCTAssertFalse(panel.firstResponder is NSControl)
                 func buttons(in view: NSView) -> [NSButton] {
                     if let button = view as? NSButton { return [button] }
@@ -1061,7 +1074,7 @@ final class DialogAppearanceTests: XCTestCase {
                 }
                 for _ in 0..<30 { try await Task.sleep(for: .milliseconds(10)) }
                 XCTAssertFalse(model.presented)
-                XCTAssertNil(parent.attachedSheet)
+                XCTAssertNil(DialogAppearance.activeSheet(in: parent))
                 XCTAssertEqual(model.confirmations, 0)
                 XCTAssertEqual(model.dismissals, mode == 2 ? 1 : 11)
             }
@@ -1079,14 +1092,14 @@ final class DialogAppearanceTests: XCTestCase {
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
         window.center(); window.makeKeyAndOrderFront(nil)
-        defer { if let sheet = window.attachedSheet { window.endSheet(sheet) }; window.close() }
+        defer { DialogAppearance.endActiveSheet(in: window); window.close() }
         for lines in [1, 81, 1000] {
             try await activateFixture(window)
             model.lineCount = lines
             model.presented = true
             for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
             try await ensureApplicationActive()
-            let anchor = try XCTUnwrap(window.attachedSheet)
+            let anchor = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
             let visible = DialogAppearance.visibleWindow(for: anchor)
             let content = try XCTUnwrap(visible.contentView)
             XCTAssertLessThan(visible.frame.height, lines == 1 ? 200 : 520)
@@ -1110,7 +1123,7 @@ final class DialogAppearanceTests: XCTestCase {
                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
             app.sendEvent(enter)
             for _ in 0..<30 { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertNil(window.attachedSheet)
+            XCTAssertNil(DialogAppearance.activeSheet(in: window))
             XCTAssertFalse(visible.isVisible)
         }
         XCTAssertEqual(model.confirmations, 3)
@@ -1169,12 +1182,12 @@ final class DialogAppearanceTests: XCTestCase {
                 parent.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 parent.contentView = NSHostingView(rootView: ForcePushSheetFixture(model: model, preview: value)
                     .environment(\.colorScheme, dark ? .dark : .light))
-                defer { if let sheet = parent.attachedSheet { parent.endSheet(sheet) }; parent.close() }
+                defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
                 try await self.activateFixture(parent)
                 model.presented = true
                 for _ in 0..<40 { try await Task.sleep(for: .milliseconds(10)) }
                 try await self.ensureApplicationActive()
-                let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+                let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
                 let content = try XCTUnwrap(panel.contentView)
                 func buttons(_ view: NSView) -> [KeyViewProxy.Button] {
                     (view as? KeyViewProxy.Button).map { [$0] } ?? view.subviews.flatMap(buttons)
@@ -1239,16 +1252,6 @@ final class DialogAppearanceTests: XCTestCase {
                 XCTAssertEqual(model.confirmations, 0, "Checking default focus must never force-push")
             }
         }
-    }
-
-    func testNativeFrameIsHiddenBeforeShellInstallation() {
-        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 180),
-                             styleMask: [.titled, .docModalWindow], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        window.contentView = DialogFrameStyle.FrameView()
-        XCTAssertEqual(window.alphaValue, 0)
-        XCTAssertEqual(window.animationBehavior, .none)
     }
 
 }

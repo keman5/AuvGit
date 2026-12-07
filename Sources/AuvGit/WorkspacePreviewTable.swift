@@ -101,7 +101,7 @@ class WorkspacePreviewTable: NSTableView, QLPreviewPanelDataSource, QLPreviewPan
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 49,
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-           window?.attachedSheet == nil {
+           window?.hasActiveSheet != true {
             togglePreview()
             return
         }

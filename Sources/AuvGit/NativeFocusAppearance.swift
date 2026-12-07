@@ -96,7 +96,7 @@ final class NativeFocusAppearance: ObservableObject {
 
     @discardableResult
     func handle(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, window.attachedSheet == nil else { return false }
+        guard let window, event.window === window, !window.hasActiveSheet else { return false }
         hasInteracted = true
         contextRowFocus.handle(event, in: window)
         if event.type != .keyDown { restoresKeyboardFocus = false; setVisible(false); return false }
@@ -145,7 +145,7 @@ final class NativeFocusAppearance: ObservableObject {
             setVisible(false)
             let responder = window.firstResponder
             DispatchQueue.main.async { [weak window, weak responder] in
-                guard let window, let responder, window.attachedSheet == nil,
+                guard let window, let responder, !window.hasActiveSheet,
                       window.firstResponder === responder else { return }
                 window.makeFirstResponder(window)
             }
@@ -161,7 +161,7 @@ final class NativeFocusAppearance: ObservableObject {
     func preserveExplicitFocus() { hasInteracted = true }
 
     private func clearInitialFocus() {
-        guard !hasInteracted, let window, window.attachedSheet == nil,
+        guard !hasInteracted, let window, !window.hasActiveSheet,
               !(window.childWindows ?? []).contains(where: { $0.isVisible && $0.isKeyWindow }) else { return }
         window.initialFirstResponder = nil
         window.makeFirstResponder(window)

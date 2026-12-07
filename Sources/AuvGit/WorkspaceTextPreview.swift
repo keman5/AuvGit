@@ -132,7 +132,7 @@ final class WorkspaceTextPreviewWindow: NSWindow {
     var saveDocument: (() -> Void)?
     var isEditingContent: Bool { firstResponder === editor }
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, attachedSheet == nil {
+        if event.type == .keyDown, !hasActiveSheet {
             let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
             if event.keyCode == 53, modifiers.isEmpty { performClose(nil); return }
             if event.keyCode == 49, modifiers.isEmpty, !isEditingContent { performClose(nil); return }
@@ -145,7 +145,7 @@ final class WorkspaceTextPreviewWindow: NSWindow {
         super.sendEvent(event)
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if attachedSheet == nil, event.charactersIgnoringModifiers?.lowercased() == "s",
+        if !hasActiveSheet, event.charactersIgnoringModifiers?.lowercased() == "s",
            event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
             saveDocument?()
             return true

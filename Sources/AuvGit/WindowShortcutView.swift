@@ -31,7 +31,7 @@ class WindowShortcutView: NSView {
     func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? { event }
 
     final var shortcutWindow: NSWindow? {
-        guard let window, window.attachedSheet == nil, !isHiddenOrHasHiddenAncestor else { return nil }
+        guard let window, !window.hasActiveSheet, !isHiddenOrHasHiddenAncestor else { return nil }
         return window
     }
 

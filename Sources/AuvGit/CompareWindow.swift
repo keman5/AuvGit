@@ -46,7 +46,7 @@ private final class FileCompareWindow: NSWindow {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "z",
               modifiers.contains(.command), !modifiers.contains(.option), !modifiers.contains(.control),
-              attachedSheet == nil, let session = compareSession, !session.isBusy, !session.usesPatchLayout else { return false }
+              !hasActiveSheet, let session = compareSession, !session.isBusy, !session.usesPatchLayout else { return false }
         // Search and other form fields own their native undo stack. Only the
         // comparison document's history is routed through these window commands.
         if let text = firstResponder as? NSTextView, text.isFieldEditor { return false }

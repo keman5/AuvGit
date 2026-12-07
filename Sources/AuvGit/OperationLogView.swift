@@ -9,7 +9,7 @@ struct OperationLogView: View {
         self.store = store
         commandRecords = store.commandRecords
     }
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var expanded = Set<UUID>()
     @State private var rowSelection = ListSelectionState<UUID>()
     @State private var activeDetail: UUID?

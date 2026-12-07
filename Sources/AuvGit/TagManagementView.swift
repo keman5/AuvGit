@@ -4,7 +4,7 @@ import AppKit
 
 struct TagManagementView: View {
     @ObservedObject var store: RepositoryStore
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var tags: [ManagedTag] = []
     @State private var selection: String?
     @State private var rangeSelection = ListSelectionState<String>()

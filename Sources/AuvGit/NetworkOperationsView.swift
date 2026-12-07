@@ -5,7 +5,7 @@ import AuvGitLocalization
 func networkText(_ key: String) -> String { L10n.text(key, table: "Network") }
 
 struct NetworkOperationsView: View {
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @ObservedObject var store: RepositoryStore
     var submit: ((NetworkOperation) -> Void)? = nil
     var submitFirstPush: ((FirstBranchPushPrompt, String, String) -> Void)? = nil

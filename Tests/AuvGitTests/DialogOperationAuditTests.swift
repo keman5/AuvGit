@@ -341,7 +341,7 @@ final class DialogOperationAuditTests: XCTestCase {
             XCTAssertTrue(try XCTUnwrap(pasteboard.string(forType: .string)).contains("Audit output\n第二行"))
             NSApp.sendEvent(try self.key(full, "\u{1b}", 53))
             try await self.settle()
-            XCTAssertNil(parent.attachedSheet?.attachedSheet)
+            XCTAssertNil(DialogAppearance.activeSheet(in: full))
             XCTAssertTrue(model.presented, "Closing a nested detail must leave its operation log open")
         }
     }
@@ -379,23 +379,23 @@ final class DialogOperationAuditTests: XCTestCase {
     }
     private func close(_ window: NSWindow) {
         func endSheets(_ parent: NSWindow) {
-            guard let sheet = parent.attachedSheet else { return }
+            guard let sheet = DialogAppearance.activeSheet(in: parent) else { return }
             let visible = DialogAppearance.visibleWindow(for: sheet)
             if visible !== sheet { endSheets(visible) }
             endSheets(sheet)
-            parent.endSheet(sheet)
+            DialogAppearance.endActiveSheet(in: parent)
             visible.orderOut(nil)
         }
         endSheets(window)
         window.close()
     }
     private func nestedPanel(_ parent: NSWindow) throws -> NSWindow {
-        let anchor = try XCTUnwrap(parent.attachedSheet)
+        let anchor = try XCTUnwrap(DialogAppearance.activeSheet(in: parent))
         let outer = DialogAppearance.visibleWindow(for: anchor)
-        return DialogAppearance.visibleWindow(for: try XCTUnwrap(anchor.attachedSheet ?? outer.attachedSheet))
+        return DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: anchor) ?? DialogAppearance.activeSheet(in: outer)))
     }
     private func panel(_ parent: NSWindow) throws -> NSWindow {
-        DialogAppearance.visibleWindow(for: try XCTUnwrap(parent.attachedSheet))
+        DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
     }
     private func key(_ panel: NSWindow, _ text: String, _ code: UInt16) throws -> NSEvent {
         try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

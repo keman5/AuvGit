@@ -115,7 +115,7 @@ struct TerminalShortcutMonitor: NSViewRepresentable {
             }
         }
         func handle(_ event: NSEvent) -> NSEvent? {
-            guard isActive, let window, event.window === window, window.attachedSheet == nil else { return event }
+            guard isActive, let window, event.window === window, !window.hasActiveSheet else { return event }
             // SwiftTerm's keyDown is not open. Reuse this existing window-
             // scoped monitor only when its terminal owns the first responder.
             if let terminal = window.firstResponder as? RepositoryTerminalView,

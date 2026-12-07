@@ -53,7 +53,7 @@ final class WorkspaceFileFocus: ObservableObject {
         return candidates(content)
     }
     @MainActor @discardableResult func selectAll(in window: NSWindow) -> Bool {
-        guard window.attachedSheet == nil,
+        guard !window.hasActiveSheet,
               let table = targets(in: window, text: false).first as? NSTableView,
               table.allowsMultipleSelection else { return false }
         table.selectAll(nil)

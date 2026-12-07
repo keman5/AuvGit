@@ -45,7 +45,7 @@ extension RepositoryStore {
 struct HistoryResetSheet: View {
     @ObservedObject var store: RepositoryStore
     let request: HistoryResetRequest
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var mode = GitResetMode.mixed
     @State private var context: GitResetContext?
     @State private var error: String?
@@ -73,11 +73,10 @@ struct HistoryResetSheet: View {
                 }
             }
             Text(text(selectedMode.rawValue + "Message")).font(.caption).foregroundStyle(.secondary)
-            if resetting { ProgressView(text("resetting")).controlSize(.small).font(.caption) }
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             HStack {
                 DialogButton(workflowText(resetting ? "Close" : "Cancel"), prominent: selectedMode == .hard, role: .cancel) { dismiss() }
-                DialogButton(text("confirm"), prominent: selectedMode != .hard, role: selectedMode == .hard ? .destructive : nil) {
+                DialogButton(text(resetting ? "resetting" : "confirm"), prominent: selectedMode != .hard, role: selectedMode == .hard ? .destructive : nil) {
                     guard let context, !resetting else { return }
                     error = nil
                     do {

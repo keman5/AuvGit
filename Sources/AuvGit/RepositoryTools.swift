@@ -69,7 +69,7 @@ struct RepositoryToolsConfirmationRequest {
 
 struct RepositoryTools: View {
     @ObservedObject var store: RepositoryStore
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var operation = RepositoryWorkflow.compare
     @State private var first = "HEAD~1"
     @State private var second = "HEAD"
@@ -265,7 +265,7 @@ extension Notification.Name {
 
 struct CreateRepositorySheet: View {
     @ObservedObject var store: RepositoryStore
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @ObservedObject private var creation: RepositoryCreationOperation
     init(store: RepositoryStore) {
         self.store = store

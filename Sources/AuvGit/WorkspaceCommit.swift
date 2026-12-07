@@ -74,7 +74,7 @@ extension RepositoryStore {
 struct WorkspaceCommitSheet: View {
     @ObservedObject var store: RepositoryStore
     let request: WorkspaceCommitRequest
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var includeUntracked = true
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

@@ -138,7 +138,7 @@ final class NativeFocusCoordinator: ObservableObject {
         entryResponder?.scope = nil; entryResponder = nil
     }
     func enterKeyViewLoop(backwards: Bool) -> Bool {
-        guard let window, NativeFocusAppearance.hasContainerResponder(in: window), window.attachedSheet == nil else { return false }
+        guard let window, NativeFocusAppearance.hasContainerResponder(in: window), !window.hasActiveSheet else { return false }
         appearance?.beginNavigation()
         window.recalculateKeyViewLoop()
         let available = targets.values.filter { $0.view.map { isAvailable($0, in: window) } == true }
@@ -184,7 +184,7 @@ final class NativeFocusCoordinator: ObservableObject {
         if shouldRecalculateLoop { window.recalculateKeyViewLoop(); shouldRecalculateLoop = false }
         appearance?.scheduleApply()
         targets = targets.filter { $0.value.view != nil }
-        if focusesOnPresentation, (!presentationFocused || window.firstResponder === window), window.isVisible, window.attachedSheet == nil {
+        if focusesOnPresentation, (!presentationFocused || window.firstResponder === window), window.isVisible, !window.hasActiveSheet {
             if window.isVisible && window.canBecomeKey { window.makeKey() }
             DialogAppearance.configureDefaultButton(in: window)
             let initial = targets.values.first { $0.initial && $0.view.map { isAvailable($0, in: window) } == true }?.view
@@ -206,7 +206,7 @@ final class NativeFocusCoordinator: ObservableObject {
                 }
             }
         }
-        guard window.attachedSheet == nil, appearance?.isVisible == true, window.firstResponder !== window else { return }
+        guard !window.hasActiveSheet, appearance?.isVisible == true, window.firstResponder !== window else { return }
         let available = targets.values.filter { $0.view.map { isAvailable($0, in: window) } == true }
         if let target = available.first(where: { $0.request != nil && $0.request != $0.acknowledged }), let view = target.view,
            window.makeFirstResponder(view) {
@@ -438,10 +438,11 @@ struct KeyViewProxy: NSViewRepresentable {
 enum NativeFocusNavigation {
     static var editorHelp: String { workflowText("Use Control-Tab or Control-Shift-Tab to leave the terminal or code editor.") }
     /// Editors keep Tab for input; only this exact Control chord leaves them.
+    @MainActor
     static func leaveEditor(_ event: NSEvent, from view: NSView) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.keyCode == 48, flags == .control || flags == [.control, .shift],
-              let window = view.window, window.firstResponder === view, window.attachedSheet == nil else { return false }
+              let window = view.window, window.firstResponder === view, !window.hasActiveSheet else { return false }
         window.recalculateKeyViewLoop()
         if flags.contains(.shift) { window.selectPreviousKeyView(nil) }
         else { window.selectNextKeyView(nil) }

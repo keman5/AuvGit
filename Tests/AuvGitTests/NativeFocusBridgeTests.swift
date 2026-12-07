@@ -158,9 +158,9 @@ final class NativeFocusBridgeTests: XCTestCase {
         let host = NSHostingView(rootView: AlertSheetFixture(presentation: model))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
-        defer { if let sheet = window.attachedSheet { window.endSheet(sheet) }; window.close() }
+        defer { DialogAppearance.endActiveSheet(in: window); window.close() }
         drain(host); model.presented = true; drain(host)
-        let anchor = try XCTUnwrap(window.attachedSheet)
+        let anchor = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
         let sheet = DialogAppearance.visibleWindow(for: anchor), content = try XCTUnwrap(sheet.contentView)
         drain(content)
         func candidates(_ view: NSView) -> [NSView] {
@@ -235,7 +235,7 @@ final class NativeFocusBridgeTests: XCTestCase {
         window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
         defer {
             model.presented = false; drain(host)
-            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            DialogAppearance.endActiveSheet(in: window)
             window.close(); drain(host)
         }
         drain(host)
@@ -251,7 +251,7 @@ final class NativeFocusBridgeTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         } while !app.isActive && ContinuousClock.now < activationDeadline
         XCTAssertTrue(app.isActive)
-        let anchor = try XCTUnwrap(window.attachedSheet)
+        let anchor = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
         let sheet = DialogAppearance.visibleWindow(for: anchor)
         let content = try XCTUnwrap(sheet.contentView)
         drain(content)

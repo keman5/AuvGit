@@ -13,7 +13,7 @@ struct RepositoryContextTarget: Identifiable {
 struct RepositoryContextEditor: View {
     @ObservedObject var store: RepositoryStore
     let target: RepositoryContextTarget
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var expectedIgnore: Data?
     @State private var ignoreText = ""
     @State private var remotes: [RepositoryRemoteConfiguration] = []

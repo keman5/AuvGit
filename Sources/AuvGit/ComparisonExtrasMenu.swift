@@ -55,7 +55,7 @@ struct ComparisonExtrasMenu: View {
 
 private struct EncodingConversionSheet: View {
     @ObservedObject var session: FileCompareSession
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var source = ComparisonEncoding.utf8
     @State private var destination = ComparisonEncoding.utf8
     @State private var ending = ComparisonLineEnding.lf
@@ -98,7 +98,7 @@ private struct EncodingConversionSheet: View {
 
 private struct RenameIdentitySheet: View {
     @ObservedObject var session: FileCompareSession
-    @Environment(\.dismiss) private var dismiss
+    @SheetDismiss private var dismiss
     @State private var candidates: [String] = []
     @State private var original = ""
     @State private var error: String?
