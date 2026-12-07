@@ -202,6 +202,15 @@ enum DialogAppearance {
         }
     }
 
+    fileprivate static func hasPresentedSheet(in parent: NSWindow, itemID: AnyHashable) -> Bool {
+        presentedSheets[ObjectIdentifier(parent)]?.contains { $0.isVisible && $0.presentedItemID == itemID } == true
+    }
+
+    fileprivate static func hasOlderPresentedSheet(before panel: DialogPanel, in parent: NSWindow) -> Bool {
+        guard let list = presentedSheets[ObjectIdentifier(parent)] else { return false }
+        return list.first { $0.isVisible } !== panel
+    }
+
     fileprivate static func registerPresentedSheet(_ panel: DialogPanel, for parent: NSWindow) {
         let key = ObjectIdentifier(parent)
         var list = presentedSheets[key] ?? []
@@ -324,6 +333,7 @@ enum DialogAppearance {
 private final class DialogPanel: NSPanel {
     var dismissAction: (() -> Void)?
     var forceClose: (() -> Void)?
+    var presentedItemID: AnyHashable?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) {
         if let dismissAction { dismissAction() }
@@ -432,6 +442,10 @@ private struct DialogSheetAnchor: NSViewRepresentable {
         }
 
         private func present(in parent: NSWindow, itemID: AnyHashable) {
+            guard !DialogAppearance.hasPresentedSheet(in: parent, itemID: itemID) else {
+                DispatchQueue.main.async { [weak self] in self?.forceClose?() }
+                return
+            }
             let host = DialogHostingView(rootView: wrappedContent())
             host.onLayout = { [weak self] in self?.updateContentSize() }
 
@@ -444,6 +458,7 @@ private struct DialogSheetAnchor: NSViewRepresentable {
             dialog.animationBehavior = .none
             dialog.hasShadow = true
             dialog.forceClose = { [weak self] in self?.forceClose?() }
+            dialog.presentedItemID = itemID
             dialog.dismissAction = { [weak self] in
                 guard let self, let dialog = self.panel else { return }
                 @MainActor func cancelButton(in view: NSView) -> KeyViewProxy.Button? {
@@ -475,6 +490,14 @@ private struct DialogSheetAnchor: NSViewRepresentable {
             }
 
             DialogAppearance.registerPresentedSheet(dialog, for: parent)
+            if DialogAppearance.hasOlderPresentedSheet(before: dialog, in: parent) {
+                DispatchQueue.main.async { [weak self, weak dialog, weak parent] in
+                    guard let self, let dialog, let parent,
+                          self.panel === dialog, dialog.isVisible,
+                          DialogAppearance.hasOlderPresentedSheet(before: dialog, in: parent) else { return }
+                    self.forceClose?()
+                }
+            }
             parent.addChildWindow(dialog, ordered: .above)
             dialog.makeKeyAndOrderFront(nil)
             if !focusesOnPresentation {

@@ -102,23 +102,27 @@ struct WorkspaceProjectsView: View {
         }
     }
 
-    var body: some View {
-        projectContent
-            .auvGitSheet(isPresented: Binding(
-                get: { projects.creationPresentationStore != nil },
-                set: { presented in
-                    if !presented { projects.creationPresentationStore?.creationOperation.isPresented = false }
+    @ViewBuilder var body: some View {
+        if !usesBorderlessToolbar && EightPointWindowShell.usesBorderlessMode {
+            projectContent
+        } else {
+            projectContent
+                .auvGitSheet(isPresented: Binding(
+                    get: { projects.creationPresentationStore != nil },
+                    set: { presented in
+                        if !presented { projects.creationPresentationStore?.creationOperation.isPresented = false }
+                    }
+                )) {
+                    if let store = projects.creationPresentationStore {
+                        CreateRepositorySheet(store: store).environment(\.isEnabled, true)
+                    }
                 }
-            )) {
-                if let store = projects.creationPresentationStore {
-                    CreateRepositorySheet(store: store).environment(\.isEnabled, true)
+                .background {
+                    if let creation = projects.creationPromptOperation {
+                        RepositoryCreationAlerts(creation: creation)
+                    }
                 }
-            }
-            .background {
-                if let creation = projects.creationPromptOperation {
-                    RepositoryCreationAlerts(creation: creation)
-                }
-            }
+        }
     }
 }
 

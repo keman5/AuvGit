@@ -444,12 +444,15 @@ struct MainWindow: View {
             }
         }
     }
-    var body: some View {
-        observedContent
-        .onChange(of: isActiveProject, initial: true) { _, _ in resetProjectCommandScope() }
-        .onDisappear { confirmation?.cancelled?(); confirmation = nil; authentication.cancel() }
-        .background {
-        repositoryAvailabilityContent.auvGitAlert(item: $confirmation) { action in
+    @ViewBuilder var body: some View {
+        if !usesBorderlessToolbar && EightPointWindowShell.usesBorderlessMode {
+            toolbarContent
+        } else {
+            observedContent
+            .onChange(of: isActiveProject, initial: true) { _, _ in resetProjectCommandScope() }
+            .onDisappear { confirmation?.cancelled?(); confirmation = nil; authentication.cancel() }
+            .background {
+            repositoryAvailabilityContent.auvGitAlert(item: $confirmation) { action in
             AuvGitAlert(title: action.title, message: action.message, buttons: action.permanentlyDelete != nil ? [
                 AuvGitAlertButton(fileContextText("permanentlyDelete"), role: .destructive) { confirmation = nil; action.permanentlyDelete?() },
                 AuvGitAlertButton(mainText("cancel"), role: .cancel) { confirmation = nil },
@@ -513,7 +516,7 @@ struct MainWindow: View {
             }.id(prompt.id)
         }
         .auvGitSheet(isPresented: $showWorkspaceSearch) { WorkspaceSearchSheet(store: store) }
-        .auvGitSheet(item: $store.workspaceCommitRequest) { request in
+        .auvGitSheet(item: Binding(get: { handlesStoreEvents ? store.workspaceCommitRequest : nil }, set: { if handlesStoreEvents { store.workspaceCommitRequest = $0 } })) { request in
             WorkspaceCommitSheet(store: store, request: request)
         }
         .auvGitSheet(isPresented: $showAISettings) { AICommitSettingsSheet() }
@@ -593,9 +596,11 @@ struct MainWindow: View {
             }.padding(20).frame(width: 360)
         }
         }
+        }
     }
     private func mainText(_ key: String, _ args: CVarArg...) -> String { L10n.text(key, table: "Main", arguments: args) }
     func confirm(_ title: String, _ message: String, action: @escaping () -> Void) {
+        guard confirmation == nil, shortcutWindow?.hasActiveSheet != true else { return }
         let root = store.repositoryURL
         confirmation = PendingAction(title: title, message: message) { guard store.repositoryURL == root else { return }; action() }
     }
@@ -1062,6 +1067,7 @@ extension MainWindow {
         return true
     }
     private func askName(_ title: String, initial: String = "", action: @escaping (String) -> Void) {
+        guard namePrompt == nil, shortcutWindow?.hasActiveSheet != true else { return }
         let root = store.repositoryURL
         namePrompt = NamePrompt(title: title, initial: initial) { value in guard store.repositoryURL == root, !store.isBusy else { return }; action(value) }
     }
@@ -1136,7 +1142,7 @@ extension MainWindow {
                 for path in ordered { try await repo.ignoreWorkspacePath(path, directory: false) }
             }
         case .trash:
-            guard !store.isBusy, !ordered.isEmpty else { return }
+            guard !store.isBusy, !ordered.isEmpty, confirmation == nil, shortcutWindow?.hasActiveSheet != true else { return }
             confirmation = PendingAction(title: fileContextText("deleteTitle"), message: String(format: fileContextText("deleteCount"), ordered.count)) {
                 guard store.repositoryURL == root, !store.isBusy else { return }
                 store.operation(fileContextText("trash")) { repo in

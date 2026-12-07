@@ -12,6 +12,7 @@ struct WorkspaceCommitRequest: Identifiable {
 extension RepositoryStore {
     var canCommit: Bool {
         repository != nil && workspaceStatusFailure == nil && pendingRepositoryPath == nil && !isBusy &&
+        workspaceCommitRequest == nil &&
         !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (amend || !files.isEmpty) && !files.contains(where: \.isConflict)
     }
@@ -30,8 +31,10 @@ extension RepositoryStore {
                 }
                 if !amending, !current.contains(where: \.isStaged),
                    includeUntracked == nil, current.contains(where: \.isUntracked) {
-                    workspaceCommitRequest = WorkspaceCommitRequest(repository: repository, message: message,
-                        hasTrackedChanges: current.contains { !$0.isUntracked && $0.isUnstaged })
+                    if workspaceCommitRequest == nil {
+                        workspaceCommitRequest = WorkspaceCommitRequest(repository: repository, message: message,
+                            hasTrackedChanges: current.contains { !$0.isUntracked && $0.isUnstaged })
+                    }
                     return
                 }
                 operation(amending ? "修订提交" : "提交") { repo in
