@@ -86,7 +86,7 @@ enum Subprocess {
         return pid
     }
 
-    static func wait(for pid: pid_t, timeout: TimeInterval, cancellation: SubprocessCancellation,
+    static func wait(for pid: pid_t, timeout: TimeInterval?, cancellation: SubprocessCancellation,
                      readers: DispatchGroup? = nil, stopWhen: () -> Bool = { false }) throws -> SubprocessExit {
         let exited = DispatchSemaphore(value: 0)
         let exitSource = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
@@ -94,7 +94,7 @@ enum Subprocess {
         exitSource.resume()
         defer { exitSource.cancel() }
 
-        let deadline = DispatchTime.now() + timeout
+        let deadline = timeout.map { DispatchTime.now() + $0 }
         var stopStarted: DispatchTime?
         var timedOut = false
         var waitFailure: Int32?
@@ -108,7 +108,7 @@ enum Subprocess {
             }
             if info.si_pid == pid { break }
             let now = DispatchTime.now()
-            if !stopWhen() && now >= deadline { timedOut = true }
+            if !stopWhen(), let deadline, now >= deadline { timedOut = true }
             if cancellation.isCancelled || timedOut || stopWhen() {
                 if let stopStarted {
                     if now >= stopStarted + 0.5 { kill(-pid, SIGKILL) }

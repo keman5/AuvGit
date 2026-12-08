@@ -110,7 +110,7 @@ enum GitProcess {
             throw GitError("Cannot create streaming export file.")
         }
     }
-    private static func runBlocking(at directory: URL, arguments: [String], allowedCodes: Set<Int32>, timeout: TimeInterval, executable: String, progress: (@Sendable (String) -> Void)?, outputFile: URL?, outputPrefixBytes: Int?, inputFile: URL?, literalPathspecs: Bool, environmentOverrides: [String: String], noninteractive: Bool, sshCommand: String?, cancellation: SubprocessCancellation) throws -> GitOutput {
+    private static func runBlocking(at directory: URL, arguments: [String], allowedCodes: Set<Int32>, timeout: TimeInterval?, executable: String, progress: (@Sendable (String) -> Void)?, outputFile: URL?, outputPrefixBytes: Int?, inputFile: URL?, literalPathspecs: Bool, environmentOverrides: [String: String], noninteractive: Bool, sshCommand: String?, cancellation: SubprocessCancellation) throws -> GitOutput {
         let prefixLimit = outputPrefixBytes.map { min(32 * 1024 * 1024, max(1, $0)) }
         if cancellation.isCancelled { throw CancellationError() }
         var environment = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
@@ -173,7 +173,7 @@ enum GitProcess {
         } catch SubprocessError.retainedOutput {
             throw GitError("Git exited but an external helper kept its output stream open.")
         } catch SubprocessError.timedOut {
-            throw GitError("Git operation timed out after \(Int(timeout)) seconds.")
+            throw GitError("Git operation timed out after \(Int(timeout ?? 0)) seconds.")
         }
         let (data, oversized) = out.result(), (errorData, errorOversized) = err.result()
         if oversized || errorOversized { throw GitError("Git output exceeds the 32 MB display limit.") }

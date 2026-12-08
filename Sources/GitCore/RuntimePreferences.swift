@@ -3,19 +3,26 @@ import Foundation
 /// App-local options. Never writes repository or global Git configuration.
 public final class GitRuntimePreferences: @unchecked Sendable {
     public static let shared = GitRuntimePreferences()
+    public static let timeoutChoices: [TimeInterval] = [120, 300, 600, 1_200, 1_800, 3_600, 7_200]
     private let defaults: UserDefaults
     public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
     public var executablePath: String { defaults.string(forKey: "auvgit.git.executablePath") ?? "/usr/bin/git" }
-    public var timeout: TimeInterval { let v = defaults.double(forKey: "auvgit.git.timeout"); return (5...3600).contains(v) ? v : 120 }
+    public var timeout: TimeInterval? {
+        let key = "auvgit.git.timeout"
+        guard defaults.object(forKey: key) != nil else { return nil }
+        let value = defaults.double(forKey: key)
+        guard value > 0 else { return nil }
+        return Self.timeoutChoices.min { abs($0 - value) < abs($1 - value) }
+    }
     public var commitCleanup: String { let v = defaults.string(forKey: "auvgit.git.commitCleanup") ?? "default"; return ["default", "whitespace", "strip", "verbatim"].contains(v) ? v : "default" }
     public var proxyMode: String { defaults.string(forKey: "auvgit.network.proxyMode") ?? "inherit" }
     public var proxyURL: String { defaults.string(forKey: "auvgit.network.proxyURL") ?? "" }
     public var sshCommand: String { defaults.string(forKey: "auvgit.network.sshCommand") ?? "" }
     public var fetchPrune: Bool { defaults.object(forKey: "auvgit.network.fetchPrune") == nil ? true : defaults.bool(forKey: "auvgit.network.fetchPrune") }
-    public func setGit(path: String, timeout: Double, cleanup: String) throws {
+    public func setGit(path: String, timeout: TimeInterval?, cleanup: String) throws {
         guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { throw GitError("Choose an absolute path to an executable Git binary.") }
-        guard (5...3600).contains(timeout), ["default", "whitespace", "strip", "verbatim"].contains(cleanup) else { throw GitError("Invalid Git preferences.") }
-        defaults.set(path, forKey: "auvgit.git.executablePath"); defaults.set(timeout, forKey: "auvgit.git.timeout"); defaults.set(cleanup, forKey: "auvgit.git.commitCleanup")
+        guard timeout.map(Self.timeoutChoices.contains) ?? true, ["default", "whitespace", "strip", "verbatim"].contains(cleanup) else { throw GitError("Invalid Git preferences.") }
+        defaults.set(path, forKey: "auvgit.git.executablePath"); defaults.set(timeout ?? 0, forKey: "auvgit.git.timeout"); defaults.set(cleanup, forKey: "auvgit.git.commitCleanup")
     }
     public func setNetwork(mode: String, proxy: String, ssh: String, prune: Bool) throws {
         guard ["inherit", "off", "manual"].contains(mode) else { throw GitError("Invalid proxy mode.") }

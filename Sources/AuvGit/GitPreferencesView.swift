@@ -23,7 +23,7 @@ private func gitPrefsError(_ error: Error) -> String {
 
 struct GitPreferencesView: View {
     @State private var path = GitRuntimePreferences.shared.executablePath
-    @State private var timeout = GitRuntimePreferences.shared.timeout
+    @State private var timeout: TimeInterval? = GitRuntimePreferences.shared.timeout
     @State private var cleanup = GitRuntimePreferences.shared.commitCleanup
     @State private var status = ""
     @State private var busy = false
@@ -52,7 +52,12 @@ struct GitPreferencesView: View {
                 }.disabled(!identityLoaded || busy)
             }.disabled(!identityLoaded || busy)
             Section(gitPrefsText("Commands")) {
-                Stepper(value: $timeout, in: 5...3600, step: 5) { Text(gitPrefsText("Timeout (seconds)") + ": \(Int(timeout))") }
+                Picker(gitPrefsText("Timeout"), selection: $timeout) {
+                    Text(gitPrefsText("No timeout")).tag(nil as TimeInterval?)
+                    ForEach(GitRuntimePreferences.timeoutChoices, id: \.self) { seconds in
+                        Text(timeoutLabel(seconds)).tag(Optional(seconds))
+                    }
+                }
                 Picker(gitPrefsText("Commit message cleanup"), selection: $cleanup) {
                     Text(gitPrefsText("Git default")).tag("default")
                     Text(gitPrefsText("Trim whitespace")).tag("whitespace")
@@ -60,7 +65,7 @@ struct GitPreferencesView: View {
                     Text(gitPrefsText("Preserve message")).tag("verbatim")
                 }
             }
-            Text(gitPrefsText("Applies to new Git commands in AuvGit. Existing commands keep their timeout. Git default preserves existing behavior.")).font(.caption).foregroundStyle(.secondary)
+            Text(gitPrefsText("Applies to new Git commands in AuvGit. Existing commands keep their timeout. No timeout lets commands run until they finish.")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button(gitPrefsText("Validate and Apply")) {
                     let chosenPath = path, chosenTimeout = timeout, chosenCleanup = cleanup; busy = true
@@ -73,6 +78,15 @@ struct GitPreferencesView: View {
         }.formStyle(.grouped).disabled(busy).task {
             do { let loaded = try await GlobalGitConfiguration.load(); try Task.checkCancellation(); originalIdentity = loaded; identity = loaded; identityLoaded = true } catch { status = gitPrefsError(error) }
         }
+    }
+
+    private func timeoutLabel(_ seconds: TimeInterval) -> String {
+        let amount = Int(seconds / 60)
+        if amount >= 60 {
+            let hours = amount / 60
+            return gitPrefsText(hours == 1 ? "1 hour" : "2 hours")
+        }
+        return gitPrefsText(amount == 1 ? "1 minute" : "\(amount) minutes")
     }
 }
 
