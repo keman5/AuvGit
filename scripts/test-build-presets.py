@@ -50,7 +50,7 @@ source "$1" "$2"
         result = self.run_dispatch("--test-localizations")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[0], "scripts/check-localizations.py")
-        result = self.run_dispatch("--test-smartgit-parity", AUVGIT_SMARTGIT_PARITY_FILTER="ExampleTests|OtherTests")
+        result = self.run_dispatch("--test-history-interactions", AUVGIT_HISTORY_INTERACTION_FILTER="ExampleTests|OtherTests")
         self.assertEqual(result.returncode, 0, result.stderr)
         arguments = json.loads(result.stdout)
         self.assertEqual(arguments[3:7], ["-c", "release", "--filter", "ExampleTests|OtherTests"])

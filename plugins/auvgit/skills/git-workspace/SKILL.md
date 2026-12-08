@@ -7,7 +7,7 @@ description: Open AuvGit in Codex to inspect local repository status, branches, 
 
 Use `auvgit_open` with the current project's absolute repository path to open the interactive Git workspace. In chat, supply the project path from trusted workspace context. Empty entrypoint calls re-query MCP roots each time; when roots are unavailable or ambiguous, it restores the last visited valid repository before falling back to launch cwd. A restored repository is explicitly labelled as recent, never presented as current host context. A reused host process may have stale launch cwd; do not claim project following was verified without observing a real host switch.
 
-The UI opens in the Codex side panel and uses the same local tools as chat. Do not launch AuvGit.app or SmartGit. No standalone application is required.
+The UI opens in the Codex side panel and uses the same local tools as chat. Do not launch AuvGit.app. No standalone application is required.
 
 Users can click the registered global or thread entrypoint titled “AuvGit” without sending a message. The deep link `codex://plugins/auvgit@auvgit-local/app/auvgit_open` resolves host project context, or opens the picker when context is missing or ambiguous. For a specific repository, append `?path=` with the URL-encoded app-relative route `/workspace?repo=<URL-encoded absolute path>`. Deep links select a repository only; they never authorize writes or shell commands. Do not claim plugins can inject buttons into Codex's native Changes card, create native floating windows or register global keyboard shortcuts. Host placement and refreshed entrypoint visibility must be verified separately from MCP registration.
 

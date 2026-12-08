@@ -1,6 +1,6 @@
 # Conflict resolver
 
-AuvGit's text comparison editor uses the SmartGit resolver workflow as its interaction reference: inspect the two sides, choose content for the current conflict, and edit the merge result before saving and marking the file resolved. This describes the implemented workflow, not a claim of complete SmartGit feature parity.
+AuvGit's text comparison editor lets users inspect both sides, choose content for the current conflict, and edit the merge result before saving and marking the file resolved.
 
 ## Layout and versions
 
@@ -50,4 +50,4 @@ Detailed evidence is recorded in `VALIDATION.md`. The verified artifact is `.art
 
 An English native screenshot at approximately 1052pt window width confirmed all resolver toolbar text remained readable. Japanese text was confirmed readable at the default window width; Japanese narrow-window layout remains unverified. After the user switched the UI back to Simplified Chinese, language and window changes stopped to respect that interaction.
 
-Complete visual similarity, all source/result scroll alignment cases, and workflows in the user's real repositories remain unverified. This acceptance does not establish complete SmartGit parity: a layout with the merge result below the source panes is not yet implemented.
+Some source/result scroll alignment cases and workflows in the user's real repositories remain unverified. A layout with the merge result below the source panes is not yet implemented.

@@ -1,64 +1,56 @@
 # AuvGit
 
-参考 SmartGit 工作布局的原生 macOS Git 客户端。当前首版重点为工作区操作、代码对比与提交历史。
+AuvGit 是个原生 macOS Git 工作台。它把查看改动、整理提交、管理分支和同步远端放在一处，让日常 Git 操作在一个熟悉的 macOS 界面里完成。
 
-开发与测试须遵守[开发约定](docs/DEVELOPMENT.md)，组件测试默认在后台执行，不抢焦点、不干扰前台应用。
+<p>
+  <img src="docs/screenshots/workspace.png" width="100%" alt="AuvGit 完整工作区：文件状态、差异、提交历史和提交面板" />
+</p>
 
-## 本地运行
+## 可以做什么
 
-要求 macOS 14+、Swift 6 / Xcode Command Line Tools、系统 Git。
+- **快速看清有哪些改动**：按已修改、已暂存、未跟踪和冲突状态查看文件，也可以按名称或状态筛选。选择文件后可直接查看差异，比较工作区、索引与提交中的内容。
+- **弄清改动从哪里来**：在提交历史中查看分支图和提交详情，按说明、正文、作者或提交 hash 搜索；也可以查看单个文件的历史，了解它在不同提交中的变化。
+- **检查并编辑文件差异**：在比较器中并排或合并查看 HEAD、索引和工作区版本，支持工作区内容编辑、搜索和同步滚动。遇到冲突时，可以逐块检查并保存解决结果。
+- **完成常见 Git 操作**：创建、切换、重命名和删除分支，执行 Fetch、Pull、Push，管理 stash，并摘取或还原提交。执行写操作前会检查仓库状态，并在需要时要求确认。
+- **整理并提交工作**：选择文件进行暂存或取消暂存，编写提交说明并提交；也可修订上一次提交。工作区会同时显示文件状态、代码差异、提交历史和提交入口。
+- **按自己的习惯使用**：支持简体中文、繁體中文、English 和日本語，可设置外观、编辑器、Git 命令、操作超时及远端认证。
+
+下面展示提交历史、文件比较器和设置等完整应用界面：
+
+<p>
+  <img src="docs/screenshots/history.png" width="460" alt="AuvGit 提交历史与分支图完整窗口" />
+  <img src="docs/screenshots/comparison.png" width="100%" alt="AuvGit 文件比较器完整窗口" />
+  <img src="docs/screenshots/preferences.png" width="460" alt="AuvGit 设置完整窗口" />
+</p>
+
+`⌘O` 打开仓库，`⌘R` 刷新，`⌘T` 暂存所选文件。Pull 使用 fast-forward；远端认证沿用本机 Git 凭据和 SSH agent。
+
+## 开始使用
+
+需要 macOS 14 或更新版本，以及系统 Git。
 
 ```sh
-swift test
 ./scripts/build.sh
 ```
 
-构建成功后会正常退出正在运行的本地 AuvGit，并替换 `/Applications/AuvGit.app`；退出失败时停止替换。使用 `./scripts/build.sh --no-install` 可仅生成构建产物。
-
-双击 `/Applications/AuvGit.app`，点击“打开仓库”。也可从终端运行：
+构建脚本会生成并安装 `/Applications/AuvGit.app`。如只需生成构建产物，可运行 `./scripts/build.sh --no-install`。也可直接打开应用，再点击“打开仓库”；或从终端启动指定仓库：
 
 ```sh
 swift run AuvGit --repo /absolute/path/to/repository
 ```
 
-构建产物使用本机 ad-hoc 签名，尚未进行 Developer ID 签名或公证。
-
-## 已有功能
-
-- 打开/切换/最近仓库；文件状态、过滤、多选、暂存和取消暂存。
-- 提交及确认修订，分支创建/切换，Fetch、Pull、Push，stash保存/应用。
-- 工作区、索引、历史提交的并排/统一差异，行号、增删颜色、hunk导航、忽略空白。
-- 拓扑历史图、提交说明/正文搜索、每页200条、提交详情与文件差异联动。
-- 后台Git执行、加载和错误状态、过期异步结果保护。
-
-`⌘O` 打开，`⌘R` 刷新，`⌘T` 暂存所选。Pull只允许fast-forward；Push使用已有上游配置。远端认证使用本机Git凭据与SSH agent，不弹出终端密码提示。
-
-## 界面语言
-
-工具栏的“语言 / Language”菜单或应用设置支持：跟随系统、简体中文、繁體中文、English、日本語。切换即时生效并记住选择，不改变当前仓库、文件选择和提交草稿。
-
-历史、差异、操作提示、确认框及应用自有错误文案均已翻译；代码、提交内容、路径和 Git 原始错误保持原样。macOS 原生菜单和系统对话框的部分文案由系统语言控制。
-
-新增语言时，在 `Sources/AuvGitLocalization/Resources/<locale>.lproj/` 补齐各个 `.strings` 表，并更新 `AppLanguage`。运行 `scripts/build.sh --test-localizations` 检查语言目录、键、占位符和语言回退。应用打包从资源目录生成语言声明。
-
-## 验收仓库
+## 安全验收
 
 ```sh
 python3 scripts/make-demo.py
 ```
 
-脚本会输出新建临时仓库路径，包含合并历史、已暂存/未暂存/未跟踪文件，可安全用于界面验收。
+脚本会创建一个临时 Git 仓库，包含合并历史及多种文件状态，可用于试用界面操作。
 
-完整计划、功能矩阵及后续边界见 [docs/ROADMAP.md](docs/ROADMAP.md)。此版本尚无逐块暂存、语法高亮、Blame、自动三方合并、交互式Rebase或托管平台集成。
+## 开发与限制
 
-## SmartGit 风格交互
-
-工作区采用左侧仓库/分支、右侧文件/差异/日志与提交的可调整分区。文件双击或 Enter 打开独立比较窗口；提交双击或 Enter 打开含文件差异的独立详情。右键菜单按点击对象或多选集合操作，不误用旧选择。
-
-支持文件历史、分支历史、从提交创建分支/标签、分支重命名/安全删除、检出提交、摘取/还原、贮藏查看/应用/删除。写操作有状态检查和必要确认；丢弃仅覆盖已跟踪文件的未暂存内容。合并提交摘取/还原暂不支持。完整对应关系见 [交互清单](docs/SMARTGIT_INTERACTIONS.md)。
-
-## 可编辑文件比较器
-
-工作区文件双击或点击“编辑／三栏对比”，支持 HEAD／索引／工作区三栏、工作区编辑与保存、撤销重做、搜索、同步滚动、行号及自动换行。冲突文件显示 Ours／编辑结果／Theirs，可保存并显式标记解决。单独保存不会改变索引；外部修改会阻止覆盖，关闭时保护未保存草稿。
-
-完整行为、限制和测试仓库入口见 [文件比较器说明](docs/FILE_COMPARE.md)。
+- 开发和测试约定见[开发文档](docs/DEVELOPMENT.md)；测试默认在后台执行。
+- 完整功能计划见[路线图](docs/ROADMAP.md)。
+- 文件比较器的行为和限制见[比较器说明](docs/FILE_COMPARE.md)。
+- Pull 仅支持 fast-forward；合并提交暂不支持摘取或还原。
+- 构建使用本机 ad-hoc 签名，尚未进行 Developer ID 签名或公证。

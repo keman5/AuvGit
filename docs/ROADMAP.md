@@ -1,6 +1,6 @@
-# AuvGit 复刻计划与功能清单
+# AuvGit 开发计划与功能清单
 
-参考：2026-10-03 本机 SmartGit 26.1。观察工作区的仓库/分支侧栏、文件状态表、并排/统一差异、日志、提交说明与修订入口，以及本地操作菜单。采用独立原生实现，不复制 SmartGit 的私有代码或资源。
+产品方向：以原生 macOS 交互提供仓库/分支侧栏、文件状态表、并排/统一差异、日志、提交说明与修订入口，以及本地操作菜单。
 
 ## 产品目标
 
@@ -46,8 +46,8 @@
 
 ## 交付边界
 
-当前已补充本清单后续工作流，不宣称与 SmartGit 全功能等价。尚未实现的明确限制保留在上表与REMAINING_FEATURES，不移到范围外。真实远端认证、签名提交、复杂hooks、百万级提交性能、Intel硬件及公证分发需专项验收。
+当前已补充本清单后续工作流。尚未实现的明确限制保留在上表与REMAINING_FEATURES，不移到范围外。真实远端认证、签名提交、复杂hooks、百万级提交性能、Intel硬件及公证分发需专项验收。
 
-本轮文件/提交/分支的右键菜单与双击交互矩阵见 [SMARTGIT_INTERACTIONS.md](SMARTGIT_INTERACTIONS.md)，已验收路径见 [VALIDATION.md](VALIDATION.md)。
+已验收路径见 [VALIDATION.md](VALIDATION.md)。
 
 文件比较器本轮增量详情见 [FILE_COMPARE.md](FILE_COMPARE.md)。

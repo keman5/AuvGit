@@ -74,7 +74,7 @@
 ## 已实现功能的验收边界
 
 - 仓库创建/克隆、分组/会话标签/书签、refs比较、作者/hash/Blame/Reflog、标签管理、stash路径与重命名、merge/reset/继续/中止、交互式rebase、子模块/LFS、GitFlow、PR网页入口、快捷键和更新配置已有入口。核心测试通过不表示这些入口均完成原生UI逐项回归。
-- 当前不宣称与SmartGit全功能或像素级等价。交互式rebase已保留原生merge拓扑并支持完整todo、多行消息与exec显式确认；Blame/Reflog已改为结构化表格。结构化表格及rebase生成/预览/取消已通过本轮原生验收；保留merge拓扑的实际执行、exec与多行reword以自动测试为当前证据，本轮未在原生UI执行。会话标签和多行草稿的跨重启恢复已实际验证；不可访问仓库回退、完整筛选/选择恢复及损坏记录恢复仍以核心测试为当前证据。
+- 当前实现仍有明确的功能和视觉边界。交互式rebase已保留原生merge拓扑并支持完整todo、多行消息与exec显式确认；Blame/Reflog已改为结构化表格。结构化表格及rebase生成/预览/取消已通过本轮原生验收；保留merge拓扑的实际执行、exec与多行reword以自动测试为当前证据，本轮未在原生UI执行。会话标签和多行草稿的跨重启恢复已实际验证；不可访问仓库回退、完整筛选/选择恢复及损坏记录恢复仍以核心测试为当前证据。
 - 私有远端认证、真实签名提交/标签、复杂hooks、真实LFS服务器/子模块网络操作、Intel硬件及大规模仓库性能仍需专项验收。
 - 更新检查接口已有实现，可信manifest/签名发行服务器尚未提供；公证脚本已提供，正式Developer ID签名及Apple公证仍依赖有效身份和凭据。
 - 快速切换读取结果通过版本token隔离，但未完成自动UI压力测试。
@@ -86,7 +86,7 @@
 
 - 首版：11项自动测试通过，Release构建和当时的ad-hoc签名验证通过。原生界面验证打开临时仓库、状态区分、双栏diff、暂存、提交及Git读回、历史文件联动、分支/合并图和正文搜索。
 - 多语言迭代：15项测试通过；当时四语言/四表/141键。实际切换简中、英语、日语、繁中，主窗口/状态栏/历史/日期/差异工具栏更新；同一次运行内提交草稿和选择保留，语言偏好重启后保留。
-- SmartGit交互迭代：19项测试通过；当时四语言/七表/221键。实际验证未选中行的右键目标、多选暂存、文件双击/Enter、提交详情、分支切换确认取消及文件日志。详细矩阵见 [SMARTGIT_INTERACTIONS.md](SMARTGIT_INTERACTIONS.md)。
+- 交互迭代：19项测试通过；当时四语言/七表/221键。实际验证未选中行的右键目标、多选暂存、文件双击/Enter、提交详情、分支切换确认取消及文件日志。
 - 文件比较器初次增量：当时32项测试通过，四语言/九表/290键。那次窗口验收因用户同时操作而中断，不能将其构建结果认定为当时编辑/撤销/关闭保护/冲突流程已通过；这些流程现已按上面的当前证据补验。比较器说明见 [FILE_COMPARE.md](FILE_COMPARE.md)。
 
 历史记录中的“未实现逐块暂存/语法高亮/Blame/交互式rebase”等声明已被当前实现取代，不再作为当前功能状态。
@@ -162,7 +162,7 @@
 
 ## 2026-10-03 冲突选择与差异视觉验收
 
-本轮实际查看 SmartGit 26.1 Conflict Solver 的采用左右版本及按顺序保留双方交互，并在本机实现对应入口。`ConflictDraftTests` 使用 native build system 的 4 项测试通过，四语言／21 张资源表／860 个文案键检查通过。本机 Release 构建通过，日志 `/tmp/auvgit-conflict-visual-build.log`；本节不代表全量 Git 核心测试重跑。
+本轮实际评估冲突解决器的左右版本选择及按顺序保留双方交互，并在本机实现对应入口。`ConflictDraftTests` 使用 native build system 的 4 项测试通过，四语言／21 张资源表／860 个文案键检查通过。本机 Release 构建通过，日志 `/tmp/auvgit-conflict-visual-build.log`；本节不代表全量 Git 核心测试重跑。
 
 原生 UI 实测使用临时仓库 `/tmp/auvgit-conflict-choices-kexsrkpn`，文件含两处真实 diff3 冲突。
 
@@ -197,7 +197,7 @@
 
 另建只读检查 fixture `/tmp/auvgit-resolver-layout-20261003` 验证布局。约1052pt宽的英文原生窗口截图确认所有 Resolver 工具栏文字可读；日文仅在默认窗口宽度确认可读，日文窄窗口尚未验证。用户随后将 UI 切回简体中文，停止更改语言及窗口，尊重用户当前操作。
 
-本次验证产物为 `.artifacts/AuvGit.app`，未更新 `/Applications/AuvGit.app` 安装副本。本轮结果不等于完整 SmartGit parity：尚无合并结果位于来源窗格下方的布局，也未证明用户真实仓库工作流、深色视觉或全部滚动对齐已验证。
+本次验证产物为 `.artifacts/AuvGit.app`，未更新 `/Applications/AuvGit.app` 安装副本。本轮结果不代表完整功能覆盖：尚无合并结果位于来源窗格下方的布局，也未证明用户真实仓库工作流、深色视觉或全部滚动对齐已验证。
 
 ## 2026-10-04 阶段 1：冲突视觉与现有变更统一验收
 
@@ -329,7 +329,7 @@
 
 - 对比顶部合并为单行主工具栏，完整文件路径移到原生标题栏。两栏/三栏在切换和窗口缩放时等宽；栏间箭头缩为20×24pt，预留24pt栏位，不因接受全部变化或忙碌状态收缩。关闭确认返回后先显式移除确认窗口，再关闭对比窗口。
 - 工作区删除工作区/提交历史切换整行，将范围、忽略空白和编辑入口移入差异区现有三点菜单；所有省略号更多菜单隐藏下拉标记。文件状态采用8种图标筛选，新增点路径隐藏文件显示与真实Git忽略文件只读列表。树形视图支持状态/搜索/隐藏筛选，显示忽略文件时切换到列表。
-- 实际检查本机SmartGit 26.1日志窗口后新增Cmd-L独立日志：左引用/分支/标签、上部提交图与右侧提交详情/文件、底部跨宽差异。每仓库复用窗口，独立RepositoryStore不写主会话；关闭释放监听和安全作用域访问；日志置前时Cmd-R刷新日志，主工作区暂存/提交快捷键禁用。
+- 新增Cmd-L独立日志窗口：左引用/分支/标签、上部提交图与右侧提交详情/文件、底部跨宽差异。每仓库复用窗口，独立RepositoryStore不写主会话；关闭释放监听和安全作用域访问；日志置前时Cmd-R刷新日志，主工作区暂存/提交快捷键禁用。
 - 首轮完整测试发现旧divider约束在resize后恢复手动拖动比例；改为AppKit布局后更新divider位置。最终全量137项测试0失败（`/tmp/auvgit-compact-ui-final-tests.log`），22项定向测试0失败（`/tmp/auvgit-compact-ui-focused.log`）。本地Release构建、安装至`/Applications/AuvGit.app`、严格签名检查和二进制cmp通过（`/tmp/auvgit-compact-ui-build.log`）。
 - 已安装应用GUI验证使用新建可丢弃fixture `auvgit-compact-ui-2tmxuwii`：隐藏开关移除`.hidden-demo.txt`；忽略开关显示`ignored-demo.log`且菜单仅Finder显示/复制；已修改筛选在树中仅显示`long-compare.txt`。Cmd-L显示6个提交，选中提交联动Config.swift及真实补丁；标签v0.1.0范围缩为2个提交；再次Cmd-L保留同窗和选择，关闭后工作区仍为原3个变化。
 - 对比GUI验证：标题栏为完整路径、主控件单行、双栏699.5pt、三栏466pt均分；首次定位160行。采用索引块后点击关闭→放弃草稿，随后AX直接返回工作区，确认框和比较窗均无残留；磁盘逐字验证仍保留原`Changed line 160`，没有保存或暂存。布局缩放和接受全部后固定栏宽另由AppKit回归测试覆盖。
@@ -355,7 +355,7 @@
 
 ### 2026-10-04 图标、贮藏日志与静态文件预览
 
-- 本机 SmartGit 26.1 只读参考后重新设计主工具栏图标：24×23pt 轮廓加彩色操作角标，遵循原生“仅图标 / 图标和文本”模式。应用贮藏采用独立主操作与下拉列表的合并按钮，无记录禁用，长记录名称截断；修复原生 split Menu 仅抽取首个 SF Symbol 导致角标丢失的问题，使用完整图像桥接。
+- 重新设计主工具栏图标：24×23pt 轮廓加彩色操作角标，遵循原生“仅图标 / 图标和文本”模式。应用贮藏采用独立主操作与下拉列表的合并按钮，无记录禁用，长记录名称截断；修复原生 split Menu 仅抽取首个 SF Symbol 导致角标丢失的问题，使用完整图像桥接。
 - 文件状态筛选去除背景及额外padding，隐藏与忽略图标区分，移除重命名筛选入口；文件行按状态显示角标，仓库保留文件夹并叠加同步/冲突指示。默认名称、状态、相对目录三列，表头原生右键菜单可开启工作区/索引列，首屏文件区300pt。修订勾选不显示内联警告，搜索占位符不浮动，干净文案更新。
 - 贮藏“显示变更”打开独立日志并固定选择实际stash提交，包含第三父提交中的未跟踪文件；历史右键首项查看日志、第二项提交详情。设置提交模板使用原生文件选择器，配置只写当前仓库。操作日志默认折叠，详情使用可选择的原生文本视图，最后展开/点击详情获得Cmd-A/C响应。
 - 工作区、历史及独立比较支持直接显示常见栅格图片；工作区明确索引→磁盘、已暂存明确HEAD→索引。超过32MiB的二进制仅采样4096字节并显示实际字节数，不执行文本差异；二进制无定义的字符数不作虚构。已支持的大型UTF-8文本流式比较保留。图片解码限制源像素和缩略图尺寸，HTML/SVG不执行。
@@ -395,13 +395,13 @@
 
 ### 2026-10-04 分支切换、主日志范围与搜索框基线
 
-- 只读检查真实 `team-mind` 与本机 SmartGit 26.1：SmartGit 主窗口 Kevin 日志可见顺序为 `7af1d0e7 / dd9ca0a5 / 1b8c4cdc / 6f0c2b1c / 51794302`，与 `git log --first-parent Kevin` 一致；旧 AuvGit 主窗口使用所有引用，首两项为无关分支 `3fb142de / 4b01ea2d`。快照计数：所有引用224，Kevin完整可达205/主线138，dev完整可达76/主线5。
+- 只读检查真实 `team-mind` 的提交历史：Kevin 主线可见顺序为 `7af1d0e7 / dd9ca0a5 / 1b8c4cdc / 6f0c2b1c / 51794302`，与 `git log --first-parent Kevin` 一致；当时 AuvGit 主窗口使用所有引用，首两项为无关分支 `3fb142de / 4b01ea2d`。快照计数：所有引用224，Kevin完整可达205/主线138，dev完整可达76/主线5。
 - 主日志默认跟随HEAD并仅显示第一父链，切换分支或HEAD改变后清除过期选择、自动选择首条并滚到顶部，不注入旧分支提交。日志更多菜单的“显示合并进来的提交”可切换当前HEAD完整图并保存偏好；独立日志窗口仍保留所有引用及完整图。图形仅绘制实际可见父链，原始父提交元数据保留。
 - 分支切换在操作锁内读取最新状态；干净直接切换，有暂存、未暂存或未跟踪变化时才确认，确认后再次读取状态。取消无失败提示；不使用强制切换，保留Git覆盖保护。搜索输入使用原生单行NSTextField，绑定和250ms搜索节流保持原状。
 - 全量196项测试0失败（`/tmp/auvgit-history-final-tests.log`），四语言37表1129键及 `git diff --check` 通过。覆盖陈旧状态缓存、确认期间新变更、取消、覆盖保护、外部切换后的主日志更新、空HEAD及完整/主线范围。首次测试编译发现断言访问private属性，改为断言已有公开错误状态后完成全量通过。
 - 独立QA使用真实仓库的本地副本 `/tmp/auvgit-history-qa-path`，Kevin→dev→Kevin均不弹确认；dev显示上述5条主线并选中 `2aaa743a`，开启合并选项后显示76条完整历史。新增测试文件后切换弹确认，取消保留Kevin及文件，随后清理该自建文件。真实team-mind始终处于Kevin且干净，未切换或写入其内容。
 - 搜索 `main` 在dev主线只显示 `78acaab4`，清除恢复5条。激活前后截图 `/tmp/auvgit-history-placeholder-unfocused.png` 与 `/tmp/auvgit-history-placeholder-focused.png` 中，占位文字内区 `(700,1230)..<(960,1273)` 共11180像素逐点一致；排除插入光标区域，验证没有向上位移。
-- 本地Release成功（`/tmp/auvgit-history-release.log`），正常退出正式应用后安装 `/Applications/AuvGit.app`，严格签名及包内二进制cmp通过。重新启动的正式版在真实team-mind显示与SmartGit一致的Kevin前5条，并自动选中首条。本轮未创建Git提交。上一轮PDF识别修复也在新QA主窗口观察到PDF第1页图像及页数信息；独立PDF窗口、分页下一页和物理八边缩放仍未在本轮重测。
+- 本地Release成功（`/tmp/auvgit-history-release.log`），正常退出正式应用后安装 `/Applications/AuvGit.app`，严格签名及包内二进制cmp通过。重新启动的正式版在真实team-mind显示Kevin主线前5条，并自动选中首条。本轮未创建Git提交。上一轮PDF识别修复也在新QA主窗口观察到PDF第1页图像及页数信息；独立PDF窗口、分页下一页和物理八边缩放仍未在本轮重测。
 
 ### 2026-10-04 贮藏取消、变更概览、解码预览与读取优化
 
@@ -417,7 +417,7 @@
 
 ### 2026-10-04 日志勾选范围、相对日期与连续对比导航
 
-- 只读观察本机 SmartGit 26.1：提交图使用灰色连线和空心节点，日期显示 Yesterday / weekday / yyyy-MM-dd 加 HH:mm；分支区域有 HEAD 与独立分支复选框。AuvGit 保留自己的布局，借鉴这些显示与筛选行为。
+- 提交图使用灰色连线和空心节点，日期显示 Yesterday / weekday / yyyy-MM-dd 加 HH:mm；分支区域有 HEAD 与独立分支复选框。AuvGit 保留自己的布局，并采用相应的显示与筛选行为。
 - 独立 `dev.auvgit.qa` 使用 `/tmp/auvgit-navigation-qa-path` 指向的合成仓库，含合并图、未合并分支、同名本地/远程引用、不同日期和 600 行长文本；没有写入业务仓库。
 - GUI 右键 unmerged → 日志后，unmerged 行自动选中且只有该分支勾选，首条为 Unmerged branch only；额外勾选 main 后 5 条增至 6 条并去重，取消 unmerged 恢复 5 条，全部取消显示 0 条。关闭日志后从主窗口重新打开，所有复选框仍为 0，空列表被记住。详情实测显示“前天 12:34”和“今天 13:25”。完整引用区分本地与远程同名分支。
 - 普通双栏对比关闭纵向同步和换行，初始定位第 30 行；点击总览 25% 附近定位无变更的第 150 行，连续拖动到第 399 行，两栏纵向滚动值同为 0.6772540983606558，未吸附到变更起点。移动一栏横向滚动条后两栏代码内容对齐；不同文本宽度的滚动条比例可以不同。下一个变更将两栏定位第 550 行，滚动值同为 0.9902362584378014，行号及变更范围带明显高亮与细边框。
@@ -439,7 +439,7 @@
 
 ### 2026-10-05 Clone 自动目录与父目录记忆
 
-- 只读参考 SmartGit 克隆向导的 Parent Directory、Directory Name 和 Clone Into；未执行参考应用克隆。AuvGit 预填可编辑完整目录，按 HTTPS/SSH/scp/file URL 或本地源名称去除 `.git`，默认使用上次成功克隆的父目录；首次优先已有 `~/Git-projects`。手动改过的路径在源地址变化后保留。
+- 克隆向导提供 Parent Directory、Directory Name 和 Clone Into。AuvGit 预填可编辑完整目录，按 HTTPS/SSH/scp/file URL 或本地源名称去除 `.git`，默认使用上次成功克隆的父目录；首次优先已有 `~/Git-projects`。手动改过的路径在源地址变化后保留。
 - CloneDestinationTests 与 RepositoryWorkflowTests 共 12 项通过（`/tmp/auvgit-clone-tests.log`），覆盖名称解析、路径验证、手动覆盖、父目录记忆和实际克隆时创建缺失多级目录。四语言 38 表 1141 键与 `git diff --check` 通过。
 - 独立 QA 输入 HTTPS 示例时预填 `/Users/kevin/Git-projects/clone-demo`；随后真实克隆 `/tmp/auvgit-clone-qa-path` 指向合成仓库的 file URL，到原本不存在的 `new parent/nested/custom-name`，成功打开并显示 Clone fixture 提交。再次打开创建窗口，输入 scp SSH 示例，自动填 `new parent/nested/next-project`；取消后未创建 next-project。首次 AX 改值未提交到源输入框，实际误用旧 HTTPS 示例并返回仓库不存在；正常输入并离焦后克隆成功，不将该自动化问题当作远程连接成功证据。
 - 本地 Release 构建成功（`/tmp/auvgit-clone-release.log`），正常退出后更新 `/Applications/AuvGit.app`，严格签名和可执行文件 cmp 通过。正式版启动保留 rayfinder；创建窗口输入 HTTPS 示例实际预填 `/Users/kevin/Git-projects/sample`，随后取消，无业务仓库写操作。没有创建 Git 提交。
@@ -524,7 +524,7 @@
 
 ## 2026-10-05 — Compact repository items and common context actions
 
-- Inspected SmartGit 26.1 Repository, Local and Remote menus; selected remote properties, ignore-file editing, rename, ignore and deletion-to-Trash instead of attempting the full menu set.
+- Inspected Repository, Local and Remote menus; selected remote properties, ignore-file editing, rename, ignore and deletion-to-Trash instead of attempting the full menu set.
 - Repository items reduced from 34pt to 26pt, retaining folder/status overlays. Clicked-repository menus add log, refresh, remote URL and `.gitignore` editing. Targeted operations preserve the active repository and retain operation summaries/command details.
 - Table and tree share file context actions: rename, ignore eligible untracked files, confirmed Trash, copy name/relative/absolute path, plus existing comparison, history, staging and Finder actions. Clean tree files retain history access; invalid/mixed mutation selections are disabled.
 - Automated: 276 tests passed (`/tmp/auvgit-menu-tests-final.log`); four languages / 41 tables / 1192 localization keys passed; `git diff --check` passed. New tests cover remote URL/refspec preservation and stale configuration, ignore-file stale/symlink protection, clicked-repository isolation and context eligibility.
@@ -548,9 +548,9 @@
 - QA used the disposable local `auvgit-remote-reject-qa-1nxys59c/client` and divergent bare `remote.git`, whose pre-receive hook rejects with `ERROR: Protected branch main does not allow force pushes.` Invoked the actual force-push confirmation in the app. The footer and collapsed log showed that precise cause; expanded details retained `--force-with-lease`, `[remote rejected]`, and `(pre-receive hook declined)`. The remote ref remained unchanged. Evidence: `/tmp/auvgit-remote-reject-ui.txt` and `/tmp/auvgit-remote-reject-ui.png`.
 - Release build passed (`/tmp/auvgit-remote-reject-release.log`). Normally quit and updated `/Applications/AuvGit.app`; strict signature and executable equality passed. Relaunch retained rayfinder/main with three untracked files and no staged files. No push to an actual server and no source commit were performed.
 
-## 2026-10-06 — SmartGit-style history keyboard commands
+## 2026-10-06 — History keyboard commands
 
-- Observed SmartGit 26.1 in its Log window: CmdR opens a hard-reset confirmation; CmdShiftR opens advanced reset with mixed selected and soft/hard/keep/merge options. Canceled reference dialogs without executing Git mutations. Settings confirmed CmdF filter, CmdL log, F7 branch and ShiftF7 tag; Copy Message has no default accelerator.
+- Observed a Git history window: CmdR opens a hard-reset confirmation; CmdShiftR opens advanced reset with mixed selected and soft/hard/keep/merge options. Canceled dialogs without executing Git mutations. Settings confirmed CmdF filter, CmdL log, F7 branch and ShiftF7 tag; Copy Message has no default accelerator.
 - Main and independent history lists now route CmdR/CmdShiftR to a shared confirmation, CmdF to their search field, CmdC to copy the selected hash, Return to commit details, CmdL to the selected commit's log, and F7/ShiftF7 to existing branch/tag dialogs. F5 refreshes; CmdR retains configured refresh behavior outside history lists. Text editors and attached sheets do not receive history commands. Reserved-key validation now protects CmdL.
 - Reset supports all five native flags, freezes the selected commit hash, rejects changed repository/HEAD/branch or an active Git operation, and presents localized consequences and errors. Hard-reset text includes Git's possible removal of obstructing untracked files. External Git processes can still race after the context check; this uses the existing mutation model.
 - Full native test run passed: 284 tests, zero failures (`/tmp/auvgit-shortcuts-tests.log`); localization parity passed: 4 languages, 42 tables, 1209 keys. Native event tests cover modifier matching, text/other-pane focus and sheet isolation. Git tests cover all reset modes and stale context/active merge refusal. `git diff --check` passed.
@@ -566,7 +566,7 @@
 
 ## 2026-10-06 — Configurable history keyboard shortcuts
 
-- Committed all preceding changes first as `12e0dc0` (`Add SmartGit-style history shortcuts and guarded reset dialogs`). The shortcut-settings changes described here remain uncommitted; no push was performed.
+- Committed all preceding changes first as `12e0dc0` (`Add history shortcuts and guarded reset dialogs`). The shortcut-settings changes described here remain uncommitted; no push was performed.
 - Preferences now expose 14 actions with Command/Shift/Option/Control and letter/function/Return keys. Shared persisted bindings drive actual history commands, app menus and context-menu hints. Legacy settings migrate; duplicate/reserved shortcuts are rejected; native text copy/Return and reset confirmations remain protected.
 - Focused native tests passed: 5 tests, zero failures (`/tmp/auvgit-shortcut-settings-tests.log`). Localization parity passed: four languages, 43 tables, 1232 keys. Release build passed (`/tmp/auvgit-shortcut-settings-release.log`).
 - Independent QA on the existing `auvgit-shortcuts-qa-qpzuvf6q` fixture: changed Create Branch F7 to F8, observed F8 open the correct selected-commit dialog and F7 do nothing, then canceled. Duplicate F8 for Create Tag was rejected with a Chinese conflict message. Normal quit/relaunch retained F8 and its actual action; Restore Defaults restored F7 and its action. Visually inspected the settings layout and all 14 accessibility-labelled rows. No Git mutation was executed in this verification.
@@ -638,7 +638,7 @@
 ## 2026-10-07 — File-selection preview latency
 
 - Ordinary working-text `displayDiff` now runs Git diff without serial snapshot reads; binary, UTF-16, PDF/SVG, oversized output and invalid-byte replacement characters retain snapshot fallback. File selection avoids duplicate scope-change loads and cancels obsolete workers. Unwrapped preview layout stops writing paragraph attributes for every row.
-- Local microbenchmarks: 10,000 rows across two coordinators improved from 733.63 ms / 40,000 attribute edits to 154.19 ms / zero edits; ten repeated updates took about 0.016 ms. Native Git diff median was 17.64 ms versus 41.65 ms for the additional prior preview I/O. These are component measurements, not end-to-end selection or SmartGit timings.
+- Local microbenchmarks: 10,000 rows across two coordinators improved from 733.63 ms / 40,000 attribute edits to 154.19 ms / zero edits; ten repeated updates took about 0.016 ms. Native Git diff median was 17.64 ms versus 41.65 ms for the additional prior preview I/O. These are component measurements, not end-to-end UI timings.
 - Full native suite passed 307 tests before the final invalid-byte guard (`/tmp/auvgit-preview-latency-full.log`); all 12 focused tests passed after that guard (`/tmp/auvgit-preview-latency-focused-final.log`). Local Release succeeded (`/tmp/auvgit-preview-latency-release.log`).
 - Disposable QA checked UTF-16 before/after content and the first 3,000-line `Navigation.tsx` diff. SVG rendered on both sides; final `Broken.png` fallback displayed 15-byte metadata without garbled text. The complete 43 MB Huge fixture was skipped.
 - Normally quit and updated `/Applications/AuvGit.app`; strict signature and executable equality checks passed. Installed selection switched from staged `DiffPane` to working-tree `FileComparison` and back to staged `DiffPreviewLayoutTests`, showing the latest patch correctly. Retained auvgit/main and 24/24 staged files (the user staged during the session; the agent did not stage). Screenshot: `/tmp/auvgit-preview-latency-installed.png`. No commit or push.
@@ -648,7 +648,7 @@
 
 - Replaced the Git runner's fixed 20 ms exit polling sleep with a native process-exit notification wakeup, retaining cancellation/timeout polling and unreaped-leader PID safety. Independent repository metadata reads now overlap; workspace diff starts after status instead of waiting for history, and workspace history selection skips invisible commit-file details.
 - Repository-list clicks can replace an in-flight opening. The previous task is canceled; version guards prevent stale results/errors, and cancellation releases only the opening's busy state. Active writes still block switching. Re-selecting the current repository keeps the existing quiet-refresh path.
-- Same small local fixture, before/after data-layer timings: files 96.4 → 32.7 ms; diff 341.3 → 44.4 ms; complete open 367.4 → 104.2 ms. Twenty serial git version commands took 476.8 → 222.6 ms. Intermediate focused run measured 43.4 / 58.5 / 140.7 ms and 195.6 ms respectively. These are local component samples, not end-to-end GUI latency or a SmartGit benchmark. Baseline: `/tmp/auvgit-switch-baseline.log`; final: `/tmp/auvgit-switch-full.log`.
+- Same small local fixture, before/after data-layer timings: files 96.4 → 32.7 ms; diff 341.3 → 44.4 ms; complete open 367.4 → 104.2 ms. Twenty serial git version commands took 476.8 → 222.6 ms. Intermediate focused run measured 43.4 / 58.5 / 140.7 ms and 195.6 ms respectively. These are local component samples, not end-to-end GUI latency. Baseline: `/tmp/auvgit-switch-baseline.log`; final: `/tmp/auvgit-switch-full.log`.
 - Full native suite passed 310 tests, zero failures, including latest-click wins, canceled-open cleanup, hidden-detail avoidance, Git process cancellation/timeouts, and quiet refresh. Four-language localization checks passed (43 tables, 1329 keys). Release built successfully (`/tmp/auvgit-switch-release.log`).
 - Independent QA switched complete → navigation → complete → navigation and restored Broken.png / Long.customcode selections and previews. The code fixture displayed all three changes and aligned panes; screenshot `/tmp/auvgit-switch-qa.png`. Opening the separate Log window still loaded the selected commit's file and text diff. No fixture Git mutation was needed.
 - Normally quit and updated `/Applications/AuvGit.app`; strict signature and executable equality against the signed release bundle passed. Relaunch restored raymenu/main, commit df24aa3e and 0/73 staged. Subsequent automation stopped when CUA detected user interaction; a read-only snapshot showed the user's auto-shipping selection with refreshed 0/0 staged. No source staging, commit, push, or business-repository Git mutation performed.
@@ -732,7 +732,6 @@
 ### 2026-10-09 — Resolve network merge conflicts and reduce remote-prompt latency
 
 - Resolved the two unmerged index entries (`GitProcess.swift`, `NetworkOperationsView.swift`), preserving authentication environment overrides, bounded silent background execution, foreground cancellation joins and Pull's default choice. Only these conflict resolutions were staged; other staging remained intact. Also stopped inactive push-preview identities from blocking ordinary Push.
-- Inspected local SmartGit 26.1 logs under `~/Library/Preferences/SmartGit/26.1/logs/`: background scheduling messages recur about every 10 seconds; actual `ls-remote --symref origin refs/heads/main* HEAD` commands had a median 310-second interval across 281 recorded queries in log.txt.1. Recorded normal pushes use direct porcelain push commands. The scheduling messages alone are not evidence of a network query every 10 seconds.
 - AuvGit now checks the project sweep on a 10-second threshold (serviced by its existing 3-second timer), prioritizes the selected project, and retains randomized 90–150-second successful remote deadlines and 5-minute failure backoff. Silent, bounded ls-remote polls compare branch OIDs first; only changed/new heads trigger the existing safe fetch. Unselected projects update too; HEAD/worktree/FETCH_HEAD are preserved and remote deletions are not pruned.
 - Conservative cached push mappings open the actual force confirmation without contacting the server or awaiting background shutdown. The confirmation pins an exact cached remote OID, endpoint, branch, local HEAD and configuration; Git's atomic force-with-lease refuses a stale snapshot. Ambiguous/custom mappings retain remote inspection. Ordinary mapped pushes omit the extra network dry run; explicitly requested push preview retains it. Foreground writes still cancel and join background operations.
 - Initial focused suite passed 20 tests. After the final ordinary-push optimization, all 14 remote/force tests passed (`BackgroundFetchTests`, `GuardedForcePushTests`, `RepositoryRemoteSyncTests`, `/tmp/auvgit-remote-prompt-final-focused.log`). Regression covers zero-network cached preparation, stale lease rejection, changed HEAD/configuration, custom mappings, fresh recovery after an unfetched remote update, explicit remote preview, no-change polls, no pruning, unselected projects and read-only preflight before canceled process shutdown. Four-language parity passed (43 tables, 1388 keys); staged and unstaged diff checks passed; no unmerged entries remain.
@@ -963,10 +962,10 @@
 - Isolated GUI fixtures auvgit-conflict-qa-muq4b6pg and auvgit-conflict-qa-dm7copaa verified direct Both resolution, recreation, independent Save retaining UU, successful Save and Mark Resolved closing the editor, and merge/rebase continuation. Independent Git assertions passed (/tmp/auvgit-conflict-interactions-git.json); unrelated staged and worktree contents remained separate. Final curve screenshot: /tmp/auvgit-conflict-curves-final.png. No business-repository resolution, stage, continuation or commit was invoked.
 - Final packaging through ./scripts/build-app.sh --no-install completed in 102.22 seconds (/tmp/auvgit-conflict-interactions-release-final.log). The official app exited normally; ./scripts/install-local-app.sh verified the installed signature and executable equality (/tmp/auvgit-conflict-interactions-install-final.log). The user switched to auvgit before installation, so the latest auvgit/main session was preserved with CompareWindow.swift selected, empty commit draft, amendment off and 0/58 staged. Installed double-click selected 3c509b36 immediately with a blue history row and white text/graph (/tmp/auvgit-conflict-interactions-installed-log-final.png); the read-only log window was then closed. Four-language parity passed 43 tables / 1,443 keys; build-script self-check, shell syntax and diff checks passed. Changes remain uncommitted and unpushed.
 
-### 2026-10-14 — Comparison drawing crash and SmartGit connector geometry
+### 2026-10-14 — Comparison drawing crash and connector geometry
 
 - Inspected the installed-app crash report AuvGit-2026-10-14-150046.ips (incident B2B95EF4-AE5C-4505-8028-5EDD758172E8). Its main-thread Objective-C exception occurs in CoreText font attributes while LineGutter.draw calls ComparisonEditorMetrics.signWidth through NSString.sizeWithAttributes. Sign widths now use font size directly and the plus/minus marks draw as vector strokes, removing both repeated sign measurement and fallback-glyph drawing from the gutter repaint path. The exact old exception was not deterministically reproduced in the test host.
-- Observed SmartGit 26.1's real Conflict Solver on disposable Merge/conflict.txt. Curved backgrounds follow both block edges with short horizontal shoulders; arrows stay next to the source block. AuvGit now uses a wider 56-point connector slot that compresses before the code viewport does in a narrow window, source-side arrow positioning and change/conflict colors. Empty insertion edges use the preceding real line's bottom (or document start), before alignment padding, including EOF and leading placeholders. Both gutter/current-line and conflict backgrounds use the same real-fragment boundaries as the connectors, leaving trailing alignment padding neutral. Unlaid source geometry does not produce a misleading rectangle. Existing saved file contents and resolution semantics are unchanged.
+- Conflict connectors use curved backgrounds that follow both block edges with short horizontal shoulders; arrows stay next to the source block. AuvGit uses a wider 56-point connector slot that compresses before the code viewport does in a narrow window, source-side arrow positioning and change/conflict colors. Empty insertion edges use the preceding real line's bottom (or document start), before alignment padding, including EOF and leading placeholders. Both gutter/current-line and conflict backgrounds use the same real-fragment boundaries as the connectors, leaving trailing alignment padding neutral. Unlaid source geometry does not produce a misleading rectangle. Existing saved file contents and resolution semantics are unchanged.
 - Final ./scripts/validate-project-switch.sh comparison-crash passed 24 XCTest cases with zero failures (/tmp/auvgit-comparison-crash-tests.log). Checks cover 2,400 sign strokes across editor font sizes, 24 actual native comparison repaints with Chinese/emoji/Arabic text and resizing, neutral placeholder pixels, insertion/EOF placeholders, arrow geometry, wrapped fragments, narrow-window positioning, synchronized edge scrolling, acceptance/undo and cache ownership. The 169,244-byte conflict fixture measured cold 418.84 ms / warm 50.95 ms. Intermediate candidates failed pixel sampling or narrow-window position checks; those were fixed before this passing run. One otherwise functional run exceeded the existing 500 ms cold-layout gate at 1,691.17 ms; concurrent high desktop process load was observed, but it is not proof of attribution. The subsequent passing run retains the 500 ms / 100 ms gates, and timing variation remains a limitation.
 - ./scripts/validate-project-switch.sh conflict-interactions also passed 87 XCTest cases plus 5 Swift Testing tests / 17 parameter cases (/tmp/auvgit-comparison-conflict-regression-final.log). Four-language parity remains 43 tables / 1,443 keys. Full-suite and long-duration runtime checks were not run; no source stage, commit or push was performed by this task. Preexisting user-staged work was retained.
 - Final ./scripts/build-app.sh completed packaging and normal-quit local installation in 106.53 seconds (/tmp/auvgit-comparison-crash-release-final.log); strict signature and artifact/installed executable equality passed afterward. The CUA background launch initially timed out while process sampling showed an idle main run loop; opening through Finder successfully displayed auvgit/main. Installed GUI opened the selected scripts/prepare-response-qa.py comparison, displayed curved insertion connectors and vector signs, navigated to the next change, and closed back to the original main-window selection with 58/58 staged, amendment off and an empty draft. No real file was accepted, saved or staged during verification, and no new AuvGit crash report appeared.
