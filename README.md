@@ -3,7 +3,7 @@
 AuvGit 是个原生 macOS Git 工作台。它把查看改动、整理提交、管理分支和同步远端放在一处，让日常 Git 操作在一个熟悉的 macOS 界面里完成。
 
 <p>
-  <img src="docs/screenshots/workspace.png" width="100%" alt="AuvGit 完整工作区：文件状态、差异、提交历史和提交面板" />
+  <img src="docs/screenshots/workspace.webp" width="100%" alt="AuvGit 主界面完整窗口，面板内以中英文标注各区域功能" />
 </p>
 
 ## 可以做什么
@@ -18,9 +18,9 @@ AuvGit 是个原生 macOS Git 工作台。它把查看改动、整理提交、�
 下面展示提交历史、文件比较器和设置等完整应用界面：
 
 <p>
-  <img src="docs/screenshots/history.png" width="460" alt="AuvGit 提交历史与分支图完整窗口" />
-  <img src="docs/screenshots/comparison.png" width="100%" alt="AuvGit 文件比较器完整窗口" />
-  <img src="docs/screenshots/preferences.png" width="460" alt="AuvGit 设置完整窗口" />
+  <img src="docs/screenshots/history.webp" width="100%" alt="AuvGit 提交历史与分支图完整窗口，100 条提交和变更文件列表" />
+  <img src="docs/screenshots/comparison.webp" width="100%" alt="AuvGit 文件比较器完整窗口，展示 README 双侧差异" />
+  <img src="docs/screenshots/preferences.webp" width="460" alt="AuvGit 设置完整窗口" />
 </p>
 
 `⌘O` 打开仓库，`⌘R` 刷新，`⌘T` 暂存所选文件。Pull 使用 fast-forward；远端认证沿用本机 Git 凭据和 SSH agent。

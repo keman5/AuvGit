@@ -86,7 +86,7 @@ struct HistoryResetSheet: View {
                         }, onSuccess: { dismiss() })
                         resetting = true
                     } catch {
-                        self.error = OperationFailure.display(error.localizedDescription)
+                        self.error = OperationFailure.message(error, repository: request.repositoryURL)
                     }
                 }.disabled(context == nil || resetting)
             }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
@@ -98,7 +98,7 @@ struct HistoryResetSheet: View {
                 }
                 context = try await repository.resetContext()
             } catch {
-                self.error = OperationFailure.display(error.localizedDescription)
+                self.error = OperationFailure.message(error, repository: request.repositoryURL)
             }
         }
     }

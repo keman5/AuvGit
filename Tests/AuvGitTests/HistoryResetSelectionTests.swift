@@ -85,8 +85,8 @@ final class HistoryResetSelectionTests: XCTestCase {
         let styles = HistoryGraphStylePlan(commits: commits, remoteBranchNames: [])
         let repositoryURL = try XCTUnwrap(store.repositoryURL)
         let repositoryIdentity = store.graphRepositoryIdentity
-        func history(generation: UUID, repositoryIdentity: UUID) -> NativeCompactHistoryTable {
-            NativeCompactHistoryTable(commits: commits, graph: graph, styles: styles,
+        func history(generation: UUID, repositoryIdentity: UUID, rows: [GitCommit]? = nil) -> NativeCompactHistoryTable {
+            NativeCompactHistoryTable(commits: rows ?? commits, graph: graph, styles: styles,
                 selection: .constant(parent), navigationGeneration: generation,
                 graphWidth: 24, nameWidth: 70, dateWidth: 65, showAvatars: false, showNames: true,
                 showRemoteLabels: true, showTagLabels: true, isBusy: false, hasMore: false, isLoading: false,
@@ -107,7 +107,9 @@ final class HistoryResetSelectionTests: XCTestCase {
         coordinator.performAction(item)
         XCTAssertNil(request, "An open reset menu must never target a different repository, even with the same commits")
 
-        coordinator.parent = history(generation: UUID(), repositoryIdentity: repositoryIdentity)
+        // A refresh can temporarily remove the selected commit from visible rows
+        // while the menu is open. The captured target remains valid in this repository.
+        coordinator.parent = history(generation: UUID(), repositoryIdentity: repositoryIdentity, rows: [])
         coordinator.performAction(item)
 
         let target = try XCTUnwrap(request, "Refreshing history in the same repository must preserve the reset menu target")
