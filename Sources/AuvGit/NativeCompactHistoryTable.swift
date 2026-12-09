@@ -363,7 +363,8 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             guard item.isEnabled,
                   let command = item.representedObject as? MenuCommand,
                   command.scope == menuScope(for: command.action),
-                  parent.commits.contains(where: { $0.hash == command.commit.hash }),
+                  ((command.action == .reset || command.action == .resetAdvanced) && command.scope.repository != nil ||
+                   parent.commits.contains(where: { $0.hash == command.commit.hash })),
                   !command.action.isMutation || !parent.isBusy else { return }
             if let batchText = command.batchText {
                 pasteboard.clearContents()

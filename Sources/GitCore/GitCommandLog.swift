@@ -207,10 +207,15 @@ public enum GitFailureSummary {
         if text.contains("no upstream branch") || text.contains("no tracking information") { return "No upstream branch configured" }
         if text.contains("non-fast-forward") || text.contains("fetch first") || text.contains("not possible to fast-forward") { return "Remote and local branches have diverged" }
         if text.contains("timed out") { return "Git operation timed out" }
+        let hasSSHTransportClue = text.contains("ssh:") || text.contains("kex_exchange_identification")
+            || text.contains("ssh_exchange_identification") || text.contains("ssh_dispatch_run_fatal")
+            || text.contains(" port 22")
         if text.contains("connection closed by") {
-            return "SSH connection closed"
+            return hasSSHTransportClue ? "SSH connection closed" : "Cannot connect to remote"
         }
-        if text.contains("connection reset by") { return "SSH connection reset" }
+        if text.contains("connection reset by") {
+            return hasSSHTransportClue ? "SSH connection reset" : "Cannot connect to remote"
+        }
         if text.contains("could not resolve host") || text.contains("could not resolve hostname") || text.contains("connection refused")
             || text.contains("remote end hung up unexpectedly") || text.contains("no route to host") || text.contains("network is unreachable") || text.contains("failed to connect") {
             return "Cannot connect to remote"

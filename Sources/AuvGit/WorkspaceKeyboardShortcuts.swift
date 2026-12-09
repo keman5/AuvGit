@@ -35,7 +35,7 @@ struct WorkspaceKeyboardRegion: NSViewRepresentable {
                 responder.map { WorkspaceFileFocus.isExposed($0, in: window) } == true
             for command in ShortcutCommand.allCases where (command.scopes.contains(.workspace) || command.scopes.contains(.files)) && shortcuts.binding(command).matches(event) {
                 if textEditing && !command.worksWhileEditingText { continue }
-                if (command == .reset || command == .resetAdvanced), ShortcutFocus.isInComparison(responder) { continue }
+                if command == .reset, ShortcutFocus.isInComparison(responder) { continue }
                 if action(command) { return nil }
             }
             return event
