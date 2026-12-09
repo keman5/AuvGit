@@ -330,8 +330,14 @@ struct MainWindow: View {
                     .resizable().scaledToFit().frame(width: command.id == "create" ? 20 : 24, height: command.id == "create" ? 19 : 23)
                     .accessibilityHidden(true)
             }
-            if showsText { Text(command.title).font(.system(size: 11, weight: .medium)).lineLimit(1) }
-        }.frame(minWidth: 32).frame(width: showsText ? nil : 32, height: 28).contentShape(Rectangle())
+            if showsText || command.id == "search" {
+                Text(command.id == "search" ? designWorkspaceText("Search") : command.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+            }
+            if command.id == "search" {
+                Text("⌘K").font(.system(size: 9, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4).padding(.vertical, 2).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+            }
+        }.frame(minWidth: 32).frame(width: showsText || command.id == "search" ? nil : 32, height: 28).contentShape(Rectangle())
     }
     private func performToolbarCommand(_ id: String) {
         switch id {
@@ -1391,7 +1397,11 @@ private struct WorkspacePaneSplit<Files: View, Diff: View, History: View, Commit
             commit.rootView = Self.focusRoot(model.commit)
         }
         private static func focusRoot<V: View>(_ view: V) -> AnyView {
-            AnyView(view.controlSize(.small).nativeFocusRoot().transaction { $0.animation = nil; $0.disablesAnimations = true })
+            AnyView(view.controlSize(.small).nativeFocusRoot()
+                .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
+                .transaction { $0.animation = nil; $0.disablesAnimations = true })
         }
     }
 }
@@ -1433,6 +1443,7 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     private var diffMinimum: CGFloat { compact ? 160 : 150 }
     private let footerMinimum: CGFloat = 160
     override var isFlipped: Bool { true }
+    override var dividerThickness: CGFloat { AuvGitStyle.panelSpacing }
 
     init(compact: Bool) {
         self.compact = compact

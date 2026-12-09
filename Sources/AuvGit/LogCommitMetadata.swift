@@ -1,37 +1,70 @@
 import SwiftUI
+import AppKit
 import GitCore
 
-/// Keep metadata in compact rows so the changed-file list has room to breathe.
+/// Commit identity and change summary sit at the top of the unified file inspector.
 struct LogCommitMetadata: View {
     let commit: GitCommit
+    let files: [GitCommitFile]
+    let lineStats: GitCommitLineStats?
+
+    private var statusCounts: [(String, Int, Color)] {
+        let groups: [(String, Color)] = [("A", .green), ("M", .orange), ("D", .red), ("R", .blue)]
+        return groups.compactMap { status, color in
+            let count = files.filter { $0.status.hasPrefix(status) }.count
+            return count > 0 ? (status, count, color) : nil
+        }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(commit.subject)
-                    .font(.system(size: 13, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                CommitIdentityDetails(commit: commit, compact: true)
-                HStack(spacing: 10) {
-                    Text(commit.hash).lineLimit(1).truncationMode(.middle)
-                        .help(commit.hash).layoutPriority(1)
-                    if !commit.parents.isEmpty {
-                        Text(logText("Parents") + ": " + commit.parents.map { String($0.prefix(8)) }.joined(separator: ", "))
-                            .lineLimit(1).truncationMode(.middle)
-                            .help(logText("Parents") + ": " + commit.parents.joined(separator: ", "))
-                    }
-                }.font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
-                let message = LogCommitMessage.body(commit)
-                if !message.isEmpty {
-                    Divider()
-                    Text(message).font(.system(size: 12))
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(commit.subject)
+                .font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !LogCommitMessage.body(commit).isEmpty {
+                Text(LogCommitMessage.body(commit)).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
+                Text(commit.author).fontWeight(.medium)
+                if !commit.authorEmail.isEmpty {
+                    Text("<\(commit.authorEmail)>").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Text(commit.date.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }.font(.system(size: 11))
+            HStack(spacing: 6) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(commit.hash, forType: .string)
+                } label: {
+                    Label(commit.shortHash, systemImage: "doc.on.doc")
+                        .font(.system(size: 10, design: .monospaced)).labelStyle(.titleAndIcon)
+                        .padding(.horizontal, 7).frame(height: 20)
+                        .background(Color.secondary.opacity(0.1), in: Capsule())
+                }.buttonStyle(.plain).help(commit.hash).accessibilityLabel(historyActionText("copyHash"))
+                if !commit.parents.isEmpty {
+                    Text(logText("Parents") + " " + commit.parents.map { String($0.prefix(8)) }.joined(separator: ", "))
+                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                ForEach(Array(statusCounts.enumerated()), id: \.offset) { _, item in
+                    let (status, count, color) = item
+                    Text("\(status) \(count)").font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(color).padding(.horizontal, 6).frame(height: 18)
+                        .background(color.opacity(0.12), in: Capsule())
+                }
+                Text("\(files.count) \(historyActionText("files"))")
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                if let lineStats {
+                    Text("+\(lineStats.additions)").foregroundStyle(.green)
+                    Text("−\(lineStats.deletions)").foregroundStyle(.red)
                 }
             }
-            .textSelection(.enabled)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .font(.system(size: 11)).padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel(logText("Commit"))
     }
 }

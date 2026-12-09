@@ -4,14 +4,17 @@ import AppKit
 /// Neutral, adaptive surfaces keep navigation behind the work and code on a solid canvas.
 enum AuvGitStyle {
     static let canvas = Color(nsColor: .textBackgroundColor)
-    static let sidebarColor = adaptive(light: 0.945, dark: 0.155)
+    static let sidebarColor = adaptive(light: 0.962, dark: 0.118)
     static let chromeColor = adaptive(light: 0.978, dark: 0.185)
     static let toolbarColor = adaptive(light: 0.958, dark: 0.165)
     static let sidebar = Color(nsColor: sidebarColor)
     static let chrome = Color(nsColor: chromeColor)
     static let toolbar = Color(nsColor: toolbarColor)
-    static let windowCornerRadius: CGFloat = 8
-    static let border = Color(nsColor: .separatorColor).opacity(0.45)
+    static let windowCornerRadius: CGFloat = 12
+    static let panelCornerRadius: CGFloat = 10
+    static let panelSpacing: CGFloat = 6.5
+    static let gutter = Color(nsColor: adaptive(light: 0.965, dark: 0.085))
+    static let border = Color(nsColor: .separatorColor).opacity(0.22)
     static let horizontalInset: CGFloat = 12
     static let rowHeight: CGFloat = 30
     static let blue = Color.accentColor
@@ -94,7 +97,7 @@ struct AuvGitPaneHeader: View {
             if let count { AuvGitBadge(String(count), tint: .secondary).accessibilityHidden(true) }
         }
         .padding(.horizontal, AuvGitStyle.horizontalInset).frame(height: AuvGitStyle.sectionHeight)
-        .auvGitSectionChrome()
+        .background(AuvGitStyle.canvas)
         .accessibilityElement(children: .combine)
     }
 }

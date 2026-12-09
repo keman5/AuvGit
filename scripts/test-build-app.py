@@ -7,9 +7,31 @@ import unittest
 
 
 class BuildAppInstallTests(unittest.TestCase):
+    def test_packaging_uses_available_disk_image_tool(self):
+        script = Path(__file__).with_name("build.sh").read_text()
+        package = script[script.index('if diskutil image create from --help'):script.index('print "Packaged $DMG"')]
+        for supported in (True, False):
+            with self.subTest(supported=supported):
+                stub = f'''
+set -euo pipefail
+DMG_ROOT="/tmp/source folder"
+DMG="/tmp/AuvGit.dmg"
+function diskutil() {{
+  if [[ "$*" == *--help ]]; then return {0 if supported else 1}; fi
+  print -r -- "diskutil:$*"
+}}
+function hdiutil() {{ print -r -- "hdiutil:$*"; }}
+'''
+                result = subprocess.run(["/bin/zsh", "-f", "-c", stub + package], text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if supported:
+                    self.assertEqual(result.stdout.strip(), "diskutil:image create from --format UDZO --volumeName AuvGit /tmp/source folder /tmp/AuvGit.dmg")
+                else:
+                    self.assertEqual(result.stdout.strip(), "hdiutil:create -volname AuvGit -srcfolder /tmp/source folder -ov -format UDZO /tmp/AuvGit.dmg")
+
     def test_icon_compiler_receives_the_absolute_repository_path(self):
         script = Path(__file__).with_name("build.sh").read_text()
-        compile_icon = script[script.index("xcrun actool "):script.index("swift build --build-system")]
+        compile_icon = script[script.index("xcrun actool "):script.index('swift build "${build_system_args[@]}" -c release')]
         stub = '''
 set -euo pipefail
 ICON_BUILD_DIR="$PWD"
@@ -49,7 +71,7 @@ function swift() {{
 }}
 function mkdir() {{ :; }}
 function ln() {{ :; }}
-function hdiutil() {{ print CALL:package; }}
+function diskutil() {{ if [[ "$*" == *--help ]]; then return 0; fi; print CALL:package; }}
 function ditto() {{ print "CALL:copy $*"; }}
 function rm() {{ print "CALL:remove $*"; }}
 function cmp() {{ print "CALL:compare $*"; }}

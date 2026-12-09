@@ -5,13 +5,18 @@ caffeinate -di -w $$ &
 BUILD_CAFFEINATE_PID=$!
 trap 'kill "$BUILD_CAFFEINATE_PID" 2>/dev/null || true' EXIT
 if command -v go >/dev/null 2>&1; then go clean -cache; fi
+build_system_args=()
+if ! xcrun metal --version >/dev/null 2>&1 && swift build --help | command grep -q 'default: swiftbuild'; then
+  print -u2 'Metal toolchain unavailable; using the legacy Swift build system. Install it with: xcodebuild -downloadComponent MetalToolchain'
+  build_system_args=(--build-system native)
+fi
 # Every test preset is registered here so dispatch and help use the same names.
 test_flags=()
 test_preset() {
   local flag="$1" filter="$2" configuration="${3:-debug}" skip="${4:-}"
   test_flags+=("$flag")
   [[ "$requested" == "$flag" ]] || return 0
-  local -a arguments=(test --build-system native)
+  local -a arguments=(test "${build_system_args[@]}")
   if [[ "$configuration" == release ]]; then arguments+=(-c release); fi
   arguments+=(--filter "$filter")
   if [[ -n "$skip" ]]; then arguments+=(--skip "$skip"); fi
@@ -98,8 +103,8 @@ if [[ ! -s "$ICON_BUILD_DIR/Assets.car" ]]; then
   print -u2 "Missing compiled application icon: $ICON_BUILD_DIR/Assets.car"
   exit 1
 fi
-swift build --build-system native -c release
-BUILD_BIN_PATH="$(swift build --build-system native -c release --show-bin-path)"
+swift build "${build_system_args[@]}" -c release
+BUILD_BIN_PATH="$(swift build "${build_system_args[@]}" -c release --show-bin-path)"
 APP="$PWD/.artifacts/AuvGit.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
@@ -179,7 +184,11 @@ DMG_ROOT="$ICON_BUILD_DIR/dmg"
 mkdir -p "$DMG_ROOT"
 ditto "$APP" "$DMG_ROOT/AuvGit.app"
 ln -s /Applications "$DMG_ROOT/Applications"
-hdiutil create -volname AuvGit -srcfolder "$DMG_ROOT" -ov -format UDZO "$DMG"
+if diskutil image create from --help >/dev/null 2>&1; then
+  diskutil image create from --format UDZO --volumeName AuvGit "$DMG_ROOT" "$DMG"
+else
+  hdiutil create -volname AuvGit -srcfolder "$DMG_ROOT" -ov -format UDZO "$DMG"
+fi
 print "Packaged $DMG"
 if $INSTALL_APP; then
   LOCAL_APP="/Applications/AuvGit.app"

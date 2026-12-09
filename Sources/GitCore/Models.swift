@@ -152,6 +152,11 @@ public struct GitCommitFile: Identifiable, Hashable, Sendable, Codable {
     public let originalPath: String?
     public init(path: String, status: String, originalPath: String? = nil) { self.path = path; self.status = status; self.originalPath = originalPath }
 }
+public struct GitCommitLineStats: Hashable, Sendable {
+    public let additions: Int
+    public let deletions: Int
+    public init(additions: Int, deletions: Int) { self.additions = additions; self.deletions = deletions }
+}
 public struct GitStash: Identifiable, Hashable, Sendable, Codable {
     public var id: String { ref }
     public let ref: String

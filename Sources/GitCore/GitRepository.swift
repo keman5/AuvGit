@@ -308,6 +308,18 @@ public actor GitRepository {
         }
         return result
     }
+    public func commitLineStats(hash: String) async throws -> GitCommitLineStats {
+        let output = try await run(["show", "--format=", "--root", "--first-parent", "--numstat", "-z", hash, "--"]).text
+        var additions = 0, deletions = 0
+        for record in output.split(separator: "\0") {
+            let fields = record.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count >= 3 else { continue }
+            if let added = Int(fields[0]), let removed = Int(fields[1]) {
+                additions += added; deletions += removed
+            }
+        }
+        return GitCommitLineStats(additions: additions, deletions: deletions)
+    }
     public func diff(target: DiffTarget, ignoreWhitespace: Bool = false) async throws -> String {
         var args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"]
         if ignoreWhitespace { args.append("--ignore-all-space") }

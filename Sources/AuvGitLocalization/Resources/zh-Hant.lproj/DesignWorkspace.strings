@@ -1,6 +1,7 @@
 "Status" = "狀態";
 "All" = "全部";
 "Search files, commits, branches…" = "搜尋檔案、提交、分支…";
+"Search" = "搜尋";
 "Commits" = "提交";
 "Search all commit history" = "搜尋全部提交歷史";
 "Commit history" = "提交記錄";

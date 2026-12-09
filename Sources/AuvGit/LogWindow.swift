@@ -170,6 +170,7 @@ private struct LogWindowContent: View {
     @State private var name = ""
     @State private var parent = 1
     @State private var fileSortOrder: [KeyPathComparator<GitCommitFile>] = []
+    @State private var commitLineStats: GitCommitLineStats?
     private struct Mutation: Identifiable {
         let id = UUID()
         let action: HistoryAction
@@ -188,13 +189,22 @@ private struct LogWindowContent: View {
                             onAction: historyAction, onShowChanges: { if let path = store.selectedCommitPath { compare(path) } }, showsDetails: false, remoteBranchNames: Set(store.branches.filter(\.isRemote).map(\.name)), visibleRemoteBranchNames: store.visibleHistoryRemoteBranchNames, currentBranch: store.branches.first { $0.isCurrent && !$0.isRemote }, localUnpushedCommitHashes: store.localUnpushedCommitHashes, navigationGeneration: branchSelection.navigationGeneration, onJump: jump, authorFilter: $store.historyAuthor, selectedCommitIDs: store.selectedHistoryIDs, onSelectCommits: store.selectHistoryRows, virtualRows: store.historyVirtualRows, onGraphDrop: store.performHistoryGraphDrop, overlapLoader: store.loadHistoryOverlap, graphRepositoryIdentity: store.graphRepositoryIdentity, branches: store.branches, graphHeadCommitID: store.graphHeadCommitID)
                             .frame(minWidth: 520, minHeight: 270, idealHeight: 470)
                             .background { if let historyFocus { WorkspaceFileFocusRegion(focus: historyFocus) } }
-                        VSplitView {
-                            commitMetadata.frame(minWidth: 270, minHeight: 90, idealHeight: 120, maxHeight: 220)
-                            changedFiles.frame(minWidth: 270, minHeight: 130, idealHeight: 220)
-                        }.frame(minWidth: 270, idealWidth: 420, maxWidth: 580)
-                    }.frame(minHeight: 300, idealHeight: 500), comparison:
+                        VStack(spacing: 0) {
+                            commitMetadata.frame(minHeight: 110, idealHeight: 145, maxHeight: 220)
+                            Rectangle().fill(AuvGitStyle.border).frame(height: 0.5)
+                            changedFiles.frame(minHeight: 180)
+                        }
+                        .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                        .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                        .frame(minWidth: 270, idealWidth: 420, maxWidth: 580)
+                    }
+                    .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
+                    .frame(minHeight: 300, idealHeight: 500), comparison:
                     DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, preview: store.staticPreview, leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle)
+                        .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                        .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
                 )
+                .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
             }
             Divider()
             HStack(spacing: 10) {
@@ -219,6 +229,7 @@ private struct LogWindowContent: View {
             .onChange(of: store.checkedHistoryRefs) { _, _ in branchSelection.cancel() }
             .onChange(of: store.historyNavigationGeneration) { _, _ in branchSelection.reset() }
             .onChange(of: store.selectedCommit) { _, _ in guard !store.isRestoringViewState else { return }; store.historyPrimarySelectionChanged() }
+            .task(id: store.selectedCommit) { await loadCommitLineStats() }
             .onChange(of: store.selectedCommitPath) { _, _ in guard !store.isRestoringViewState else { return }; Task { await store.loadDiff() } }
             .onChange(of: store.historySearch) { _, _ in guard !store.isRestoringViewState else { return }; store.scheduleSearch() }
             .onChange(of: store.historyAuthor) { _, _ in guard !store.isRestoringViewState else { return }; store.scheduleSearch() }
@@ -321,9 +332,18 @@ private struct LogWindowContent: View {
     }
     private var commitMetadata: some View {
         Group {
-            if let commit { LogCommitMetadata(commit: commit) }
+            if let commit { LogCommitMetadata(commit: commit, files: store.commitFiles, lineStats: commitLineStats) }
             else { AuvGitEmptyState(title: logText("Select a commit"), systemImage: "clock.arrow.circlepath") }
         }.background(AuvGitStyle.canvas)
+    }
+    private func loadCommitLineStats() async {
+        commitLineStats = nil
+        guard let hash = store.selectedCommit, let repository = store.repository else { return }
+        do {
+            let stats = try await repository.commitLineStats(hash: hash)
+            guard !Task.isCancelled, store.repository === repository, store.selectedCommit == hash else { return }
+            commitLineStats = stats
+        } catch { }
     }
     private var changedFiles: some View {
         VStack(spacing: 0) {
