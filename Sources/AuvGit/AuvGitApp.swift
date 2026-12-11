@@ -2131,6 +2131,7 @@ extension RepositoryStore {
         historySelectionTask?.cancel(); historySelectionVersion = UUID()
         detailTask?.cancel(); detailVersion = UUID()
         selectedHistoryIDs = ids.intersection(Set(commits.map(\.hash)))
+        if !selectedHistoryIDs.isEmpty { selectFirstHistoryCommit = false }
         if !selectedHistoryIDs.contains(selectedCommit ?? "") {
             selectedCommit = commits.first(where: { selectedHistoryIDs.contains($0.hash) })?.hash
         }
@@ -2171,6 +2172,7 @@ extension RepositoryStore {
         guard !isRestoringViewState else { return }
         let available = Set(commits.map(\.hash) + historyVirtualRows.map(\.id))
         let selected = ids.intersection(available)
+        if !selected.isEmpty { selectFirstHistoryCommit = false }
         // Re-clicking an active selection must retain its explicit direction.
         if !selected.isEmpty, selected == selectedHistoryIDs { return }
         historySelectionTask?.cancel(); historySelectionVersion = UUID()

@@ -23,6 +23,7 @@ struct DiffPane: View {
     var onOpenEditableComparison: ((ComparisonSearchOptions, String) -> Void)? = nil
     var forceCompact = false
     var standaloneShortcuts = false
+    var isActive = true
     var initialSearchOptions = ComparisonSearchOptions()
     var initialReplacement = ""
     var onChangeTargets: ((ComparisonChangeTargets) -> Void)? = nil
@@ -83,7 +84,7 @@ struct DiffPane: View {
                 if diff.isTruncated { Text(diffText("diff.truncated", 20000)).font(.caption).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Color.orange.opacity(0.15)) }
                 DiffTextSurface(diff: diff, sourceText: text, languagePath: title, documentIdentity: documentIdentity, sideBySide: sideBySide, selectedHunk: hunk, dark: colorScheme == .dark, wraps: wraps, lineNumbers: lineNumbers, synchronized: synchronized, fontSize: CGFloat(fontSize), compact: forceCompact || compact, searchOptions: searchOptions, searchStep: searchStep, matchCount: $matchCount, matchIndex: $matchIndex, searchError: $searchError, scrollsToFirstChange: openedDocumentIdentity != documentIdentity, onFirstScroll: { openedDocumentIdentity = documentIdentity }, changeCommands: changeCommands)
             }
-        }.background(ComparisonKeyboardRegion(standalone: standaloneShortcuts, action: performShortcut))
+        }.background(ComparisonKeyboardRegion(standalone: standaloneShortcuts, isActive: isActive, action: performShortcut))
             .background(AuvGitStyle.canvas).onChange(of: documentIdentity) { _, _ in hunk = 0; clearChangeNavigation() }
             .onChange(of: externalChangeNavigation) { old, new in if supportsChangeNavigation { changeCommands.navigateChange(forward: new > old) } }
             .onChange(of: changeCommands.changeTargets) { _, value in onChangeTargets?(supportsChangeNavigation ? value : .empty) }

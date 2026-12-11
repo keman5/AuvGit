@@ -330,14 +330,8 @@ struct MainWindow: View {
                     .resizable().scaledToFit().frame(width: command.id == "create" ? 20 : 24, height: command.id == "create" ? 19 : 23)
                     .accessibilityHidden(true)
             }
-            if showsText || command.id == "search" {
-                Text(command.id == "search" ? designWorkspaceText("Search") : command.title).font(.system(size: 11, weight: .medium)).lineLimit(1)
-            }
-            if command.id == "search" {
-                Text("⌘K").font(.system(size: 9, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 4).padding(.vertical, 2).background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
-            }
-        }.frame(minWidth: 32).frame(width: showsText || command.id == "search" ? nil : 32, height: 28).contentShape(Rectangle())
+            if showsText { Text(command.title).font(.system(size: 11, weight: .medium)).lineLimit(1) }
+        }.frame(minWidth: 32).frame(width: showsText ? nil : 32, height: 28).contentShape(Rectangle())
     }
     private func performToolbarCommand(_ id: String) {
         switch id {
@@ -845,11 +839,11 @@ struct MainWindow: View {
                     guard !store.isBusy, store.canMutateDisplayedDiff, store.selectedFile?.path == snapshot.path, let repository = store.repository else { return }
                     ComparePresenter.show(title: (snapshot.path as NSString).lastPathComponent, repository: repository,
                         target: .worktree(path: snapshot.path, untracked: false), initialLine: line, initialPaneID: pane)
-                }).id(repository.url.appendingPathComponent(snapshot.path))
+                }, isActive: isActiveProject && handlesStoreEvents).id(repository.url.appendingPathComponent(snapshot.path))
             } else {
                 DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, extraMenuItems: AnyView(workspaceDiffMenuItems), preview: store.staticPreview,
                     leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle,
-                    onOpenEditableComparison: editableDiffSearch)
+                    onOpenEditableComparison: editableDiffSearch, isActive: isActiveProject && handlesStoreEvents)
             }
         }.background(WorkspaceFileFocusRegion(focus: changesFocus).allowsHitTesting(false).accessibilityHidden(true))
     }
@@ -981,7 +975,7 @@ extension MainWindow {
                     }.buttonStyle(ToolbarRowButtonStyle()).help(interactionText("Expand History")).accessibilityLabel(interactionText("Expand History"))
                 }.padding(.horizontal, 12).frame(height: AuvGitStyle.sectionHeight).auvGitSectionChrome()
             }
-            HistoryPane(commits: store.commits, selection: $store.selectedCommit, search: $store.historySearch, isLoading: store.loadingHistory, hasMore: store.hasMore, onLoadMore: { Task { await store.loadHistory(reset: false) } }, isBusy: store.isBusy, onAction: historyAction, onShowChanges: showSelectedJournalLog, compact: compact, showsSearch: !compact, remoteBranchNames: Set(store.branches.filter(\.isRemote).map(\.name)), visibleRemoteBranchNames: store.visibleHistoryRemoteBranchNames, currentBranch: store.branches.first { $0.isCurrent && !$0.isRemote }, localUnpushedCommitHashes: store.localUnpushedCommitHashes, navigationGeneration: store.historyNavigationGeneration, onJump: jumpToCommit, firstParentGraph: store.followsCurrentBranch && !store.showMergedCommits, onFind: { historySearchFocusRequest = UUID() }, authorFilter: $store.historyAuthor, selectedCommitIDs: store.selectedHistoryIDs, onSelectCommits: store.selectJournalRows, virtualRows: [], onGraphDrop: store.performHistoryGraphDrop, overlapLoader: store.loadHistoryOverlap, graphRepositoryIdentity: store.graphRepositoryIdentity, branches: store.branches, graphHeadCommitID: store.graphHeadCommitID, terminalVisible: terminals.visible, toolTipsEnabled: isActiveProject)
+            HistoryPane(commits: store.commits, selection: $store.selectedCommit, search: $store.historySearch, isLoading: store.loadingHistory, hasMore: store.hasMore, onLoadMore: { Task { await store.loadHistory(reset: false) } }, isBusy: store.isBusy, onAction: historyAction, onShowChanges: showSelectedJournalLog, compact: compact, showsSearch: !compact, remoteBranchNames: Set(store.branches.filter(\.isRemote).map(\.name)), visibleRemoteBranchNames: store.visibleHistoryRemoteBranchNames, currentBranch: store.branches.first { $0.isCurrent && !$0.isRemote }, localUnpushedCommitHashes: store.localUnpushedCommitHashes, navigationGeneration: store.historyNavigationGeneration, onJump: jumpToCommit, firstParentGraph: store.followsCurrentBranch && !store.showMergedCommits, onFind: { historySearchFocusRequest = UUID() }, authorFilter: $store.historyAuthor, selectedCommitIDs: store.selectedHistoryIDs, onSelectCommits: store.selectJournalRows, virtualRows: [], onGraphDrop: store.performHistoryGraphDrop, overlapLoader: store.loadHistoryOverlap, graphRepositoryIdentity: store.graphRepositoryIdentity, branches: store.branches, graphHeadCommitID: store.graphHeadCommitID, terminalVisible: terminals.visible, toolTipsEnabled: isActiveProject, isActive: isActiveProject && handlesStoreEvents)
                 .background(WorkspaceFileFocusRegion(focus: historyFocus).allowsHitTesting(false).accessibilityHidden(true))
         }
     }

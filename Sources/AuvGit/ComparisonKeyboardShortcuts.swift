@@ -4,6 +4,7 @@ import SwiftUI
 /// Embedded previews own shortcuts only while a comparison document has focus.
 struct ComparisonKeyboardRegion: NSViewRepresentable {
     var standalone = false
+    var isActive = true
     var commands: Set<ShortcutCommand>? = nil
     var action: (ShortcutCommand) -> Bool
     final class RegionView: WindowShortcutView {
@@ -49,7 +50,9 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
             // A popover can receive keys addressed to its comparison parent window.
             if command == .compareFind, ComparisonSearchField.focusQuery(in: window) { return nil }
             if !standalone {
-                guard let responder = window.firstResponder as? NSView, ShortcutFocus.isInComparison(responder) else { return event }
+                guard let responder = window.firstResponder as? NSView,
+                      ShortcutFocus.isInComparison(responder),
+                      sharesHostingSubtree(with: responder) else { return event }
                 let center = NSPoint(x: responder.visibleRect.midX, y: responder.visibleRect.midY)
                 guard bounds.contains(responder.convert(center, to: self)) else { return event }
             }
@@ -61,5 +64,5 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> RegionView { RegionView() }
-    func updateNSView(_ view: RegionView, context: Context) { view.standalone = standalone; view.commands = commands; view.action = action }
+    func updateNSView(_ view: RegionView, context: Context) { view.standalone = standalone; view.isActive = isActive; view.commands = commands; view.action = action }
 }

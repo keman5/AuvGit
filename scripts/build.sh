@@ -154,10 +154,18 @@ output = pathlib.Path(sys.argv[1])
 with output.open('rb') as stream:
     info = plistlib.load(stream)
 resources = pathlib.Path("Sources/AuvGitLocalization/Resources")
-locales = sorted(directory.stem for directory in resources.glob("*.lproj") if directory.is_dir())
-shipped = {directory.stem.lower() for directory in pathlib.Path(sys.argv[3]).glob("*.lproj") if directory.is_dir()}
-if {locale.lower() for locale in locales} != shipped:
-    raise SystemExit("Packaged language resources do not match the source manifest")
+locales = sorted(directory.name.removesuffix(".lproj") for directory in resources.glob("*.lproj") if directory.is_dir())
+source_locales = {locale.casefold() for locale in locales}
+shipped_locales = {
+    directory.name.removesuffix(".lproj").casefold()
+    for directory in pathlib.Path(sys.argv[3]).rglob("*.lproj")
+    if directory.is_dir()
+}
+if source_locales != shipped_locales:
+    raise SystemExit(
+        "Packaged language resources do not match the source manifest: "
+        f"source={sorted(source_locales)} shipped={sorted(shipped_locales)}"
+    )
 info["CFBundleLocalizations"] = locales
 installed = pathlib.Path(sys.argv[2])
 if installed.is_file():

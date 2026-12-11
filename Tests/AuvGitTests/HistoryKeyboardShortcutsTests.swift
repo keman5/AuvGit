@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import GitCore
 @testable import AuvGit
@@ -188,6 +189,63 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(editor))
         XCTAssertNotNil(region.handle(try key("c")))
         XCTAssertEqual(actions.count, count + 2)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    func testInactiveAndSiblingHostedHistoryRegionsDoNotSwallowShortcuts() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try XCTUnwrap(window.contentView)
+
+        let activeHost = NSHostingView(rootView: EmptyView())
+        activeHost.frame = frame
+        let siblingHost = NSHostingView(rootView: EmptyView())
+        siblingHost.frame = frame
+        content.addSubview(activeHost)
+        content.addSubview(siblingHost)
+
+        let table = NSTableView(frame: frame)
+        table.addTableColumn(NSTableColumn(identifier: .init("commit")))
+        activeHost.addSubview(table)
+
+        let activeRegion = HistoryKeyboardRegion.RegionView(frame: frame)
+        activeRegion.paneScoped = true
+        activeHost.addSubview(activeRegion)
+
+        let siblingRegion = HistoryKeyboardRegion.RegionView(frame: frame)
+        siblingRegion.paneScoped = true
+        siblingHost.addSubview(siblingRegion)
+
+        var activeActions: [HistoryAction] = []
+        var siblingActions: [HistoryAction] = []
+        activeRegion.action = { activeActions.append($0) }
+        siblingRegion.action = { siblingActions.append($0) }
+
+        XCTAssertTrue(window.makeFirstResponder(table))
+        let cmdShiftR = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "R", charactersIgnoringModifiers: "R", isARepeat: false, keyCode: 15))
+
+        // Sibling hosting subtree occupying identical bounds must pass the event through.
+        XCTAssertNotNil(siblingRegion.handle(cmdShiftR))
+        XCTAssertTrue(siblingActions.isEmpty)
+
+        // Inactive region in the same subtree must also pass the event through.
+        activeRegion.isActive = false
+        XCTAssertNotNil(activeRegion.handle(cmdShiftR))
+        XCTAssertTrue(activeActions.isEmpty)
+
+        // Active region whose canPerform returns false must fall through instead of swallowing nil.
+        activeRegion.isActive = true
+        activeRegion.canPerform = { _ in false }
+        XCTAssertNotNil(activeRegion.handle(cmdShiftR))
+        XCTAssertTrue(activeActions.isEmpty)
+
+        // Active region whose canPerform returns true handles and consumes Cmd+Shift+R.
+        activeRegion.canPerform = { _ in true }
+        XCTAssertNil(activeRegion.handle(cmdShiftR))
+        XCTAssertEqual(activeActions, [.resetAdvanced])
         XCTAssertFalse(window.isVisible)
     }
 }

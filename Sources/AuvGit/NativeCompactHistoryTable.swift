@@ -236,6 +236,14 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         /// Clicking the initially auto-selected HEAD is an explicit request to
         /// open its journal files, even though the native selection is unchanged.
         func activateSelectionFromExplicitClick(row: Int) {
+            if !updatingSelection, let table, parent.rowIDs.indices.contains(row),
+               table.selectedRowIndexes == IndexSet(integer: row), parent.selection != parent.rowIDs[row] {
+                let id = parent.rowIDs[row]
+                parent.selection = rangeSelection.select([id], orderedIDs: parent.rowIDs, preferred: id)
+                didDeliverSelectionActivation = true
+                parent.onSelectCommits?([id])
+                return
+            }
             guard !updatingSelection, parent.requiresSelectionActivation, !didDeliverSelectionActivation,
                   let table, parent.rowIDs.indices.contains(row), table.selectedRowIndexes.contains(row) else { return }
             let orderedIDs = parent.rowIDs

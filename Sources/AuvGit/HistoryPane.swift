@@ -72,6 +72,8 @@ struct HistoryPane: View {
     var requiresSelectionActivation: Bool = false
     var terminalVisible = false
     var toolTipsEnabled = true
+    var isActive = true
+    var onResetFallback: ((Bool) -> Void)? = nil
     @AppStorage("history.showAuthorAvatars") private var showAvatars = true
     @AppStorage("history.showAuthorNames") private var showNames = true
     @AppStorage("history.showRemoteLabels") private var showRemoteLabels = true
@@ -145,6 +147,7 @@ struct HistoryPane: View {
                             .overlay { if visible.isEmpty && virtualRows.isEmpty { emptyHistory.allowsHitTesting(false) } }
                     }.frame(width: max(geometry.size.width, contentWidth), alignment: .leading)
                 }
+                .scrollIndicators(compact ? .hidden : .automatic, axes: .horizontal)
                 if showOverlap {
                     HStack(spacing: 6) {
                         if overlapCache.isLoading { ProgressView().controlSize(.mini) }
@@ -161,9 +164,18 @@ struct HistoryPane: View {
                     }.padding(.horizontal, 12).padding(.vertical, 10).auvGitChrome().accessibilityLabel(historyText("history.details"))
                 }
             }.background(AuvGitStyle.canvas)
-                .background(HistoryKeyboardRegion(paneScoped: compact, action: { action in
-                    guard let commit = commits.first(where: { $0.hash == selection }), !action.isMutation || !isBusy else { return }
-                    onAction(action, commit)
+                .background(HistoryKeyboardRegion(paneScoped: compact, isActive: isActive, canPerform: { action in
+                    if action.isMutation && isBusy { return true }
+                    if commits.contains(where: { $0.hash == selection }) { return true }
+                    if (action == .reset || action == .resetAdvanced), onResetFallback != nil { return true }
+                    return false
+                }, action: { action in
+                    if action.isMutation && isBusy { return }
+                    if let commit = commits.first(where: { $0.hash == selection }) {
+                        onAction(action, commit)
+                    } else if action == .reset || action == .resetAdvanced {
+                        onResetFallback?(action == .resetAdvanced)
+                    }
                 }, find: { if showsSearch { searchFocusRequest = UUID() } else { onFind() } }, navigate: { child in
                     guard let target = HistoryCommitNavigation.target(commits: commits, selection: selection, child: child) else { return }
                     selection = target

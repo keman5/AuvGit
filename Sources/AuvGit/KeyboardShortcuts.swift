@@ -200,8 +200,16 @@ struct ShortcutBinding: Codable, Equatable {
         return value
     }
     func matches(_ event: NSEvent) -> Bool {
-        isAssigned && ((key == "Return" && [36, 76].contains(event.keyCode)) || event.charactersIgnoringModifiers?.lowercased() == String(character).lowercased())
-            && event.modifierFlags.intersection([.command, .shift, .option, .control]) == eventModifiers
+        guard isAssigned, event.modifierFlags.intersection([.command, .shift, .option, .control]) == eventModifiers else { return false }
+        if key == "Return" && [36, 76].contains(event.keyCode) { return true }
+        let target = String(character).lowercased()
+        let normalizedIgnoring = event.charactersIgnoringModifiers?.applyingTransform(.fullwidthToHalfwidth, reverse: false)?.lowercased()
+        if normalizedIgnoring == target { return true }
+        if key.count == 1, ("a"..."z").contains(key), modifiers & 1 != 0 {
+            let normalizedChars = event.characters?.applyingTransform(.fullwidthToHalfwidth, reverse: false)?.lowercased()
+            if normalizedChars == target { return true }
+        }
+        return false
     }
 }
 

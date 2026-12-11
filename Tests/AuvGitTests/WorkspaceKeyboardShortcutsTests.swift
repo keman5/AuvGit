@@ -96,19 +96,21 @@ final class WorkspaceKeyboardShortcutsTests: XCTestCase {
         window.contentView!.addSubview(comparison)
         XCTAssertTrue(window.makeFirstResponder(comparison))
         XCTAssertNotNil(region.handle(try key(.reset)), "Comparison keeps its Find and Replace shortcut")
-        XCTAssertNotNil(region.handle(try key(.resetAdvanced)))
+        XCTAssertNil(region.handle(try key(.resetAdvanced)))
+        XCTAssertEqual(commands.last, .resetAdvanced)
+        let afterComparisonCount = commands.count
         let terminal = TerminalSession(directory: FileManager.default.temporaryDirectory).view
         window.contentView!.addSubview(terminal)
         XCTAssertTrue(window.makeFirstResponder(terminal))
         XCTAssertNotNil(region.handle(try key(.reset)))
         XCTAssertNotNil(region.handle(try key(.resetAdvanced)))
-        XCTAssertEqual(commands.count, count)
+        XCTAssertEqual(commands.count, afterComparisonCount)
         window.makeFirstResponder(editor)
         let sheet = NSWindow(contentRect: window.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.simulatedSheet = sheet
         XCTAssertNotNil(region.handle(try key(.resetAdvanced)))
         XCTAssertNotNil(region.handle(try key(.refresh)))
-        XCTAssertEqual(commands.count, count)
+        XCTAssertEqual(commands.count, afterComparisonCount)
         window.simulatedSheet = nil
         XCTAssertFalse(window.isVisible)
     }

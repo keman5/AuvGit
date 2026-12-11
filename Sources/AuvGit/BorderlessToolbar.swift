@@ -15,7 +15,7 @@ struct ShellToolbarCommand: Identifiable {
 /// NSToolbar owns configuration only; the shell owns every visible control.
 @MainActor
 final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegate {
-    static let defaults = ["pull", "push", "flexibleSpace", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "refresh", "create", "tools", "search"]
+    static let defaults = ["pull", "push", "flexibleSpace", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "refresh", "create", "tools"]
     static let commandIDs = ["pull", "push", "stage", "unstage", "discard", "stash", "applyStash", "refresh", "create", "tools", "open", "fetch", "commit", "newBranch", "network", "tags", "search", "language"]
     @Published private(set) var identifiers: [String] = []
     @Published var showsText = false { didSet { toolbar.displayMode = showsText ? .iconAndLabel : .iconOnly; persist() } }
@@ -34,8 +34,13 @@ final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegat
             let raw = item.itemIdentifier.rawValue
             return Self.commandIDs.first { raw == $0 || raw.hasSuffix("." + $0) || raw.hasSuffix("-" + $0) || raw.hasSuffix("/" + $0) }
         } ?? []
-        identifiers = saved?["items"] as? [String] ?? (seed.isEmpty ? Self.defaults : seed)
-        if !identifiers.contains("search") { identifiers.append("search") }
+        if let stored = saved?["items"] as? [String], stored == Self.defaults + ["search"] {
+            // The previous toolbar revision appended search automatically. Migrate that
+            // generated preference back to the original default layout once.
+            identifiers = Self.defaults
+        } else {
+            identifiers = saved?["items"] as? [String] ?? (seed.isEmpty ? Self.defaults : seed)
+        }
         showsText = saved?["showsText"] as? Bool ?? (original?.displayMode == .iconAndLabel)
         synchronize()
     }
@@ -69,34 +74,16 @@ struct BorderlessToolbarView<CommandContent: View>: View {
     @ViewBuilder let commandContent: (ShellToolbarCommand, Bool) -> CommandContent
     @State private var customizing = false
     @State private var selectedPaletteRows: Set<Int> = []
-    private struct Segment: Identifiable {
-        enum Kind { case spacer, gap, island([String]), command(String) }
-        let id: String
-        let kind: Kind
-    }
-    private var segments: [Segment] {
-        var result: [Segment] = []
-        for (offset, id) in model.identifiers.enumerated() {
-            if id == "flexibleSpace" { result.append(Segment(id: "spacer-\(offset)", kind: .spacer)); continue }
-            if id == "space" { result.append(Segment(id: "gap-\(offset)", kind: .gap)); continue }
-            let group: String? = ["pull", "push"].contains(id) ? "network"
-                : ["stage", "unstage", "discard"].contains(id) ? "changes"
-                : ["stash", "applyStash"].contains(id) ? "stash"
-                : id == "search" ? "search" : nil
-            if let group, let last = result.last, last.id == group, case .island(let ids) = last.kind {
-                result[result.count - 1] = Segment(id: group, kind: .island(ids + [id]))
-            } else if let group {
-                result.append(Segment(id: group, kind: .island([id])))
-            } else { result.append(Segment(id: id, kind: .command(id))) }
-        }
-        return result
-    }
     var body: some View {
         HStack(spacing: 5) {
             GeometryReader { geometry in
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 7) {
-            ForEach(segments) { segment in segmentView(segment) }
+            HStack(spacing: 5) {
+            ForEach(Array(model.identifiers.enumerated()), id: \.offset) { _, id in
+                if id == "flexibleSpace" { Spacer(minLength: 12) }
+                else if id == "space" { Color.clear.frame(width: 18, height: 24) }
+                else if let command = commands.first(where: { $0.id == id }) { commandContent(command, model.showsText).help(command.title).accessibilityLabel(command.title).disabled(!command.enabled) }
+            }
             }.frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
             }
             }
@@ -107,27 +94,6 @@ struct BorderlessToolbarView<CommandContent: View>: View {
             .contextMenu { Button(shellToolbarText("customize")) { customizing = true }; Toggle(shellToolbarText("iconAndText"), isOn: $model.showsText) }
             .auvGitSheet(isPresented: $customizing) { palette }
             .onAppear { model.setCommands(commands) }
-    }
-    @ViewBuilder private func segmentView(_ segment: Segment) -> some View {
-        switch segment.kind {
-        case .spacer: Spacer(minLength: 12)
-        case .gap: Color.clear.frame(width: 8, height: 24)
-        case .command(let id):
-            if let command = commands.first(where: { $0.id == id }) {
-                commandContent(command, true).help(command.title).accessibilityLabel(command.title).disabled(!command.enabled)
-            }
-        case .island(let ids):
-            HStack(spacing: 2) {
-                ForEach(ids, id: \.self) { id in
-                    if let command = commands.first(where: { $0.id == id }) {
-                        commandContent(command, model.showsText || ["pull", "push", "stage", "unstage", "discard", "stash", "search"].contains(id)).help(command.title).accessibilityLabel(command.title).disabled(!command.enabled)
-                    }
-                }
-            }
-            .padding(3).background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(AuvGitStyle.border.opacity(0.7), lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.045), radius: 3, y: 1)
-        }
     }
     private var palette: some View {
         VStack(alignment: .leading, spacing: 12) {

@@ -79,6 +79,7 @@ struct WorkspaceConflictPreview: View {
     let saveDraft: (URL) async -> Void
     var onOpenEditorSearch: ((ComparisonSearchOptions, String) -> Void)? = nil
     var onOpenEditorLine: ((String, Int) -> Void)? = nil
+    var isActive = true
     @StateObject private var blockCache = WorkspaceConflictBlockCache()
     @StateObject private var navigationCommands = ComparisonEditingCommands()
     @State private var compact = false
@@ -205,7 +206,7 @@ struct WorkspaceConflictPreview: View {
                 Divider()
                 CompareBasePanel(column: column("base", "Base (Stage 1)", base), wraps: wraps, numbers: numbers, expanded: $showBase)
             }
-        }.background(ComparisonKeyboardRegion(action: performShortcut)).onChange(of: snapshot.path) { _, _ in resolver.selectedBlock = 0 }
+        }.background(ComparisonKeyboardRegion(isActive: isActive, action: performShortcut)).onChange(of: snapshot.path) { _, _ in resolver.selectedBlock = 0 }
     }
 }
 
