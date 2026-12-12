@@ -3,6 +3,21 @@ import AppKit
 import GitCore
 import AuvGitLocalization
 
+/// Changed-path set for the tree, rebuilt only when the file snapshot
+/// changes instead of on every body pass during a repository switch.
+/// `filesGeneration` changes with every published `files` array.
+final class ChangedPathsCache {
+    private var key: (generation: UUID, repository: String, count: Int)?
+    private var cached: Set<String> = []
+    func paths(generation: UUID, repository: String, files: [GitFile]) -> Set<String> {
+        let key: (generation: UUID, repository: String, count: Int) = (generation, repository, files.count)
+        if let existing = self.key, existing == key { return cached }
+        self.key = key
+        cached = Set(files.map(\.path))
+        return cached
+    }
+}
+
 struct MainWindow: View {
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
     @State private var historySearchFocusRequest: UUID?
@@ -40,6 +55,7 @@ struct MainWindow: View {
     @State private var showActivity = false
     @State private var showTools = false
     @State var fileTree = false
+    @State private var changedPathsCache = ChangedPathsCache()
     @State private var showCreate = false
     @State private var blamePath: String?
     @State private var showNetwork = false
@@ -103,6 +119,12 @@ struct MainWindow: View {
                         .frame(minHeight: 24, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(store.footerStatus).accessibilityLabel(refinementText("Open operation log") + ": " + store.footerStatus)
                 Spacer(minLength: 0)
+                if store.canCancelUserOperation || store.creationOperation.busy {
+                    Button(networkText("cancel")) {
+                        store.cancelUserOperation()
+                        store.creationOperation.cancel()
+                    }.buttonStyle(.bordered).controlSize(.mini)
+                }
                 if let fraction = store.visibleProgress?.fraction, store.isBusy || store.creationOperation.busy {
                     ProgressView(value: fraction).frame(width: 90)
                     Text("\(Int(fraction * 100))%").monospacedDigit()
@@ -273,9 +295,9 @@ struct MainWindow: View {
         let values: [(String, String, String, Bool)] = [
             ("pull", mainText("pull"), "arrow.down.to.line", toolbarReady),
             ("push", mainText("push"), "arrow.up.to.line", toolbarReady),
-            ("stage", mainText("stage"), "plus.circle", toolbarCanStage),
-            ("unstage", mainText("unstage"), "minus.circle", toolbarCanUnstage),
-            ("discard", refinementText("Discard"), "arrow.uturn.backward", toolbarCanDiscard),
+            ("stage", mainText(toolbarSelection.isEmpty ? "stageAll" : "stage"), "plus.circle", toolbarCanStage),
+            ("unstage", mainText(toolbarSelection.isEmpty ? "unstageAll" : "unstage"), "minus.circle", toolbarCanUnstage),
+            ("discard", refinementText(toolbarSelection.isEmpty ? "Discard All" : "Discard"), "arrow.uturn.backward", toolbarCanDiscard),
             ("stash", mainText("stash"), "archivebox", toolbarReady && !store.files.isEmpty),
             ("applyStash", refinementText("Apply"), "archivebox.fill", toolbarReady && !store.stashes.isEmpty),
             ("refresh", mainText("refresh"), "arrow.clockwise", toolbarReady),
@@ -389,10 +411,18 @@ struct MainWindow: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .auvGitReuseCommitMessage)) { event in
             guard handlesStoreEvents, let url = event.object as? URL, let message = event.userInfo?["message"] as? String, !store.isBusy else { return }
+            (event.userInfo?["request"] as? CommitMessageReuseRequest)?.handled = true
             Task { @MainActor in
                 if store.repositoryURL != url { await store.open(url) }
                 guard store.repositoryURL == url, !store.isBusy else { return }
-                store.commitMessage = message; shortcutWindow?.makeKeyAndOrderFront(nil); commitFocused = true
+                shortcutWindow?.makeKeyAndOrderFront(nil)
+                if CommitMessageReuse.decision(draft: store.commitMessage, message: message) == .confirmOverwrite {
+                    confirm(shortcutText("Use Message for Commit"), mainText("replaceDraftMessage")) {
+                        store.commitMessage = message; commitFocused = true
+                    }
+                } else {
+                    store.commitMessage = message; commitFocused = true
+                }
             }
         }
         .onChange(of: preferenceFilterCase) { _, _ in if handlesStoreEvents { store.objectWillChange.send() } }
@@ -467,7 +497,9 @@ struct MainWindow: View {
         .auvGitSheet(item: Binding(get: { handlesStoreEvents ? authentication.request : nil }, set: { if handlesStoreEvents { authentication.request = $0 } })) { request in
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
                 Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
-            }, cancel: { authentication.cancel() })
+            }, cancel: { authentication.cancel() }, trustHostKey: {
+                Task { await authentication.trustHostKey(requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+            })
         }
         .auvGitSheet(item: $pullPrompt) { prompt in
             PullOperationConfirmation(hint: prompt.hint, remoteName: prompt.remoteName) { pullPrompt = nil } execute: { operation in
@@ -604,18 +636,29 @@ struct MainWindow: View {
         let root = store.repositoryURL
         confirmation = PendingAction(title: title, message: message) { guard store.repositoryURL == root else { return }; action() }
     }
-    private func runToolbarNetwork(_ operation: NetworkOperation, remoteName: String? = nil, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
+    private func runToolbarNetwork(_ operation: NetworkOperation, remoteName: String? = nil, credential suppliedCredential: NetworkCredential? = nil, credentialSaveTarget: RemoteAuthenticationTarget? = nil, credentialRemote: String? = nil) {
         guard let repository = store.repository, !store.isBusy else { return }
         Task { @MainActor in
-            let credential = await authentication.credential(for: repository, operation: operation, remoteName: remoteName,
+            let credential = await authentication.credential(for: repository, operation: operation, remoteName: credentialRemote ?? remoteName,
                                                              preferring: suppliedCredential)
+            var credentialsByRemote: [String: NetworkCredential] = [:]
+            if operation == .fetch, remoteName == nil {
+                for remote in store.remoteNames {
+                    if remote == credentialRemote, let credential {
+                        credentialsByRemote[remote] = credential
+                    } else if let stored = await authentication.credential(for: repository, operation: .fetch, remoteName: remote) {
+                        credentialsByRemote[remote] = stored
+                    }
+                }
+            }
             guard store.repository === repository, !store.isBusy else { return }
             let name = operation == .pull ? "Pull" : "Fetch"
             store.operation(name, onFailure: { error in
                 Task { @MainActor in
-                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation, remoteName: remoteName,
+                    let failedRemote = (error as? NetworkRemoteFailure)?.remote
+                    let prompted = await authentication.presentIfNeeded(error: error, repository: repository, operation: operation, remoteName: failedRemote ?? remoteName,
                         isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
-                        runToolbarNetwork(operation, remoteName: remoteName, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
+                        runToolbarNetwork(operation, remoteName: remoteName, credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget, credentialRemote: failedRemote)
                     }
                     if operation == .pull, !prompted, store.repository === repository {
                         confirmation = PendingAction(title: networkText("pullRecoveryTitle"), message: PullResultNotice(error: error).message, action: {}, informational: true)
@@ -631,10 +674,33 @@ struct MainWindow: View {
                     }
                     else {
                         let outcome: FetchOperationOutcome?
+                        var failedRemotes: [String] = []
+                        var fetchOutput = ""
                         if let remoteName { outcome = try await active.fetchAllRemoteBranches(remote: remoteName, credential: credential) }
-                        else { outcome = try await active.runNetwork(.fetch, credential: credential, progress: { _ in }).fetchOutcome }
+                        else {
+                            let result = try await active.runNetwork(.fetch, credential: credential,
+                                                                     credentialsByRemote: credentialsByRemote,
+                                                                     progress: { _ in })
+                            outcome = result.fetchOutcome
+                            failedRemotes = result.failedRemotes
+                            fetchOutput = result.output
+                        }
                         if let outcome, store.repository === active {
                             fetchResult = FetchResultPrompt(repository: active, outcome: outcome)
+                        }
+                        if let failedRemote = failedRemotes.first, store.repository === active {
+                            // Partial success: prompt only for the failed remote.
+                            _ = await authentication.presentIfNeeded(error: GitError(fetchOutput), repository: active, operation: .fetch, remoteName: failedRemote,
+                                isCurrent: { store.canPresentAuthentication(for: active) }) { retry in
+                                Task { @MainActor in
+                                    for _ in 0..<300 where store.isBusy {
+                                        try? await Task.sleep(for: .milliseconds(100))
+                                    }
+                                    runToolbarNetwork(.fetch, credential: retry.credential,
+                                                      credentialSaveTarget: retry.credentialSaveTarget,
+                                                      credentialRemote: failedRemote)
+                                }
+                            }
                         }
                     }
                 }
@@ -776,11 +842,27 @@ struct MainWindow: View {
     var filesPane: some View {
         VStack(spacing: 0) {
             if let operation = store.repositoryOperation {
-                let continuation = operation == .merge ? RepositoryWorkflow.mergeContinue : .rebaseContinue
-                let abort = operation == .merge ? RepositoryWorkflow.mergeAbort : .rebaseAbort
+                let continuation: RepositoryWorkflow = switch operation {
+                case .merge: .mergeContinue
+                case .rebase: .rebaseContinue
+                case .cherryPick: .cherryContinue
+                case .revert: .revertContinue
+                }
+                let abort: RepositoryWorkflow = switch operation {
+                case .merge: .mergeAbort
+                case .rebase: .rebaseAbort
+                case .cherryPick: .cherryAbort
+                case .revert: .revertAbort
+                }
+                let operationTitle: String = switch operation {
+                case .merge: "Merge in progress"
+                case .rebase: "Rebase in progress"
+                case .cherryPick: "Cherry-pick in progress"
+                case .revert: "Revert in progress"
+                }
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch").accessibilityHidden(true)
-                    Text(workflowText(operation == .merge ? "Merge in progress" : "Rebase in progress"))
+                    Text(workflowText(operationTitle))
                         .fontWeight(.medium)
                     Spacer()
                     Button(workflowText(continuation.rawValue)) {
@@ -815,7 +897,7 @@ struct MainWindow: View {
             if let repository = store.repository {
                 WorkspaceTree(repository: repository, openFile: { path in
                     ComparePresenter.show(title: path, repository: repository, target: .worktree(path: path, untracked: store.files.first(where: { $0.path == path })?.isUntracked ?? false))
-                }, visiblePaths: paths, selection: $store.selectedPaths, changedPaths: Set(store.files.map(\.path)), primaryAction: { path in
+                }, visiblePaths: paths, selection: $store.selectedPaths, changedPaths: changedPathsCache.paths(generation: store.filesGeneration, repository: repository.url.path, files: store.files), primaryAction: { path in
                     guard !store.isBusy, store.repositoryURL == repository.url else { return }
                     if AuvGitPreferences.doubleClick == "stage", let file = store.files.first(where: { $0.path == path }), !file.isConflict {
                         fileAction(file.isUnstaged ? .stage : .unstage, [path])
@@ -870,10 +952,14 @@ struct MainWindow: View {
         Toggle(mainText("ignoreWhitespace"), isOn: $store.ignoreWhitespace)
     }
     var commitPane: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let state = store.commitPaneState
+        return VStack(alignment: .leading, spacing: 8) {
             if terminals.visible {
                 ScrollView(.vertical) { commitForm }
             } else { commitForm }
+            if let scopeText = state.scopeText {
+                Text(scopeText).font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Toggle(mainText("amend"), isOn: $store.amend).toggleStyle(.checkbox).font(.caption)
                 Spacer()
@@ -881,7 +967,7 @@ struct MainWindow: View {
                     store.commit()
                 } label: { Label(mainText("commit"), systemImage: "checkmark") }
                     .buttonStyle(AuvGitCommitButtonStyle())
-                    .disabled(!store.canCommit)
+                    .disabled(!state.canCommit)
             }
         }.controlSize(.small).padding(.horizontal, 12).padding(.bottom, 10).padding(.top, 4).background(AuvGitStyle.chrome)
     }
@@ -895,6 +981,9 @@ struct MainWindow: View {
             HStack(spacing: 8) {
                 AuvGitSectionLabel(title: mainText("commit"), systemImage: "checkmark.circle")
                 Spacer(minLength: 0)
+                if let notice = aiCommit.scopeNotice, aiCommit.isLoading {
+                    FloatingNotice(message: notice, guidance: "")
+                }
                 if let error = aiCommit.error {
                     FloatingNotice(message: error,
                         guidance: aiCommit.canGenerateSummary ? aiCommitText("Increase the patch limit in AI settings, or generate from file names and change counts. Summary mode cannot describe code details.") : "",
@@ -947,14 +1036,25 @@ struct MainWindow: View {
     }
     private func fillAmendMessage(_ value: Bool) {
         guard value, !store.isRestoringViewState, store.commitMessage.isEmpty, let repo = store.repository else { return }
-        Task { do { let message = try await repo.workflowRead(["log", "-1", "--format=%B"]); if store.repositoryURL == repo.url && store.amend { store.commitMessage = message } } catch { store.report(error) } }
+        Task { do {
+            let message = try await repo.workflowRead(["log", "-1", "--format=%B"])
+            // Re-check emptiness on return: text typed while the lookup was
+            // in flight must not be overwritten.
+            if CommitMessageEditing.shouldFillAmendMessage(currentMessage: store.commitMessage,
+                                                            repositoryMatches: store.repositoryURL == repo.url,
+                                                            amend: store.amend) {
+                store.commitMessage = message
+            }
+        } catch { store.report(error) } }
     }
     private func addSignoff() {
         guard let repo = store.repository else { return }
         Task { do {
             let name = try await repo.workflowRead(["config", "user.name"]).trimmingCharacters(in: .newlines)
             let email = try await repo.workflowRead(["config", "user.email"]).trimmingCharacters(in: .newlines)
-            if store.repositoryURL == repo.url { store.commitMessage += "\n\nSigned-off-by: " + name + " <" + email + ">" }
+            if store.repositoryURL == repo.url {
+                store.commitMessage = CommitMessageEditing.appendingSignoff(to: store.commitMessage, name: name, email: email)
+            }
         } catch { store.report(error) } }
     }
     func statusName(_ status: String) -> String { [" ": "—", "?": mainText("untracked"), "M": mainText("modified"), "A": mainText("added"), "D": mainText("deleted"), "R": mainText("renamed"), "C": mainText("copied"), "U": mainText("conflict"), "T": mainText("type") ][status] ?? status }
@@ -1076,6 +1176,12 @@ extension MainWindow {
               store.commits.contains(where: { $0.hash == hash }) else { return }
         LogPresenter.show(repository: repository, selectedCommit: hash, applyFilter: true)
     }
+    /// Error summarizing a partially completed batch instead of reporting
+    /// only the last failure.
+    private func batchSummaryError(_ label: String, completed: [String], failures: [(String, Error)]) -> GitError {
+        let failed = failures.map { "\($0.0) (\($0.1.localizedDescription))" }.joined(separator: ", ")
+        return GitError("\(label) partially completed. Completed \(completed.count): \(completed.joined(separator: ", ")). Failed \(failures.count): \(failed)")
+    }
     private func fileAction(_ action: FileAction, _ paths: Set<String>) {
         guard store.pendingRepositoryPath == nil else { return }
         guard let repository = store.repository, let root = store.repositoryURL else { return }
@@ -1086,8 +1192,15 @@ extension MainWindow {
             let conflicts = files.filter(\.isConflict).sorted { $0.path < $1.path }
             guard !store.isBusy, !paths.isEmpty, conflicts.count == paths.count else { return }
             let side: ConflictDraft.Side = action == .resolveOurs ? .ours : action == .resolveTheirs ? .theirs : .oursThenTheirs
-            store.operation(fileContextText("resolveConflict"), refreshFilesOnly: true) { repo in
-                for file in conflicts { try await repo.resolveConflict(path: file.path, side: side) }
+            let sideLabel = fileContextText(action == .resolveOurs ? "resolveOurs" : action == .resolveTheirs ? "resolveTheirs" : "resolveBoth")
+            let targets = conflicts.map(\.path)
+            confirm(fileContextText("resolveConflict"),
+                    L10n.text("resolveConflictMessage", table: "FileContext", arguments: [targets.count, sideLabel])
+                        + "\n\n" + DialogAppearance.fileListSummary(targets)) {
+                guard store.repository === repository, !store.isBusy else { return }
+                store.operation(fileContextText("resolveConflict"), refreshFilesOnly: true) { repo in
+                    try await repo.resolveConflicts(paths: targets, side: side)
+                }
             }
         case .recreateConflict:
             guard !store.isBusy,
@@ -1095,7 +1208,12 @@ extension MainWindow {
             confirm(fileContextText("recreateConflict"), fileContextText("recreateConflictMessage")) {
                 guard store.repository === repository, !store.isBusy else { return }
                 store.operation(fileContextText("recreateConflict"), refreshFilesOnly: true) { repo in
-                    for path in ordered { try await repo.recreateConflict(path: path) }
+                    var completed: [String] = [], failures: [(String, Error)] = []
+                    for path in ordered {
+                        do { try await repo.recreateConflict(path: path); completed.append(path) }
+                        catch { failures.append((path, error)) }
+                    }
+                    if !failures.isEmpty { throw batchSummaryError("Recreate conflict", completed: completed, failures: failures) }
                 }
             }
         case .compare:
@@ -1115,7 +1233,19 @@ extension MainWindow {
             let eligible = WorkspaceFileActionTargets.paths(for: .stage, files: store.files, selection: paths)
             let targets = store.files.filter { eligible.contains($0.path) }.flatMap { [$0.path] + ($0.originalPath.map { [$0] } ?? []) }
             guard !targets.isEmpty else { return }
-            store.operation("暂存", refreshFilesOnly: true, fileStatusPaths: targets) { try await $0.stage(paths: targets) }
+            let stage: () -> Void = { _ = store.operation("暂存", refreshFilesOnly: true, fileStatusPaths: targets) { try await $0.stage(paths: targets) } }
+            // Stage-all sweeps in whatever is untracked: name large files and
+            // nested repositories before they enter the index.
+            if action == .stageAll || paths.isEmpty {
+                let summary = AutoStageSummary.compute(files: store.files.filter { eligible.contains($0.path) }, root: root)
+                if summary.hasWarnings {
+                    let warnings = summary.largeFiles.map { L10n.text("Large file over 50 MB: %@", table: "Workflow", arguments: [$0]) }
+                        + summary.nestedRepositories.map { L10n.text("Nested Git repository (staged as a gitlink): %@", table: "Workflow", arguments: [$0]) }
+                    confirm(mainText("stageAll"), warnings.joined(separator: "\n"), action: stage)
+                    return
+                }
+            }
+            stage()
         case .unstage, .unstageAll:
             let eligible = WorkspaceFileActionTargets.paths(for: .unstage, files: store.files, selection: paths)
             let targets = store.files.filter { eligible.contains($0.path) }.flatMap { [$0.path] + ($0.originalPath.map { [$0] } ?? []) }
@@ -1124,42 +1254,77 @@ extension MainWindow {
         case .discard:
             let targets = WorkspaceFileActionTargets.paths(for: .discard, files: store.files, selection: paths).sorted()
             guard !targets.isEmpty else { return }
-            let message = store.files.contains { $0.isConflict && targets.contains($0.path) } ? "Discard Conflict Workspace Message" : "Discard Workspace Message"
-            confirm(interactionText("Discard Working Tree Changes"), interactionText(message) + "\n\n" + DialogAppearance.fileListSummary(targets)) { store.operation(interactionText("Discard…"), refreshFilesOnly: true) { try await $0.discardWorkspace(paths: targets) } }
+            let hasConflict = store.files.contains { $0.isConflict && targets.contains($0.path) }
+            var message = interactionText(hasConflict ? "Discard Conflict Workspace Message" : "Discard Workspace Message")
+            if hasConflict, store.repositoryOperation != nil {
+                message += "\n" + interactionText("Discard Conflict During Operation Message")
+            }
+            // Fingerprint the targets now; an external edit while the dialog
+            // is open aborts the discard instead of being swept into it.
+            let fingerprint = try? repository.workspaceTargetFingerprint(paths: targets)
+            confirm(interactionText("Discard Working Tree Changes"), message + "\n\n" + DialogAppearance.fileListSummary(targets)) {
+                store.operation(interactionText("Discard…"), refreshFilesOnly: true) {
+                    try await $0.discardWorkspace(paths: targets, expectedFingerprint: fingerprint)
+                }
+            }
         case .rename:
             guard !store.isBusy, ordered.count == 1, let path = ordered.first else { return }
             askName(fileContextText("rename"), initial: path) { destination in
                 guard store.repositoryURL == root, !store.isBusy, destination != path else { return }
                 store.operation(fileContextText("rename")) { repo in
                     guard repo.url == root else { return }
-                    try await repo.renameWorkspaceFile(path: path, destination: destination)
+                    try repo.renameWorkspaceFile(path: path, destination: destination)
                 }
             }
         case .ignore:
             guard !store.isBusy, !paths.isEmpty, files.count == paths.count, files.allSatisfy(\.isUntracked) else { return }
             store.operation(fileContextText("ignore")) { repo in
                 guard repo.url == root else { return }
-                for path in ordered { try await repo.ignoreWorkspacePath(path, directory: false) }
+                try repo.ignoreWorkspacePaths(ordered, directory: false)
             }
         case .trash:
             guard !store.isBusy, !ordered.isEmpty, confirmation == nil, shortcutWindow?.hasActiveSheet != true else { return }
-            confirmation = PendingAction(title: fileContextText("deleteTitle"), message: String(format: fileContextText("deleteCount"), ordered.count)) {
+            // Name every target; directories are deleted recursively
+            // (including ignored/untracked contents), so mark them.
+            let classified = try? repository.workspaceDeleteTargets(paths: ordered)
+            let directories = Set(classified?.directories ?? [])
+            let listing = ordered.map { directories.contains($0) ? $0 + " " + fileContextText("directoryContents") : $0 }
+            let fingerprint = try? repository.workspaceTargetFingerprint(paths: ordered)
+            confirmation = PendingAction(title: fileContextText("deleteTitle"),
+                                         message: String(format: fileContextText("deleteCount"), ordered.count)
+                                            + "\n\n" + DialogAppearance.fileListSummary(listing)) {
                 guard store.repositoryURL == root, !store.isBusy else { return }
                 store.operation(fileContextText("trash")) { repo in
                     guard repo.url == root else { return }
+                    try repo.verifyWorkspaceTargets(paths: ordered, fingerprint: fingerprint)
                     let key = "AuvGit.TrashRecords." + root.standardizedFileURL.path
                     var records = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([TrashedRepositoryFile].self, from: $0) } ?? []
+                    var completed: [String] = [], failures: [(String, Error)] = []
                     for path in ordered {
-                        records.append(try await repo.trashWorkspaceFile(path: path))
-                        UserDefaults.standard.set(try JSONEncoder().encode(records), forKey: key)
+                        do {
+                            records.append(try repo.trashWorkspaceFile(path: path))
+                            UserDefaults.standard.set(try JSONEncoder().encode(records), forKey: key)
+                            completed.append(path)
+                        } catch { failures.append((path, error)) }
                     }
+                    if !failures.isEmpty { throw batchSummaryError("Move to Trash", completed: completed, failures: failures) }
                 }
             }
             confirmation?.permanentlyDelete = {
                 guard store.repositoryURL == root, !store.isBusy else { return }
                 store.operation(fileContextText("permanentlyDelete")) { repo in
                     guard repo.url == root else { return }
-                    for path in ordered { try await repo.permanentlyDeleteWorkspaceFile(path: path) }
+                    try repo.verifyWorkspaceTargets(paths: ordered, fingerprint: fingerprint)
+                    var completed: [String] = [], failures: [(String, Error)] = []
+                    for path in ordered {
+                        do {
+                            // The confirmation above named these targets,
+                            // directories included.
+                            try repo.permanentlyDeleteWorkspaceFile(path: path, allowDirectory: true)
+                            completed.append(path)
+                        } catch { failures.append((path, error)) }
+                    }
+                    if !failures.isEmpty { throw batchSummaryError("Delete", completed: completed, failures: failures) }
                 }
             }
         case .copyName: copyText(ordered.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n"))
@@ -1182,7 +1347,15 @@ extension MainWindow {
         }
         switch action {
         case .rebase: rebaseCommit = commit
-        case .useCommitMessage: store.commitMessage = commit.body.isEmpty ? commit.subject : commit.body; commitFocused = true
+        case .useCommitMessage:
+            let message = commit.body.isEmpty ? commit.subject : commit.body
+            if CommitMessageReuse.decision(draft: store.commitMessage, message: message) == .confirmOverwrite {
+                confirm(shortcutText("Use Message for Commit"), mainText("replaceDraftMessage")) {
+                    store.commitMessage = message; commitFocused = true
+                }
+            } else {
+                store.commitMessage = message; commitFocused = true
+            }
         case .reset, .resetAdvanced:
             guard !store.isBusy else { return }
             resetRequest = HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: action == .resetAdvanced)
@@ -1288,7 +1461,7 @@ extension MainWindow {
                     deleteLocalBranch(name, repository: repository, force: force, expectedHash: refusal.hash, releasingWorktree: refusal.path)
                 }
             } else if let refusal = error as? BranchDeletionNeedsForce {
-                confirm(sidebarRefinementText("Force Delete Branch…"), sidebarRefinementText("Force Delete Branch Message", name)) {
+                confirm(sidebarRefinementText("Force Delete Branch…"), sidebarRefinementText("Force Delete Branch Message", name) + "\n" + String(refusal.hash.prefix(12))) {
                     deleteLocalBranch(name, repository: repository, force: true, expectedHash: refusal.hash)
                 }
             }

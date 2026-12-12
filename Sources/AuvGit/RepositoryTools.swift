@@ -15,7 +15,8 @@ struct RepositoryToolsConfirmationRequest {
     let forcePushPreview: ForcePushPreview?
     let tag: ManagedTag?
 
-    static func capture(repository: GitRepository, operation: RepositoryWorkflow, first: String, second: String) async throws -> Self {
+    static func capture(repository: GitRepository, operation: RepositoryWorkflow, first: String, second: String,
+                        credential: NetworkCredential? = nil) async throws -> Self {
         let resetContext: GitResetContext?
         if operation == .resetSoft || operation == .resetMixed || operation == .resetHard {
             resetContext = try await repository.resetContext(for: first)
@@ -34,17 +35,17 @@ struct RepositoryToolsConfirmationRequest {
             }
             tag = selected
         } else { tag = nil }
-        let forcePushPreview = operation == .forcePush ? try await repository.prepareForcePush() : nil
+        let forcePushPreview = operation == .forcePush ? try await repository.prepareForcePush(credential: credential) : nil
         return Self(repository: repository, operation: operation, first: first, second: second, resetContext: resetContext, stash: stash, forcePushPreview: forcePushPreview, tag: tag)
     }
 
-    func perform(on activeRepository: GitRepository) async throws {
+    func perform(on activeRepository: GitRepository, credential: NetworkCredential? = nil) async throws {
         guard activeRepository.url.standardizedFileURL == repository.url.standardizedFileURL else {
             throw GitError("Repository changed. Reopen the operation confirmation.")
         }
         if let forcePushPreview {
             guard operation == .forcePush else { throw GitError("Invalid force-push confirmation") }
-            _ = try await activeRepository.forcePush(forcePushPreview, progress: { _ in })
+            _ = try await activeRepository.forcePush(forcePushPreview, credential: credential, progress: { _ in })
         } else if let context = resetContext {
             let mode: GitResetMode
             switch operation {
@@ -62,7 +63,7 @@ struct RepositoryToolsConfirmationRequest {
             guard operation == .stashRename else { throw GitError("Invalid stash confirmation") }
             _ = try await activeRepository.renameStash(stash, message: second)
         } else {
-            _ = try await activeRepository.advancedOperation(operation, first: first, second: second)
+            _ = try await activeRepository.advancedOperation(operation, first: first, second: second, credential: credential)
         }
     }
 }
@@ -81,6 +82,7 @@ struct RepositoryTools: View {
     @State private var compared: (String, String)?
     @State private var inspected: (String?, String)?
     @State private var pending: RepositoryToolsConfirmationRequest?
+    @StateObject private var authentication = RemoteAuthenticationCoordinator()
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(workflowText("Repository Tools")).font(.title2.weight(.semibold))
@@ -132,6 +134,15 @@ struct RepositoryTools: View {
             }
         }
         .controlSize(.small)
+        .onChange(of: store.repositoryURL) { _, _ in authentication.cancel() }
+        .onDisappear { authentication.cancel() }
+        .auvGitSheet(item: $authentication.request) { request in
+            RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
+                Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+            }, cancel: { authentication.cancel() }, trustHostKey: {
+                Task { await authentication.trustHostKey(requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+            })
+        }
         .onChange(of: confirm) { _, value in if !value { pending = nil } }
         .interactiveDismissDisabled(busy || store.isBusy).padding(20).frame(width: operation == .interactiveRebase ? 1100 : 850, height: operation == .interactiveRebase ? 850 : 640)
         .auvGitSheet(isPresented: $confirmForcePush) {
@@ -150,13 +161,24 @@ struct RepositoryTools: View {
             }
         } message: { Text(workflowText(operation.rawValue) + "\n" + first + "\n" + second + "\n" + workflowText(operation.rawValue + ".help")) }
     }
-    private func prepareConfirmation(_ repository: GitRepository, _ operation: RepositoryWorkflow, _ first: String, _ second: String) {
+    private func prepareConfirmation(_ repository: GitRepository, _ operation: RepositoryWorkflow, _ first: String, _ second: String,
+                                     credential supplied: NetworkCredential? = nil,
+                                     credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         busy = true
         resultFailed = false
         output = ""
-        Task {
+        Task { @MainActor in
+            let credential = operation == .forcePush
+                ? await authentication.credential(for: repository, operation: .push, preferring: supplied)
+                : supplied
             do {
-                let request = try await RepositoryToolsConfirmationRequest.capture(repository: repository, operation: operation, first: first, second: second)
+                let request = try await authentication.perform(with: credential) {
+                    try await RepositoryToolsConfirmationRequest.capture(repository: repository, operation: operation,
+                                                                         first: first, second: second, credential: credential)
+                }
+                if let credentialSaveTarget, let credential {
+                    try? await authentication.save(credential, for: repository, operation: .push, expected: credentialSaveTarget)
+                }
                 guard store.repository === repository, store.repositoryURL == repository.url else { busy = false; return }
                 pending = request
                 busy = false
@@ -166,13 +188,53 @@ struct RepositoryTools: View {
                 busy = false
                 resultFailed = true
                 output = OperationFailure.message(error, repository: store.repositoryURL)
+                if operation == .forcePush {
+                    _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .push,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
+                        guard store.repository === repository else { return }
+                        prepareConfirmation(repository, operation, first, second,
+                                            credential: retry.credential,
+                                            credentialSaveTarget: retry.credentialSaveTarget)
+                    }
+                }
             }
         }
     }
-    private func runConfirmed(_ request: RepositoryToolsConfirmationRequest) {
+    private func runConfirmed(_ request: RepositoryToolsConfirmationRequest,
+                              credential supplied: NetworkCredential? = nil,
+                              credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard !store.isBusy, store.repository === request.repository else { return }
-        store.operation(request.operation.rawValue) { repository in try await request.perform(on: repository) }
-        dismiss()
+        if request.operation != .forcePush {
+            store.operation(request.operation.rawValue) { repository in try await request.perform(on: repository) }
+            dismiss()
+            return
+        }
+        // Keep the sheet alive so an authentication failure can prompt and
+        // retry instead of dead-ending after dismissal.
+        Task { @MainActor in
+            let credential = await authentication.credential(for: request.repository, operation: .push,
+                                                             preferring: supplied)
+            guard !store.isBusy, store.repository === request.repository else { return }
+            store.operation(request.operation.rawValue, onFailure: { error in
+                resultFailed = true
+                output = OperationFailure.message(error, repository: store.repositoryURL)
+                Task { @MainActor in
+                    _ = await authentication.presentIfNeeded(error: error, repository: request.repository, operation: .push,
+                        isCurrent: { store.canPresentAuthentication(for: request.repository) }) { retry in
+                        guard store.repository === request.repository else { return }
+                        runConfirmed(request, credential: retry.credential,
+                                     credentialSaveTarget: retry.credentialSaveTarget)
+                    }
+                }
+            }, onSuccess: { dismiss() }) { repository in
+                try await authentication.perform(with: credential) {
+                    try await request.perform(on: repository, credential: credential)
+                }
+                if let credentialSaveTarget, let credential {
+                    try? await authentication.save(credential, for: repository, operation: .push, expected: credentialSaveTarget)
+                }
+            }
+        }
     }
     private func field(_ label: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -247,13 +309,41 @@ struct RepositoryTools: View {
         default: return ""
         }
     }
-    private func run(_ repository: GitRepository, _ op: RepositoryWorkflow, _ a: String, _ b: String) {
+    private func run(_ repository: GitRepository, _ op: RepositoryWorkflow, _ a: String, _ b: String,
+                     credential supplied: NetworkCredential? = nil,
+                     credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
         guard !store.isBusy, store.repositoryURL == repository.url else { return }
         busy = true; store.isBusy = true; output = ""; resultFailed = false
-        Task {
+        Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
-            do { if op == .blame || op == .reflog { inspected = (op == .blame ? a : nil, b.isEmpty ? "HEAD" : b); output = "" } else { output = try await repository.advancedOperation(op, first: a, second: b) }; if op == .compare { compared = (a, b) }; if output.isEmpty { output = workflowText("Completed") };  }
-            catch { resultFailed = true; output = OperationFailure.message(error, repository: store.repositoryURL) }
+            let credential = op == .pushPreview
+                ? await authentication.credential(for: repository, operation: .pushPreview, preferring: supplied)
+                : supplied
+            do {
+                if op == .blame || op == .reflog { inspected = (op == .blame ? a : nil, b.isEmpty ? "HEAD" : b); output = "" }
+                else {
+                    output = try await authentication.perform(with: credential) {
+                        try await repository.advancedOperation(op, first: a, second: b, credential: credential)
+                    }
+                }
+                if let credentialSaveTarget, let credential {
+                    try? await authentication.save(credential, for: repository, operation: .pushPreview, expected: credentialSaveTarget)
+                }
+                if op == .compare { compared = (a, b) }
+                if output.isEmpty { output = workflowText("Completed") }
+            } catch {
+                resultFailed = true; output = OperationFailure.message(error, repository: store.repositoryURL)
+                busy = false; store.isBusy = false
+                if op == .pushPreview {
+                    _ = await authentication.presentIfNeeded(error: error, repository: repository, operation: .pushPreview,
+                        isCurrent: { store.canPresentAuthentication(for: repository) }) { retry in
+                        guard store.repository === repository else { return }
+                        run(repository, op, a, b, credential: retry.credential,
+                            credentialSaveTarget: retry.credentialSaveTarget)
+                    }
+                }
+                return
+            }
             busy = false; store.isBusy = false
         }
     }
@@ -341,7 +431,11 @@ struct CreateRepositorySheet: View {
             Divider()
             HStack(spacing: 8) {
                 if creation.busy { ProgressView().controlSize(.small) }
-                DialogButton(workflowText("Cancel"), role: .cancel) { dismiss() }
+                if creation.busy {
+                    DialogButton(networkText("cancel"), role: .cancel) { creation.cancel() }
+                } else {
+                    DialogButton(workflowText("Cancel"), role: .cancel) { dismiss() }
+                }
                 KeyViewProxy(label: workflowText(creation.authenticationRequested || creation.sshAuthenticationRequested ? "Retry Clone" : "Create"), prominent: true, minimumWidth: AuvGitDialogButtonStyle.minimumWidth) { creation.create() }
                     .disabled(creation.busy || CloneDestination.targetURL(creation.destination) == nil || (creation.clone && creation.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || (creation.authenticationRequested && (creation.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || creation.password.isEmpty)))
                     .disabled(creation.sshAuthenticationRequested && (creation.privateKey == nil || creation.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))

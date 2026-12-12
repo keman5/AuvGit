@@ -281,4 +281,27 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
         XCTAssertEqual(revision, prompt.request.commit)
         XCTAssertEqual(branches.first(where: \.isCurrent)?.upstream, "chosen/review/selected")
     }
+
+    /// The safe.bareRepository relaxation must be handed to the pack child
+    /// itself: a parent -c is stripped from transport children, so a local
+    /// bare endpoint under safe.bareRepository=explicit still fails. It must
+    /// never be added for a network endpoint, where the pack command would
+    /// run on the server.
+    func testLocalEndpointPackArgumentsOnlyForLocalEndpoints() {
+        for endpoint in ["/tmp/remote.git", "../remote.git", "file:///tmp/remote.git"] {
+            let receive = GitProcess.localEndpointReceivePackArguments(endpoint)
+            XCTAssertEqual(receive.count, 1, endpoint)
+            XCTAssertTrue(receive[0].hasPrefix("--receive-pack="), endpoint)
+            XCTAssertTrue(receive[0].contains("-c safe.bareRepository=all receive-pack"), endpoint)
+            let upload = GitProcess.localEndpointUploadPackArguments(endpoint)
+            XCTAssertEqual(upload.count, 1, endpoint)
+            XCTAssertTrue(upload[0].hasPrefix("--upload-pack="), endpoint)
+            XCTAssertTrue(upload[0].contains("-c safe.bareRepository=all upload-pack"), endpoint)
+        }
+        for endpoint in ["https://example.com/repo.git", "ssh://git@example.com/repo.git",
+                         "git@example.com:repo.git", "example.com:repo.git"] {
+            XCTAssertTrue(GitProcess.localEndpointReceivePackArguments(endpoint).isEmpty, endpoint)
+            XCTAssertTrue(GitProcess.localEndpointUploadPackArguments(endpoint).isEmpty, endpoint)
+        }
+    }
 }

@@ -33,6 +33,19 @@ public struct RepositorySession: Codable, Equatable, Sendable {
         var seen = Set<String>()
         normalized.openRepositories = value.openRepositories.filter { $0.hasPrefix("/") && !$0.contains("\0") && seen.insert($0).inserted }
         if let active = value.activeRepository, !normalized.openRepositories.contains(active) { normalized.activeRepository = normalized.openRepositories.first }
+        // View states for every repository ever opened would otherwise grow
+        // without bound (including commit-message drafts). Keep open/active
+        // repositories first, then a deterministic remainder, capped at 50.
+        let valid = value.repositories.filter { $0.key.hasPrefix("/") && !$0.key.contains("\0") }
+        let priority = normalized.openRepositories + [normalized.activeRepository].compactMap { $0 }
+        var kept: [String: RepositoryViewState] = [:]
+        for path in priority where kept.count < 50 {
+            if let state = valid[path] { kept[path] = state }
+        }
+        for path in valid.keys.sorted() where kept.count < 50 {
+            if kept[path] == nil { kept[path] = valid[path] }
+        }
+        normalized.repositories = kept
         return normalized
     }
     public static func recover(primary: Data?, backup: Data?) -> (session: RepositorySession, source: Data?, corruptPrimary: Data?) {

@@ -1,5 +1,14 @@
 import SwiftUI
 
+/// Context-menu and double-click actions target the primary selection when it
+/// is part of the multi-selection, never an arbitrary `Set` element.
+enum HistoryContextTarget {
+    static func resolve<ID: Comparable>(selected: Set<ID>, primary: ID?) -> ID? {
+        if let primary, selected.contains(primary) { return primary }
+        return selected.sorted().first
+    }
+}
+
 /// Keeps a range selected while a single item drives the existing detail pane.
 /// An external navigation change replaces the range; ordinary redraws do not.
 struct ListSelectionState<ID: Hashable>: Equatable {

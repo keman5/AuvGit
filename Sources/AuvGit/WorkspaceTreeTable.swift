@@ -136,8 +136,9 @@ struct WorkspaceTreeTable: NSViewRepresentable {
         init(_ parent: WorkspaceTreeTable) { self.parent = parent }
         func update(_ value: WorkspaceTreeTable) {
             guard let table else { return }
-            let changed = parent.repository.url != value.repository.url || !rows.elementsEqual(value.rows, by: { $0.path == $1.path && $0.depth == $1.depth && $0.isDirectory == $1.isDirectory })
-            let changedStatus = parent.files != value.files
+            let changed = parent.repository.url != value.repository.url
+                || (!sameArrayBuffer(rows, value.rows) && !rows.elementsEqual(value.rows, by: { $0.path == $1.path && $0.depth == $1.depth && $0.isDirectory == $1.isDirectory }))
+            let changedStatus = !sameArrayBuffer(parent.files, value.files) && parent.files != value.files
             let changedExpansion = parent.expanded != value.expanded
             let changedEnabled = enabled != (!value.isBusy && value.isEnabled)
             parent = value

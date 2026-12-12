@@ -6,6 +6,7 @@ struct RepositoryRefreshGate {
     enum Origin { case explicit, automatic }
 
     private var active: (repository: URL, origin: Origin)?
+    private var pendingExplicitRefresh: URL?
     private(set) var generation = UUID()
 
     func hasRead(for repository: URL) -> Bool {
@@ -13,7 +14,12 @@ struct RepositoryRefreshGate {
     }
 
     mutating func begin(for repository: URL, origin: Origin = .explicit) -> UUID? {
-        guard !hasRead(for: repository) else { return nil }
+        guard !hasRead(for: repository) else {
+            // An explicit refresh during another read must be replayed once
+            // that read finishes, not silently dropped.
+            if origin == .explicit { pendingExplicitRefresh = repository }
+            return nil
+        }
         active = (repository, origin)
         generation = UUID()
         return generation
@@ -23,6 +29,12 @@ struct RepositoryRefreshGate {
         if generation == completed { active = nil }
     }
 
+    mutating func consumePendingExplicitRefresh(for repository: URL) -> Bool {
+        guard pendingExplicitRefresh == repository, active == nil else { return false }
+        pendingExplicitRefresh = nil
+        return true
+    }
+
     mutating func invalidateAutomaticRead() {
         if active?.origin == .automatic { invalidate() }
     }
@@ -30,5 +42,6 @@ struct RepositoryRefreshGate {
     mutating func invalidate() {
         generation = UUID()
         active = nil
+        pendingExplicitRefresh = nil
     }
 }

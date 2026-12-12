@@ -54,9 +54,25 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
     private var preparationRequest: WorkspaceFilePreparation {
         return WorkspaceFilePreparation(repository: repository?.url.path, files: files, ignoredPaths: ignoredRepository == repository?.url.path ? ignoredPaths : [], filter: filter, filterCase: filterCase, category: category, showHidden: showHidden, showIgnored: showIgnored, sort: sortOrder.isEmpty ? [.init(column: .path, ascending: true)] : sortOrder)
     }
+    /// Request identity without an O(n) file-array equality scan on every
+    /// body pass: a retained array sharing the buffer cannot have diverged
+    /// (copy-on-write), so buffer identity plus the scalar fields is exact.
+    private struct PreparationKey: Equatable {
+        let request: WorkspaceFilePreparation
+        static func == (lhs: PreparationKey, rhs: PreparationKey) -> Bool {
+            let a = lhs.request, b = rhs.request
+            return a.repository == b.repository && sameArrayBuffer(a.files, b.files)
+                && sameArrayBuffer(a.ignoredPaths, b.ignoredPaths) && a.filter == b.filter
+                && a.filterCase == b.filterCase && a.category == b.category
+                && a.showHidden == b.showHidden && a.showIgnored == b.showIgnored && a.sort == b.sort
+        }
+    }
+    private func isDisplayed(_ request: WorkspaceFilePreparation) -> Bool {
+        displayedPreparation.map { PreparationKey(request: $0) == PreparationKey(request: request) } ?? false
+    }
     private func rebuildVisibleFiles() async {
         let request = preparationRequest
-        if !preparing, displayedPreparation == request { applyInitialSelection(); return }
+        if !preparing, isDisplayed(request) { applyInitialSelection(); return }
         let id = UUID()
         preparationID = id
         if let result = WorkspaceFilePreparationCache.shared.cached(request) {
@@ -74,7 +90,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
         // task used to leave retained panes stuck in preparing with no owner.
         await Task.yield()
         guard !Task.isCancelled, preparationID == id else { return }
-        let worker = Task.detached(priority: .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }
+        let worker = Task.detached(priority: treeMode ? .utility : .userInitiated) { try WorkspaceFilePreparationCache.shared.prepare(request) }
         let result = await withTaskCancellationHandler {
             try? await worker.value
         } onCancel: { worker.cancel() }
@@ -150,8 +166,13 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
     private var content: some View {
         // Resolve an exact hit during rendering, before onChange publishes the new state.
         let cached = displayedRepository == repository?.url.path ? nil : WorkspaceFilePreparationCache.shared.cached(preparationRequest)
+        // Retain the previous rows and counts while the new repository's
+        // preparation is still running: a switch must never expose an
+        // intermediate empty table. The retained presentation is inert —
+        // selection, actions and shortcuts all stay guarded by `preparing`
+        // and the displayed-repository check until the new rows land.
         let rows = cached?.rows ?? visibleFiles
-        let statuses = statusControls
+        let statuses = statusControls(counts: cached?.counts ?? statusCounts)
         let controls = fileControls
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
@@ -160,7 +181,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
             }.controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6)).padding(.horizontal, 12).padding(.vertical, 5).auvGitSectionChrome()
             if treeMode && statusFailure == nil { treeContent(treeVisiblePaths).disabled(preparing).background { if let fileFocus { WorkspaceFileFocusRegion(focus: fileFocus).allowsHitTesting(false).accessibilityHidden(true) } } }
             else {
-                fileTable(rows, ready: cached != nil || (!preparing && displayedRepository == repository?.url.path && displayedPreparation == preparationRequest))
+                fileTable(rows, ready: cached != nil || (!preparing && displayedRepository == repository?.url.path && isDisplayed(preparationRequest)))
                     .overlay {
                         if rows.isEmpty && !preparing && displayedRepository == repository?.url.path {
                             AuvGitEmptyState(title: statusFailure ?? text(files.isEmpty ? "clean" : "noFiles"), systemImage: statusFailure != nil ? "exclamationmark.triangle" : files.isEmpty ? "checkmark.circle" : "magnifyingglass")
@@ -178,7 +199,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
     }
     private var filteredContent: some View {
         content
-        .task(id: preparationRequest) { await rebuildVisibleFiles() }
+        .task(id: PreparationKey(request: preparationRequest)) { await rebuildVisibleFiles() }
         .onAppear { if treeMode && showIgnored { treeMode = false } }
         .onChange(of: shortcutRequest?.id) { _, _ in performShortcut() }
         .onChange(of: files) { _, _ in if showIgnored { scheduleIgnored() } }
@@ -205,11 +226,11 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
         default: break
         }
     }
-    private var statusControls: some View {
+    private func statusControls(counts: [WorkspaceStatusFilter: Int]) -> some View {
         HStack(spacing: 7) {
             if let ignoredError { FloatingNotice(message: ignoredError, guidance: noticeText("Ignored files could not be loaded. Toggle Show ignored files off and on to retry. Check the repository status below; this command only reads files and does not stage ignored files."), command: "git status --short --ignored") }
             ForEach(WorkspaceStatusFilter.allCases.filter { $0 != .renamed }, id: \.self) { item in
-                let count = statusCounts[item, default: 0]
+                let count = counts[item, default: 0]
                 Button { category = item } label: {
                     WorkspaceStatusIcon(filter: item).scaleEffect(0.74).frame(width: 24, height: 23).contentShape(Rectangle()).opacity(category == item ? 1 : 0.58)
                 }.buttonStyle(.plain).help(categoryTitle(item) + " · " + String(count))
@@ -241,11 +262,12 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
             } label: { Image(systemName: treeMode ? "folder" : "list.bullet") }
                 .help(workflowText("Files view")).accessibilityLabel(workflowText("Files view"))
             Menu {
-                actionButton("stage", .stage, selection)
-                actionButton("unstage", .unstage, selection)
+                // Empty selection means all eligible rows; say so.
+                actionButton(selection.isEmpty ? "stageAll" : "stage", .stage, selection)
+                actionButton(selection.isEmpty ? "unstageAll" : "unstage", .unstage, selection)
                 actionButton("compare", .compare, selection, single: true)
                 actionButton("history", .history, selection, single: true)
-                actionButton("discard", .discard, selection)
+                actionButton(selection.isEmpty ? "discardAll" : "discard", .discard, selection)
                 Divider()
                 actionButton("stageAll", .stageAll, [])
                 actionButton("unstageAll", .unstageAll, [])

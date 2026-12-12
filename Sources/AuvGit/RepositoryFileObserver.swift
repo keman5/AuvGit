@@ -125,12 +125,17 @@ final class RepositoryFileRefresh {
                     catch { return }
                 }
                 guard !Task.isCancelled, let changes = self.pendingChanges else { return }
-                self.pendingChanges = nil
-                // User operations already schedule their own refresh.
-                if canRefresh() {
-                    self.markRefreshed()
-                    await refresh(changes)
+                // Busy paths do not all refresh afterwards (preflight
+                // cancellation, tag preview, authentication prompts), so
+                // defer the merged changes instead of dropping them.
+                guard canRefresh() else {
+                    do { try await self.clock.sleep(for: max(self.interval, .milliseconds(10))) }
+                    catch { return }
+                    continue
                 }
+                self.pendingChanges = nil
+                self.markRefreshed()
+                await refresh(changes)
             }
             if !Task.isCancelled { self.refreshTask = nil }
         }

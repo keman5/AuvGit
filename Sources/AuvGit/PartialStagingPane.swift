@@ -16,10 +16,12 @@ struct PartialStagingPane: View {
                     Text(compareText("Staged")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
                 Spacer(minLength: 8)
-                Button(compareText(session.unstagePartial ? "Unstage Selected Lines" : "Stage Selected Lines")) { Task { await session.applySelection(selected); selected = [] } }
+                Button(compareText(session.unstagePartial ? "Unstage Selected Lines" : "Stage Selected Lines")) { Task { if await session.applySelection(selected) { selected = [] } } }
                     .buttonStyle(.borderedProminent)
                     .disabled(selected.isEmpty || session.isBusy || session.isDirty || session.partial?.unavailableReason != nil)
-                Button(compareText(session.unstagePartial ? "Unstage File" : session.snapshot?.isConflict == true ? "Save & Mark Resolved" : "Stage File")) { Task { if session.unstagePartial { await session.unstageFile() } else { await session.stage(resolve: false) } } }.disabled(session.isBusy || session.isDirty)
+                // stage() saves a dirty worktree draft first, so this stays
+                // enabled while dirty; conflict resolution is explicit.
+                Button(compareText(session.unstagePartial ? "Unstage File" : session.snapshot?.isConflict == true ? "Save & Mark Resolved" : "Stage File")) { Task { if session.unstagePartial { await session.unstageFile() } else { await session.stage(resolve: session.snapshot?.isConflict == true) } } }.disabled(session.isBusy || (session.unstagePartial && session.isDirty))
             }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
             Divider()
             ScrollViewReader { proxy in
@@ -29,7 +31,7 @@ struct PartialStagingPane: View {
                         HStack(spacing: 8) {
                             Text(hunk.header).font(.system(.caption, design: .monospaced))
                             Spacer()
-                            Button(compareText(session.unstagePartial ? "Unstage Hunk" : "Stage Hunk")) { Task { await session.applySelection(Set(hunk.lines.filter(\.isChange).map(\.id))); selected = [] } }
+                            Button(compareText(session.unstagePartial ? "Unstage Hunk" : "Stage Hunk")) { Task { if await session.applySelection(Set(hunk.lines.filter(\.isChange).map(\.id))) { selected = [] } } }
                                 .disabled(session.isBusy || session.isDirty || session.partial?.unavailableReason != nil)
                         }.controlSize(.small).padding(.horizontal, 12).padding(.vertical, 8).background(Color.accentColor.opacity(0.1)).id(hunk.id).onTapGesture { selectedHunk = hunk.id; publishChangeTargets() }
                         ForEach(hunk.lines) { line in

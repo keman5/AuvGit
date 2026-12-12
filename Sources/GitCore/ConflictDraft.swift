@@ -25,10 +25,28 @@ public enum ConflictDraft {
     }
     public static func blocks(in text: String) -> [Block] {
         let source = text as NSString
-        let lines = text.components(separatedBy: "\n")
+        // Split at LF bytes and track UTF-16 line starts in the same pass,
+        // instead of copying every line out of a large document. A leading
+        // byte contributes one UTF-16 unit, or two for a surrogate pair;
+        // continuation bytes contribute none. `offsets` keeps its former
+        // shape: one start per line plus a final total + 1 sentinel.
+        var lines: [Substring] = []
         var offsets = [0]
-        for line in lines { offsets.append(offsets.last! + line.utf16.count + 1) }
-        func marker(_ line: String, _ character: Character, width: Int? = nil) -> Int? {
+        var lineStart = text.startIndex
+        var index = text.startIndex
+        var utf16Offset = 0
+        for byte in text.utf8 {
+            if byte == 10 {
+                lines.append(text[lineStart..<index])
+                lineStart = text.utf8.index(after: index)
+                offsets.append(utf16Offset + 1)
+            }
+            if byte < 0x80 || byte >= 0xC0 { utf16Offset += byte >= 0xF0 ? 2 : 1 }
+            index = text.utf8.index(after: index)
+        }
+        lines.append(text[lineStart...])
+        offsets.append(utf16Offset + 1)
+        func marker(_ line: Substring, _ character: Character, width: Int? = nil) -> Int? {
             let count = line.prefix(while: { $0 == character }).count
             guard count >= 7, width == nil || width == count else { return nil }
             let suffix = line.dropFirst(count).trimmingCharacters(in: CharacterSet(charactersIn: "\r"))

@@ -14,3 +14,6 @@
 "This operation changes the repository. Review the selected commit before continuing." = "This operation changes the repository. Review the selected commit before continuing.";
 
 "Recyclable commits" = "Recyclable commits";
+"Selected commit was not found in the loaded history." = "Selected commit was not found in the loaded history.";
+"Open the main window to use this commit message." = "Open the main window to use this commit message.";
+"Switch to the new branch after creation" = "Switch to the new branch after creation";

@@ -82,3 +82,4 @@
 
 "stagedRatio" = "%ld/%ld staged";
 "Add Signed-off-by" = "Add Signed-off-by";
+"replaceDraftMessage" = "Replace the current commit message draft?";

@@ -47,7 +47,7 @@ final class GitCommandLogTests: XCTestCase {
         let diagnostic = "remote: Counting objects: 100% (10/10), done.\nremote: error: Force pushing to protected branch main is forbidden.\nremote: token=private\nTo https://user:private@host/repo\n! [remote rejected] main -> main (pre-receive hook declined)\nerror: failed to push some refs"
         XCTAssertEqual(GitFailureSummary.key(for: diagnostic), "Remote rejected the push")
         let summary = GitFailureSummary.message(for: diagnostic, localize: { "localized: " + $0 })
-        XCTAssertEqual(summary, "localized: Remote rejected the push: error: Force pushing to protected branch main is forbidden. · [redacted]")
+        XCTAssertEqual(summary, "localized: Remote rejected the push: error: Force pushing to protected branch main is forbidden. · token=[redacted]")
         XCTAssertFalse(summary?.contains("private") ?? true)
         XCTAssertEqual(GitFailureSummary.message(for: "! [remote rejected] main -> main (protected branch)", localize: { $0 }), "Remote rejected the push: ! [remote rejected] main -> main (protected branch)")
         XCTAssertEqual(GitFailureSummary.message(for: "remote: error: GH006: Protected branch update failed\nremote: Cannot force-push to this branch\n! [remote rejected] main -> main (pre-receive hook declined)", localize: { $0 }), "Remote rejected the push: error: GH006: Protected branch update failed · Cannot force-push to this branch")

@@ -220,7 +220,18 @@ final class HistoryResetSelectionTests: XCTestCase {
         XCTAssertTrue(completed, "The confirmation can close after Git succeeds")
         XCTAssertNil(store.error)
         XCTAssertTrue(store.files.contains { $0.path == "added.txt" && $0.isUntracked })
-        XCTAssertTrue(store.operationLog.contains { $0.command.contains("--mixed") && $0.exitCode == 0 })
+        // The operation log lists the reset summary; its git commands are
+        // reachable by expanding it, not repeated as top-level rows. The
+        // child record is delivered asynchronously, so poll for it.
+        let logDeadline = ContinuousClock.now + .seconds(5)
+        func resetCommandLogged() -> Bool {
+            store.operationLog.flatMap { store.commands(for: $0) }
+                .contains { $0.command.contains("--mixed") && $0.exitCode == 0 }
+        }
+        while !resetCommandLogged(), ContinuousClock.now < logDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(resetCommandLogged())
 
         let head = try await activeRepo.workflowRevision("HEAD")
         let index = try await activeRepo.workflowRead(["show", ":file.txt"])

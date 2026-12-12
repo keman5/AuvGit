@@ -529,14 +529,18 @@ final class FileCompareSession: ObservableObject {
             await refreshAfterStaging(before: current, status: compareText("Unstaged"))
         } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) }
     }
-    func applySelection(_ lines: Set<Int>) async {
-        guard !isBusy, !isDirty, let partial else { return }
+    /// Returns success so the pane can keep the line selection on failure
+    /// (e.g. a stale snapshot) instead of forcing a re-selection.
+    @discardableResult
+    func applySelection(_ lines: Set<Int>) async -> Bool {
+        guard !isBusy, !isDirty, let partial else { return false }
         isBusy = true; error = nil
         defer { isBusy = false }
         do {
             try await repository.applyPartialStaging(partial, selectedLines: lines)
             await refreshAfterStaging(before: partial.file, status: compareText(partial.unstage ? "Unstaged" : "Staged"))
-        } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) }
+            return error == nil
+        } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)); return false }
     }
     func autoMerge() async {
         guard !isBusy else { return }

@@ -119,7 +119,15 @@ public extension GitRepository {
         // Complex mappings and unknown remote objects still let Git resolve the push.
         let dryRun: GitOutput
         if verifiedReference != nil { dryRun = GitOutput(data: Data(), error: "", code: 0) }
-        else { dryRun = try await authenticatedGit(arguments: ["push", "--dry-run", "--porcelain", "--progress"], operation: .pushPreview, credential: credential, allowedCodes: [0, 1, 128]) }
+        else {
+            // Pin a single push endpoint when there is one, so a local bare
+            // repository gets the pack-child safe.bareRepository relaxation
+            // and the credential targets the endpoint actually contacted.
+            // With several push URLs the dry run stays configuration-driven.
+            let pushURLs = (try? await GitProcess.run(at: url, arguments: ["remote", "get-url", "--push", "--all", remote]))?
+                .text.split(separator: "\n").map(String.init) ?? []
+            dryRun = try await authenticatedGit(arguments: ["push", "--dry-run", "--porcelain", "--progress", "--recurse-submodules=no"], operation: .pushPreview, endpoint: pushURLs.count == 1 ? pushURLs.first : nil, credential: credential, allowedCodes: [0, 1, 128])
+        }
         let rows = verifiedReference.map { [["!", localBranch + ":" + $0, "[rejected] (non-fast-forward)"]] } ?? dryRun.text.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }.filter { $0.count == 3 && $0[0].count == 1 }
         let forcedIntent = configuredForce || rows.contains { $0[0] == "+" || $0[0] == "-" }
         let rejected = rows.contains { $0[0] == "!" && ForcePushRejection.matches($0[2]) }
@@ -177,7 +185,7 @@ public extension GitRepository {
             "--force-with-lease=" + preview.remoteBranch + ":" + preview.remoteCommit,
             preview.endpoint, preview.localCommit + ":" + preview.remoteBranch
         ], endpoint: preview.endpoint, credential: credential,
-            progress: { lines.accept($0) })
+            progress: { lines.accept($0) }, outputLimitPolicy: .truncateTail)
         if let ref = preview.trackingRef, let previousTracking {
             // URL-pinned pushes do not update tracking refs themselves. Compare-and-swap
             // preserves any concurrent fetch update while reflecting this successful push.
@@ -251,13 +259,28 @@ private extension GitRepository {
 
     func authenticatedGit(arguments: [String], operation: NetworkOperation = .push, endpoint: String? = nil,
                           credential: NetworkCredential?, allowedCodes: Set<Int32> = [0],
-                          progress: (@Sendable (String) -> Void)? = nil) async throws -> GitOutput {
+                          progress: (@Sendable (String) -> Void)? = nil,
+                          outputLimitPolicy: GitOutputLimitPolicy = .fail) async throws -> GitOutput {
         return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             if let endpoint { return try RemoteEndpoint.authenticated(endpoint) }
             return try await remoteAuthenticationTarget(for: operation).endpoint
         }) { authentication in
-            try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
-                                     allowedCodes: allowedCodes, progress: progress, environmentOverrides: authentication.environment)
+            // A pinned local endpoint may be a bare repository the user's
+            // safe.bareRepository=explicit hardening would reject in the
+            // pack child; relax it there only (see GitProcess).
+            var packArguments: [String] = []
+            if let endpoint, let subcommand = arguments.first {
+                switch subcommand {
+                case "push": packArguments = GitProcess.localEndpointReceivePackArguments(endpoint)
+                case "ls-remote": packArguments = GitProcess.localEndpointUploadPackArguments(endpoint)
+                default: break
+                }
+            }
+            return try await GitProcess.run(at: url, arguments: authentication.arguments
+                                     + Array(arguments.prefix(1)) + packArguments + Array(arguments.dropFirst()),
+                                     allowedCodes: allowedCodes, progress: progress,
+                                     environmentOverrides: authentication.environment,
+                                     outputLimitPolicy: outputLimitPolicy)
         }
     }
     func forcePushConfigurationIdentity() async throws -> String {

@@ -258,30 +258,25 @@ final class NativeCompactHistoryTableTests: XCTestCase {
         let native = try XCTUnwrap(table(in: host))
         let previous = try XCTUnwrap(native.rowView(atRow: 0, makeIfNecessary: true))
         let row = try XCTUnwrap(native.rowView(atRow: 1, makeIfNecessary: true))
-        func selectionViews(in view: NSView) -> [HistorySelectionView] {
-            if let view = view as? HistorySelectionView { return [view] }
-            return view.subviews.flatMap { selectionViews(in: $0) }
+        // Expanded rows are one native cell that draws graph, badge and text
+        // itself; its drawnSelection is the tracking-time selection state.
+        func cells(in view: NSView) -> [CompactHistoryCell] {
+            if let view = view as? CompactHistoryCell { return [view] }
+            return view.subviews.flatMap { cells(in: $0) }
         }
         window.orderFront(nil)
         window.display()
-        let previousViews = selectionViews(in: previous)
-        let selectedViews = selectionViews(in: row)
-        XCTAssertEqual(previousViews.count, 2, "The real row must include its graph and reference badge")
-        XCTAssertEqual(selectedViews.count, 2)
+        let previousViews = cells(in: previous)
+        let selectedViews = cells(in: row)
+        XCTAssertEqual(previousViews.count, 1, "The real row is a single native cell")
+        XCTAssertEqual(selectedViews.count, 1)
         XCTAssertTrue(previousViews.allSatisfy { $0.drawnSelection == true })
         XCTAssertTrue(selectedViews.allSatisfy { $0.drawnSelection == false })
         native.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
-        XCTAssertTrue(previousViews.allSatisfy { $0.drawnSelection == false }, "Old graph and badge must finish drawing synchronously")
-        XCTAssertTrue(selectedViews.allSatisfy { $0.drawnSelection == true }, "New graph and badge must finish drawing synchronously")
+        XCTAssertTrue(previousViews.allSatisfy { $0.drawnSelection == false }, "Old cell must finish drawing synchronously")
+        XCTAssertTrue(selectedViews.allSatisfy { $0.drawnSelection == true }, "New cell must finish drawing synchronously")
         XCTAssertFalse(previous.isSelected)
         XCTAssertTrue(row.isSelected)
-        func graph(in view: NSView) -> CommitGraphView? {
-            if let graph = view as? CommitGraphView { return graph }
-            for child in view.subviews { if let found = graph(in: child) { return found } }
-            return nil
-        }
-        XCTAssertFalse(try XCTUnwrap(graph(in: previous)).nativeSelected)
-        XCTAssertTrue(try XCTUnwrap(graph(in: row)).nativeSelected)
         row.isEmphasized = true
         previous.needsDisplay = true
         let oldBitmap = try XCTUnwrap(previous.bitmapImageRepForCachingDisplay(in: previous.bounds))
@@ -296,12 +291,12 @@ final class NativeCompactHistoryTableTests: XCTestCase {
         let scale = CGFloat(bitmap.pixelsWide) / row.bounds.width
         let background = try XCTUnwrap(bitmap.colorAt(x: Int(80 * scale), y: Int(2 * scale))?.usingColorSpace(.deviceRGB))
         XCTAssertGreaterThan(background.blueComponent - background.redComponent, 0.1, "Verify a selected background, not white canvas")
-        let selectedGraph = try XCTUnwrap(graph(in: row))
-        let graphFrame = row.convert(selectedGraph.bounds, from: selectedGraph)
+        let selectedCell = try XCTUnwrap(selectedViews.first)
+        let cellFrame = row.convert(selectedCell.bounds, from: selectedCell)
         // Just outside the 3pt node radius: the painter's erasing halo must
         // match the actual native selection, including its emphasis state.
-        let halo = try XCTUnwrap(bitmap.colorAt(x: Int((graphFrame.minX + HistoryColumnLayout.laneSpacing / 2 + 4) * scale),
-                                               y: Int(graphFrame.midY * scale))?.usingColorSpace(.deviceRGB))
+        let halo = try XCTUnwrap(bitmap.colorAt(x: Int((cellFrame.minX + HistoryColumnLayout.leadingInset + HistoryColumnLayout.laneSpacing / 2 + 4) * scale),
+                                               y: Int(cellFrame.midY * scale))?.usingColorSpace(.deviceRGB))
         XCTAssertEqual(halo.redComponent, background.redComponent, accuracy: 0.025)
         XCTAssertEqual(halo.greenComponent, background.greenComponent, accuracy: 0.025)
         XCTAssertEqual(halo.blueComponent, background.blueComponent, accuracy: 0.025)

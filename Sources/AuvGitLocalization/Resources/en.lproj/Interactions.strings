@@ -39,10 +39,11 @@
 "Delete Branch Message" = "Delete local branch %@? Working tree files and stashes will be preserved.";
 "Drop Stash Message" = "Permanently delete stash %@. Confirm its contents are no longer needed.";
 
-"Discard Workspace Message" = "Unstaged tracked changes will be restored from the index. Untracked files will be permanently deleted. This cannot be undone in the app. Staged contents will be preserved.";
+"Discard Workspace Message" = "Unstaged tracked changes will be restored from the index. Untracked files will be moved to the Trash. Staged contents will be preserved.";
 
 "File Count Summary" = "%d files";
 
-"Discard Conflict Workspace Message" = "Outside an active Git operation, conflicted files and their index entries will be restored to HEAD. Files absent from HEAD will be deleted. Other staged contents remain unchanged; ordinary unstaged changes are restored from the index. Untracked files are permanently deleted.";
+"Discard Conflict Workspace Message" = "Outside an active Git operation, conflicted files and their index entries will be restored to HEAD. Files absent from HEAD will be deleted. Other staged contents remain unchanged; ordinary unstaged changes are restored from the index. Untracked files are moved to the Trash.";
 "Drop %@ Stashes…" = "Drop %@ Stashes…";
 "Drop Multiple Stashes Message" = "Permanently delete the following %@ stashes? Confirm their contents are no longer needed.\n\n%@";
+"Discard Conflict During Operation Message" = "A Git operation is in progress: conflicted files cannot be discarded now and will be reported, but ordinary files will still be discarded. Use Continue or Abort for the conflicts.";

@@ -35,12 +35,34 @@ public extension GitRepository {
         guard mirror.text.trimmingCharacters(in: .newlines) != "true" else { throw GitError("A mirror remote cannot be used for a single branch push.") }
         let urls = try await workflowRead(["remote", "get-url", "--push", "--all", remote]).split(separator: "\n")
         guard urls.count == 1, let endpoint = urls.first else { throw GitError("Select a remote with a single push URL.") }
+        // Push to the pinned endpoint, not the remote name, so a config
+        // change after confirmation cannot redirect the branch (and its
+        // credential) to another server. A URL push does not write upstream
+        // or tracking state, so record both explicitly after success.
         _ = try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
             try RemoteEndpoint.authenticated(String(endpoint))
         }) { authentication in
             try await GitProcess.run(at: url, arguments: authentication.arguments +
-                ["push", "--set-upstream", "--porcelain", "--progress", "--", remote,
-                 "refs/heads/" + request.branch + ":refs/heads/" + remoteBranch], environmentOverrides: authentication.environment)
+                ["push", "--porcelain", "--progress", "--no-follow-tags", "--recurse-submodules=no"]
+                + GitProcess.localEndpointReceivePackArguments(String(endpoint)) +
+                [String(endpoint),
+                 request.commit + ":refs/heads/" + remoteBranch],
+                environmentOverrides: authentication.environment, outputLimitPolicy: .truncateTail)
+        }
+        let trackingRef = "refs/remotes/" + remote + "/" + remoteBranch
+        let previous = try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", trackingRef],
+                                                allowedCodes: [0, 128])
+        _ = try? await GitProcess.run(at: url, arguments: [
+            "update-ref", trackingRef, request.commit,
+            previous.code == 0 ? previous.text.trimmingCharacters(in: .newlines) : ""
+        ], allowedCodes: [0, 1, 128])
+        do {
+            _ = try await workflowRead(["config", "--local", "branch." + request.branch + ".remote", remote])
+            _ = try await workflowRead(["config", "--local", "branch." + request.branch + ".merge",
+                                        "refs/heads/" + remoteBranch])
+        } catch {
+            throw GitError("The branch was pushed, but saving its tracking configuration failed: "
+                + error.localizedDescription)
         }
     }
 }

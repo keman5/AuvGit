@@ -87,12 +87,16 @@ final class BackgroundFetchTests: XCTestCase {
         try await repo.backgroundFetch()
         XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "fetch\nfetch\n")
         _ = try await GitProcess.run(at: producer, arguments: ["push", "origin", "--delete", "new-branch"])
+        let pruneKey = "auvgit.network.fetchPrune", previousPrune = UserDefaults.standard.object(forKey: pruneKey)
+        UserDefaults.standard.set(true, forKey: pruneKey)
+        defer { if let previousPrune { UserDefaults.standard.set(previousPrune, forKey: pruneKey) }
+                else { UserDefaults.standard.removeObject(forKey: pruneKey) } }
         try await repo.backgroundFetch()
-        let retained = try await GitProcess.run(at: clone, arguments: ["rev-parse", "refs/remotes/origin/new-branch"]).text
-        XCTAssertFalse(retained.isEmpty, "Background polling must not prune deleted heads")
+        let pruned = try await GitProcess.run(at: clone, arguments: ["rev-parse", "--verify", "refs/remotes/origin/new-branch"], allowedCodes: [0, 128])
+        XCTAssertEqual(pruned.code, 128, "Background polling prunes deleted heads when fetch-prune is enabled")
         let finalHead = try await GitProcess.run(at: clone, arguments: ["rev-parse", "HEAD"]).text
         XCTAssertEqual(originalHead, finalHead)
-        XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "fetch\nfetch\n")
+        XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "fetch\nfetch\nfetch\n")
     }
 
     func testBackgroundSSHIsNoninteractiveAndCustomWrapperIsNotInvoked() async throws {
@@ -120,7 +124,9 @@ final class BackgroundFetchTests: XCTestCase {
         let repo = GitRepository(url: root)
         try await repo.backgroundFetch()
         let environment = try String(contentsOf: capture, encoding: .utf8)
-        XCTAssertTrue(environment.hasPrefix("ssh -oBatchMode=yes -oBatchMode=no -F /tmp/custom-config -p 2222\n"))
+        XCTAssertTrue(environment.hasPrefix("ssh -oBatchMode=yes"), environment)
+        XCTAssertFalse(environment.contains("/tmp/custom-config"),
+                       "Repository core.sshCommand must be ignored in background")
         XCTAssertTrue(environment.contains("/usr/bin/false\n/usr/bin/false\nnever\nNever"))
         let sshKey = "auvgit.network.sshCommand", previousSSH = UserDefaults.standard.object(forKey: "auvgit.network.sshCommand")
         defer { if let previousSSH { UserDefaults.standard.set(previousSSH, forKey: sshKey) } else { UserDefaults.standard.removeObject(forKey: sshKey) } }
@@ -130,8 +136,10 @@ final class BackgroundFetchTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: sshKey)
         try FileManager.default.removeItem(at: capture)
         _ = try await GitProcess.run(at: root, arguments: ["config", "core.sshCommand", "/tmp/custom-ssh-wrapper"])
-        do { try await repo.backgroundFetch(); XCTFail("Custom wrappers must not run unattended") } catch { XCTAssertTrue(error is GitError) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: capture.path))
+        try await repo.backgroundFetch()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: capture.path),
+                      "A repository SSH wrapper is ignored, not executed, in background")
+        XCTAssertFalse(try String(contentsOf: capture, encoding: .utf8).contains("custom-ssh-wrapper"))
         _ = try await GitProcess.run(at: root, arguments: ["remote", "set-url", "origin", root.appendingPathComponent("local.git").path])
         try await repo.backgroundFetch()
         XCTAssertTrue(FileManager.default.fileExists(atPath: capture.path), "SSH wrappers must not block file or HTTPS remotes")

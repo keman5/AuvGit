@@ -30,3 +30,5 @@
 "recreateConflict" = "重现冲突…";
 
 "recreateConflictMessage" = "恢复已保存的冲突版本？当前内容将被替换，这些文件将重新变为未解决冲突。";
+"resolveConflictMessage" = "用「%2$@」解决 %1$ld 个冲突文件？工作区内容（包括手工编辑）将被覆盖并暂存；缺失的一侧将删除文件。";
+"directoryContents" = "（目录，含全部内容）";

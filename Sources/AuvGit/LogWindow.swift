@@ -17,6 +17,40 @@ enum LogCommitMessage {
 }
 extension Notification.Name { static let auvGitReuseCommitMessage = Notification.Name("AuvGitReuseCommitMessage") }
 
+/// Reference search applies to every sidebar row, including HEAD, recyclable
+/// commits and stashes — not only branches and tags.
+enum LogReferenceFilter {
+    static func matches(title: String, query: String) -> Bool {
+        query.isEmpty || title.localizedCaseInsensitiveContains(query)
+    }
+}
+
+/// Display name copied for a sidebar reference; internal scope tokens such as
+/// `$recyclable` must never reach the pasteboard.
+enum LogReferenceCopy {
+    static func name(reference: String, branches: [GitBranch],
+                     stashes: [GitStash], recyclableTitle: String) -> String {
+        if reference == HistoryBranchScope.recyclable { return recyclableTitle }
+        if let branch = branches.first(where: { HistoryBranchScope.branchRef($0) == reference }) { return branch.name }
+        if reference.hasPrefix("refs/tags/") { return String(reference.dropFirst("refs/tags/".count)) }
+        if let stash = stashes.first(where: { HistoryBranchScope.stashRef($0) == reference }) { return stash.subject }
+        return reference
+    }
+}
+
+/// Hand-off for "Use Message for Commit": the receiver marks the request
+/// handled synchronously so the sender can report when no main window took it.
+final class CommitMessageReuseRequest {
+    var handled = false
+}
+
+enum CommitMessageReuse {
+    enum Decision: Equatable { case apply, confirmOverwrite }
+    static func decision(draft: String, message: String) -> Decision {
+        draft.isEmpty || draft == message ? .apply : .confirmOverwrite
+    }
+}
+
 extension GitCommitFile {
     var logFileName: String { (path as NSString).lastPathComponent }
     var logPathHelp: String { originalPath.map { $0 + " → " + path } ?? path }
@@ -54,7 +88,11 @@ enum LogPresenter {
         NSApp.activate()
         let key = RepositoryLocation.key(for: repository.url)
         if let existing = controllers[key] {
-            existing.apply(path: path, ref: ref, search: search, selectedCommit: selectedCommit, stashCommit: stashCommit, stashRef: stashRef)
+            // A plain reopen only brings the window forward; it must not
+            // clear the user's search, scope or selection.
+            if applyFilter {
+                existing.apply(path: path, ref: ref, search: search, selectedCommit: selectedCommit, stashCommit: stashCommit, stashRef: stashRef)
+            }
             existing.showWindow(nil); existing.window?.makeKeyAndOrderFront(nil)
             return
         }
@@ -108,6 +146,10 @@ private final class LogWindowController: NSWindowController, NSWindowDelegate {
         defer { if version == requestVersion { store.isRestoringViewState = false } }
         store.mode = "history"
         store.configureCheckedHistoryRefs()
+        // A selection-only request (double-click / View Log) keeps the user's
+        // search, author and path filters; explicit contexts replace them.
+        let selectionOnly = request.selection != nil && request.path == nil && request.ref == nil
+            && request.search == nil && request.stashCommit == nil
         var reference = HistoryReference.canonical(request.ref, branches: store.branches)
         if reference == nil, let selection = request.selection, request.stashCommit == nil,
            let repository = store.repository {
@@ -116,29 +158,42 @@ private final class LogWindowController: NSWindowController, NSWindowDelegate {
         }
         let branchRefs = Set(store.branches.map(HistoryBranchScope.branchRef))
         if let reference, branchRefs.contains(reference) {
-            // An explicit branch/commit context must be visible when reusing a Log window.
-            let scope = HistoryBranchScope.preservingStashes(in: store.checkedHistoryRefs ?? HistoryBranchScope.defaultRefs(branches: store.branches, branch: store.branch), forBranch: reference)
-            store.checkedHistoryRefs = scope
-            if let root = store.repositoryURL { HistoryBranchScope.save(scope, repository: root) }
+            // Make the target visible by widening the checked scope for this
+            // window only. Never replace or persist the user's own scope.
+            let current = store.checkedHistoryRefs ?? HistoryBranchScope.defaultRefs(branches: store.branches, branch: store.branch)
+            store.checkedHistoryRefs = HistoryBranchScope.widened(current, forBranch: reference)
         }
-        store.historyPath = request.path
+        if !selectionOnly {
+            store.historyPath = request.path
+            store.historySearch = request.search ?? ""; store.historyAuthor = ""
+        }
         store.historyRef = HistoryBranchScope.presentationReference(requested: reference, previous: store.historyRef, availableBranches: branchRefs)
         store.historyPinnedCommit = request.stashCommit == nil && reference == request.selection ? request.selection : nil
-        store.historySearch = request.search ?? ""; store.historyAuthor = ""
         store.historyStashHash = request.stashCommit; store.historyStashRef = request.stashRef
         store.selectedCommit = request.selection
         store.clearHistoryFileSelection()
         await store.loadHistory(reset: true)
         guard version == requestVersion else { return }
         if let selection = request.selection {
-            while !store.commits.contains(where: { $0.hash == selection }), store.hasMore {
-                let count = store.commits.count
-                await store.loadHistory(reset: false)
+            await pageToSelection(selection, version: version)
+            guard version == requestVersion else { return }
+            if selectionOnly, !store.commits.contains(where: { $0.hash == selection }),
+               (!store.historySearch.isEmpty || !store.historyAuthor.isEmpty || store.historyPath != nil) {
+                // The preserved filter hides the target; only then clear it.
+                store.historySearch = ""; store.historyAuthor = ""; store.historyPath = nil
+                await store.loadHistory(reset: true)
                 guard version == requestVersion else { return }
-                if store.commits.count == count { break }
+                await pageToSelection(selection, version: version)
+                guard version == requestVersion else { return }
             }
+            if !store.commits.contains(where: { $0.hash == selection }) {
+                // Never silently retarget to the first commit: the user may
+                // be about to reset/check out what they asked to open.
+                store.report(GitError(logText("Selected commit was not found in the loaded history.")))
+            }
+        } else if !store.commits.contains(where: { $0.hash == store.selectedCommit }) {
+            store.selectedCommit = store.commits.first?.hash
         }
-        if !store.commits.contains(where: { $0.hash == store.selectedCommit }) { store.selectedCommit = store.commits.first?.hash }
         store.historyNavigationGeneration = UUID()
         await store.loadCommitFiles()
         DispatchQueue.main.async { [weak self] in
@@ -146,6 +201,18 @@ private final class LogWindowController: NSWindowController, NSWindowDelegate {
                   (window.firstResponder as? NSTextView)?.isFieldEditor != true else { return }
             window.contentView?.layoutSubtreeIfNeeded()
             historyFocus.focus(in: window)
+        }
+    }
+    /// Pages toward a requested selection with a bound, so opening a missing
+    /// or filtered-out commit cannot load the entire history.
+    private func pageToSelection(_ selection: String, version: UUID) async {
+        var pages = 0
+        while !store.commits.contains(where: { $0.hash == selection }), store.hasMore, pages < 10 {
+            let count = store.commits.count
+            await store.loadHistory(reset: false)
+            guard version == requestVersion else { return }
+            pages += 1
+            if store.commits.count == count { break }
         }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { !store.isBusy }
@@ -166,8 +233,17 @@ private struct LogWindowContent: View {
     @State private var tags: [ManagedTag] = []
     @State private var showOperationLog = false
     @State private var mutation: Mutation?
+    @State private var mutationError: String?
+    @State private var stashApplyRequest: GitStash?
+    @State private var stashApplyError: String?
+    @State private var jumpRequest = UUID()
+    @State private var tagsRequest = UUID()
+    @State private var tagsLoading = false
+    @State private var tagsReloadPending = false
+    @State private var lastTagsError: String?
     @State private var rebaseCommit: GitCommit?
     @State private var name = ""
+    @State private var switchAfterBranch = true
     @State private var parent = 1
     @State private var fileSortOrder: [KeyPathComparator<GitCommitFile>] = []
     @State private var commitLineStats: GitCommitLineStats?
@@ -186,7 +262,7 @@ private struct LogWindowContent: View {
                         HistoryPane(commits: store.commits, selection: $store.selectedCommit, search: $store.historySearch,
                             isLoading: store.loadingHistory, hasMore: store.hasMore,
                             onLoadMore: { Task { await store.loadHistory(reset: false) } }, isBusy: store.isBusy,
-                            onAction: historyAction, onShowChanges: { if let path = store.selectedCommitPath { compare(path) } }, showsDetails: false, remoteBranchNames: Set(store.branches.filter(\.isRemote).map(\.name)), visibleRemoteBranchNames: store.visibleHistoryRemoteBranchNames, currentBranch: store.branches.first { $0.isCurrent && !$0.isRemote }, localUnpushedCommitHashes: store.localUnpushedCommitHashes, navigationGeneration: branchSelection.navigationGeneration, onJump: jump, authorFilter: $store.historyAuthor, selectedCommitIDs: store.selectedHistoryIDs, onSelectCommits: store.selectHistoryRows, virtualRows: store.historyVirtualRows, onGraphDrop: store.performHistoryGraphDrop, overlapLoader: store.loadHistoryOverlap, graphRepositoryIdentity: store.graphRepositoryIdentity, branches: store.branches, graphHeadCommitID: store.graphHeadCommitID, onResetFallback: { advanced in
+                            onAction: historyAction, onShowChanges: { if let path = store.selectedCommitPath { compare(path) } }, showsDetails: false, remoteBranchNames: Set(store.branches.filter(\.isRemote).map(\.name)), visibleRemoteBranchNames: store.visibleHistoryRemoteBranchNames, currentBranch: store.branches.first { $0.isCurrent && !$0.isRemote }, localUnpushedCommitHashes: store.localUnpushedCommitHashes, navigationGeneration: store.historyNavigationGeneration, scrollGeneration: branchSelection.navigationGeneration, onJump: jump, authorFilter: $store.historyAuthor, selectedCommitIDs: store.selectedHistoryIDs, onSelectCommits: store.selectHistoryRows, virtualRows: store.historyVirtualRows, onGraphDrop: store.performHistoryGraphDrop, overlapLoader: store.loadHistoryOverlap, graphRepositoryIdentity: store.graphRepositoryIdentity, branches: store.branches, graphHeadCommitID: store.graphHeadCommitID, onResetFallback: { advanced in
                                 guard let repository = store.repository, !store.isBusy else { return }
                                 Task {
                                     do {
@@ -237,7 +313,14 @@ private struct LogWindowContent: View {
             .onDisappear { branchSelection.cancel() }
             .onChange(of: store.checkedHistoryRefs) { _, _ in branchSelection.cancel() }
             .onChange(of: store.historyNavigationGeneration) { _, _ in branchSelection.reset() }
-            .onChange(of: store.selectedCommit) { _, _ in guard !store.isRestoringViewState else { return }; store.historyPrimarySelectionChanged() }
+            .onChange(of: store.selectedCommit) { _, _ in
+                // A file range belongs to one commit; never carry it to the
+                // next commit just because the primary path happens to match.
+                fileRange = .init()
+                guard !store.isRestoringViewState else { return }; store.historyPrimarySelectionChanged()
+            }
+            .onChange(of: store.historyRef) { _, _ in syncHighlightedReference() }
+            .onChange(of: store.historyStashRef) { _, _ in syncHighlightedReference() }
             .task(id: store.selectedCommit) { await loadCommitLineStats() }
             .onChange(of: store.selectedCommitPath) { _, _ in guard !store.isRestoringViewState else { return }; Task { await store.loadDiff() } }
             .onChange(of: store.historySearch) { _, _ in guard !store.isRestoringViewState else { return }; store.scheduleSearch() }
@@ -253,6 +336,7 @@ private struct LogWindowContent: View {
             .auvGitSheet(item: $resetRequest) { HistoryResetSheet(store: store, request: $0) }
         .auvGitSheet(isPresented: $showOperationLog) { OperationLogView(store: store) }
             .auvGitSheet(item: $mutation) { request in mutationSheet(request) }
+            .auvGitSheet(item: $stashApplyRequest) { stash in stashApplySheet(stash) }
             .auvGitSheet(item: $rebaseCommit) { commit in
                 RebaseWorkflowView(store: store, onClose: { rebaseCommit = nil }, initialBase: commit.hash)
                     .padding(20).frame(width: 1100, height: 850)
@@ -269,8 +353,12 @@ private struct LogWindowContent: View {
                 .font(.system(size: 12)).padding(8).auvGitInputSurface().padding(10)
             ScrollViewReader { proxy in
             List(selection: referenceListSelection) {
-                scopeRow("HEAD", title: "HEAD", symbol: "arrow.triangle.branch")
-                scopeRow(HistoryBranchScope.recyclable, title: logText("Recyclable commits"), symbol: "arrow.uturn.backward")
+                if LogReferenceFilter.matches(title: "HEAD", query: refSearch) {
+                    scopeRow("HEAD", title: "HEAD", symbol: "arrow.triangle.branch")
+                }
+                if LogReferenceFilter.matches(title: logText("Recyclable commits"), query: refSearch) {
+                    scopeRow(HistoryBranchScope.recyclable, title: logText("Recyclable commits"), symbol: "arrow.uturn.backward")
+                }
                 Section(logText("Local branches")) { referenceRows(remote: false) }
                 Section(logText("Remote branches")) { referenceRows(remote: true) }
                 if !tags.isEmpty {
@@ -280,13 +368,17 @@ private struct LogWindowContent: View {
                         }
                     }
                 }
-                if !store.stashes.isEmpty {
+                if !visibleStashes.isEmpty {
                     Section(interactionText("Stashes")) {
-                        ForEach(store.stashes) { stash in
-                            scopeRow(HistoryBranchScope.stashRef(stash), title: stash.datedTitle, symbol: "archivebox")
-                                .onTapGesture(count: 2) {
-                                    guard !store.isBusy else { return }
-                                    store.operation(interactionText("Apply Stash…")) { try await $0.applyStash(stash) }
+                        ForEach(visibleStashes) { stash in
+                            // Double-click opens the stash history (never applies);
+                            // applying is a context-menu action with confirmation,
+                            // matching the main window.
+                            scopeRow(HistoryBranchScope.stashRef(stash), title: stash.datedTitle, symbol: "archivebox",
+                                     onDoubleClick: { guard !store.isBusy else { return }; store.showStashHistory(ref: stash.ref) })
+                                .contextMenu {
+                                    Button(interactionText("Apply Stash…")) { stashApplyError = nil; stashApplyRequest = stash }
+                                        .disabled(store.isBusy)
                                 }
                         }
                     }
@@ -301,7 +393,7 @@ private struct LogWindowContent: View {
 
         }.background(AuvGitStyle.sidebar)
     }
-    private var referenceSelection: String { store.historyStashRef ?? HistoryReference.canonical(store.historyRef, branches: store.branches) ?? "" }
+    private var referenceSelection: String { store.historyStashRef ?? HistoryReference.canonical(store.historyRef, branches: store.branches, tags: tags.map(\.name)) ?? "" }
     private var referenceListSelection: Binding<Set<String>> {
         let selection = ListSelectionState.binding($referenceRange, primary: $highlightedReference, orderedIDs: visibleReferenceIDs)
         return Binding(get: { selection.wrappedValue }, set: { references in
@@ -309,22 +401,33 @@ private struct LogWindowContent: View {
             branchSelection.select(references, in: store)
         })
     }
+    private var visibleStashes: [GitStash] {
+        store.stashes.filter { LogReferenceFilter.matches(title: $0.datedTitle, query: refSearch) }
+    }
     private var visibleReferenceIDs: [String] {
-        ["HEAD", HistoryBranchScope.recyclable]
+        (LogReferenceFilter.matches(title: "HEAD", query: refSearch) ? ["HEAD"] : [])
+        + (LogReferenceFilter.matches(title: logText("Recyclable commits"), query: refSearch) ? [HistoryBranchScope.recyclable] : [])
         + [false, true].flatMap { remote in
-            store.branches.filter { $0.isRemote == remote && (refSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(refSearch)) }.map(HistoryBranchScope.branchRef)
+            store.branches.filter { $0.isRemote == remote && LogReferenceFilter.matches(title: $0.name, query: refSearch) }.map(HistoryBranchScope.branchRef)
         }
-        + tags.filter { refSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(refSearch) }.map { "refs/tags/" + $0.name }
-        + store.stashes.map(HistoryBranchScope.stashRef)
+        + tags.filter { LogReferenceFilter.matches(title: $0.name, query: refSearch) }.map { "refs/tags/" + $0.name }
+        + visibleStashes.map(HistoryBranchScope.stashRef)
     }
     private func copyReference() -> [NSItemProvider] {
         let selected = referenceRange.selected(primary: highlightedReference, orderedIDs: visibleReferenceIDs)
         let names = visibleReferenceIDs.filter(selected.contains).map { reference in
-            store.branches.first { HistoryBranchScope.branchRef($0) == reference }?.name
-                ?? tags.first { "refs/tags/" + $0.name == reference }?.name
-                ?? store.stashes.first { HistoryBranchScope.stashRef($0) == reference }?.subject ?? reference
+            LogReferenceCopy.name(reference: reference, branches: store.branches,
+                                  stashes: store.stashes, recyclableTitle: logText("Recyclable commits"))
         }
         return names.isEmpty ? [] : [NSItemProvider(object: names.joined(separator: "\n") as NSString)]
+    }
+    private func syncHighlightedReference() {
+        // External navigation moves the highlight; an explicit multi-range
+        // selection by the user is left alone.
+        let selected = referenceRange.selected(primary: highlightedReference, orderedIDs: visibleReferenceIDs)
+        guard selected.count <= 1 else { return }
+        let target = referenceSelection
+        if !target.isEmpty, highlightedReference != target { highlightedReference = target }
     }
     private func referenceRows(remote: Bool) -> some View {
         ForEach(store.branches.filter { $0.isRemote == remote && (refSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(refSearch)) }) { branch in
@@ -332,16 +435,32 @@ private struct LogWindowContent: View {
             scopeRow(ref, title: branch.name, symbol: branch.isCurrent ? "checkmark.circle.fill" : "arrow.triangle.branch")
         }
     }
-    private func scopeRow(_ ref: String, title: String, symbol: String) -> some View {
+    private func scopeRow(_ ref: String, title: String, symbol: String, onDoubleClick: (() -> Void)? = nil) -> some View {
         HStack(spacing: 6) {
             LogScopeCheckbox(title: title, isOn: Binding(get: { HistoryBranchScope.isChecked(ref, in: store.checkedHistoryRefs ?? []) }, set: { store.setHistoryBranchChecked(ref, checked: $0) }))
                 .frame(width: 22, height: 24)
-            Label(title, systemImage: symbol).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            // The double-click gesture covers the label only, so double-clicking
+            // the scope checkbox just toggles it twice (a no-op).
+            if let onDoubleClick {
+                Label(title, systemImage: symbol).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { onDoubleClick() }
+            } else {
+                Label(title, systemImage: symbol).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }.contentShape(Rectangle()).tag(ref).id(ref).help(ref)
     }
     private var commitMetadata: some View {
         Group {
-            if let commit { LogCommitMetadata(commit: commit, files: store.commitFiles, lineStats: commitLineStats) }
+            if let commit {
+                let comparisonTitle = store.historyComparisonRange.map {
+                    historyEndpointTitle($0.from) + " → " + historyEndpointTitle($0.to)
+                }
+                let isStash = store.historyStashHash == commit.hash || store.stashes.contains { $0.hash == commit.hash }
+                LogCommitMetadata(commit: commit, files: store.commitFiles,
+                                  lineStats: LogMetadataPresentation.showsLineStats(comparisonTitle: comparisonTitle, isStash: isStash) ? commitLineStats : nil,
+                                  comparisonTitle: comparisonTitle)
+            }
             else { AuvGitEmptyState(title: logText("Select a commit"), systemImage: "clock.arrow.circlepath") }
         }.background(AuvGitStyle.canvas)
     }
@@ -383,7 +502,7 @@ private struct LogWindowContent: View {
                     }.width(min: 100, ideal: 190)
                 }.tableStyle(.inset(alternatesRowBackgrounds: true)).scrollContentBackground(.hidden)
                     .contextMenu(forSelectionType: String.self) { paths in
-                        if let path = paths.first {
+                        if let path = HistoryContextTarget.resolve(selected: paths, primary: store.selectedCommitPath) {
                             Button(interactionText("Show Changes")) { compare(path) }.configuredShortcut(.showChanges, using: shortcuts)
                             if let root = store.repositoryURL {
                                 let fileURL = root.appendingPathComponent(path)
@@ -395,28 +514,58 @@ private struct LogWindowContent: View {
                                 Button(L10n.text("reveal", table: "Files")) { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }.disabled(!exists)
                             }
                         }
-                    } primaryAction: { paths in if let path = paths.first { compare(path) } }
+                    } primaryAction: { paths in if let path = HistoryContextTarget.resolve(selected: paths, primary: store.selectedCommitPath) { compare(path) } }
             }
         }.background(AuvGitStyle.canvas)
     }
     private func loadTags() async {
         guard let repository = store.repository else { return }
-        do { tags = try await repository.managedTags() } catch { store.report(error) }
+        if tagsLoading { tagsReloadPending = true; return }
+        tagsLoading = true
+        defer {
+            tagsLoading = false
+            if tagsReloadPending { tagsReloadPending = false; Task { await loadTags() } }
+        }
+        let token = UUID(); tagsRequest = token
+        do {
+            let loaded = try await repository.managedTags()
+            guard tagsRequest == token, store.repository === repository else { return }
+            tags = loaded; lastTagsError = nil
+        } catch {
+            guard tagsRequest == token, store.repository === repository else { return }
+            // Pagination retriggers this often; report each failure once.
+            let message = error.localizedDescription
+            if lastTagsError != message { lastTagsError = message; store.report(error) }
+        }
     }
     private func compare(_ path: String) {
         guard let repository = store.repository, let target = store.historyComparisonTarget(for: path) else { return }
         ComparePresenter.show(title: path, repository: repository, target: target)
     }
     private func jump(_ value: String) {
-        guard let repository = store.repository, !value.isEmpty else { return }
+        guard let repository = store.repository, !value.isEmpty, !store.isBusy else { return }
+        let token = UUID(); jumpRequest = token
         Task {
             do {
                 let hash = try await repository.workflowRevision(value)
-                if let commit = try await repository.log(limit: 1, ref: hash).first {
-                    if !store.commits.contains(where: { $0.hash == hash }) { store.commits.append(commit) }
-                    store.selectedCommit = hash
+                guard jumpRequest == token, store.repository === repository else { return }
+                guard let commit = try await repository.log(limit: 1, ref: hash).first else {
+                    if jumpRequest == token, store.repository === repository {
+                        store.report(GitError(logText("Selected commit was not found in the loaded history.")))
+                    }
+                    return
                 }
-            } catch { store.report(error) }
+                guard jumpRequest == token, store.repository === repository else { return }
+                if store.commits.contains(where: { $0.hash == hash }) {
+                    store.selectedCommit = hash
+                } else {
+                    // Never append an out-of-query commit to a filtered list;
+                    // open its details instead, like the main window jump.
+                    CommitDetailPresenter.show(commit: commit, repository: repository)
+                }
+            } catch {
+                if jumpRequest == token, store.repository === repository { store.report(error) }
+            }
         }
     }
     private func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
@@ -425,7 +574,12 @@ private struct LogWindowContent: View {
         switch action {
         case .rebase: guard !store.isBusy else { return }; rebaseCommit = commit
         case .useCommitMessage:
-            NotificationCenter.default.post(name: .auvGitReuseCommitMessage, object: repository.url, userInfo: ["message": commit.body.isEmpty ? commit.subject : commit.body])
+            let request = CommitMessageReuseRequest()
+            NotificationCenter.default.post(name: .auvGitReuseCommitMessage, object: repository.url,
+                userInfo: ["message": commit.body.isEmpty ? commit.subject : commit.body, "request": request])
+            if !request.handled {
+                store.report(GitError(logText("Open the main window to use this commit message.")))
+            }
         case .reset, .resetAdvanced:
             guard !store.isBusy else { return }
             resetRequest = HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: action == .resetAdvanced)
@@ -433,7 +587,7 @@ private struct LogWindowContent: View {
         case .show: CommitDetailPresenter.show(commit: commit, repository: repository)
         case .copyHash: copy(commit.hash)
         case .copyMessage: copy(commit.body.isEmpty ? commit.subject : commit.body)
-        default: guard !store.isBusy else { return }; name = ""; parent = 1; mutation = Mutation(action: action, commit: commit)
+        default: guard !store.isBusy else { return }; name = ""; parent = 1; switchAfterBranch = true; mutationError = nil; mutation = Mutation(action: action, commit: commit)
         }
     }
     private func mutationSheet(_ request: Mutation) -> some View {
@@ -443,6 +597,10 @@ private struct LogWindowContent: View {
             Text(request.commit.hash).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
             if request.action == .createBranch || request.action == .createTag {
                 TextField(logText("Name"), text: $name).textFieldStyle(.roundedBorder)
+                if request.action == .createBranch {
+                    Toggle(logText("Switch to the new branch after creation"), isOn: $switchAfterBranch)
+                        .toggleStyle(.checkbox)
+                }
             } else {
                 Text(logText("This operation changes the repository. Review the selected commit before continuing.")).font(.caption).foregroundStyle(.secondary)
             }
@@ -454,6 +612,7 @@ private struct LogWindowContent: View {
                     }
                 }
             }
+            if let mutationError { Text(mutationError).font(.caption).foregroundStyle(.red) }
             HStack {
                 DialogButton(workflowText("Cancel"), role: .cancel) { mutation = nil }
                 DialogButton(workflowText("Continue"), prominent: true) { perform(request) }
@@ -463,10 +622,17 @@ private struct LogWindowContent: View {
     }
     private func perform(_ request: Mutation) {
         let name = name.trimmingCharacters(in: .whitespaces), mainline = request.commit.parents.count > 1 ? parent : nil
-        mutation = nil
-        store.operation(historyActionText(request.action.rawValue)) { repository in
+        let switchAfter = switchAfterBranch
+        mutationError = nil
+        let started = store.operation(historyActionText(request.action.rawValue), onFailure: { error in
+            // Keep the sheet and the typed name so the user can fix and retry.
+            if mutation == nil {
+                mutationError = OperationFailure.display(error.localizedDescription)
+                mutation = request
+            }
+        }) { repository in
             switch request.action {
-            case .createBranch: try await repository.createBranch(name: name, startPoint: request.commit.hash, switchAfterCreation: true)
+            case .createBranch: try await repository.createBranch(name: name, startPoint: request.commit.hash, switchAfterCreation: switchAfter)
             case .createTag: try await repository.createTag(name: name, commit: request.commit.hash)
             case .checkout: try await repository.checkoutCommit(hash: request.commit.hash)
             case .cherryPick: try await repository.cherryPick(hash: request.commit.hash, mainline: mainline)
@@ -474,5 +640,37 @@ private struct LogWindowContent: View {
             default: break
             }
         }
+        if started {
+            mutation = nil
+        } else {
+            // The operation never started (busy / status failure): say so and
+            // keep the sheet open instead of a silent fake success.
+            mutationError = store.workspaceStatusFailure ?? L10n.text("busy", table: "HistoryReset")
+        }
+    }
+    private func stashApplySheet(_ stash: GitStash) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L10n.text("applyTitle", table: "Main", arguments: [stash.ref])).font(.title3.weight(.semibold))
+            Text(stash.subject).font(.system(size: 13)).lineLimit(3)
+            Text(L10n.text("applyMessage", table: "Main")).font(.caption).foregroundStyle(.secondary)
+            if let stashApplyError { Text(stashApplyError).font(.caption).foregroundStyle(.red) }
+            HStack {
+                DialogButton(workflowText("Cancel"), role: .cancel) { stashApplyRequest = nil }
+                DialogButton(interactionText("Apply Stash…"), prominent: true) {
+                    stashApplyError = nil
+                    let started = store.operation(interactionText("Apply Stash…"), onFailure: { error in
+                        if stashApplyRequest == nil {
+                            stashApplyError = OperationFailure.display(error.localizedDescription)
+                            stashApplyRequest = stash
+                        }
+                    }) { try await $0.applyStash(stash) }
+                    if started {
+                        stashApplyRequest = nil
+                    } else {
+                        stashApplyError = store.workspaceStatusFailure ?? L10n.text("busy", table: "HistoryReset")
+                    }
+                }.disabled(store.isBusy)
+            }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
+        }.padding(22).frame(width: 360)
     }
 }

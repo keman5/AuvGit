@@ -1,4 +1,73 @@
 import Foundation
+import CryptoKit
+
+/// App-owned known-hosts trust, separate from the user's ~/.ssh/known_hosts.
+/// Keys are only added after the user confirms the scanned fingerprint.
+public enum SSHHostKeyTrust {
+    public static var knownHostsURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".auvgit-known-hosts")
+    }
+    /// Extra ssh options, empty until the user has trusted a host key.
+    static var sshOptions: String {
+        guard FileManager.default.fileExists(atPath: knownHostsURL.path) else { return "" }
+        let userHosts = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".ssh/known_hosts").path
+        return " -o " + shellQuote("UserKnownHostsFile=" + userHosts + " " + knownHostsURL.path)
+            + " -o StrictHostKeyChecking=yes"
+    }
+    public static func fingerprint(forKeyscanLine line: String) -> String? {
+        let fields = line.split(separator: " ").map(String.init)
+        guard fields.count >= 3, let key = Data(base64Encoded: fields[2]) else { return nil }
+        let digest = SHA256.hash(data: key)
+        var encoded = Data(digest).base64EncodedString()
+        while encoded.hasSuffix("=") { encoded.removeLast() }
+        return fields[1] + " SHA256:" + encoded
+    }
+    public static func scan(host: String, port: Int) async throws -> [String] {
+        guard !host.isEmpty, !host.hasPrefix("-"),
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              host.rangeOfCharacter(from: .controlCharacters) == nil,
+              (1...65535).contains(port) else { throw GitError("Invalid SSH host.") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keyscan")
+        process.arguments = ["-T", "8", "-p", String(port), host]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let deadline = Date().addingTimeInterval(10)
+        while process.isRunning, Date() < deadline {
+            if Task.isCancelled { process.terminate(); throw CancellationError() }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let lines = String(decoding: data, as: UTF8.self)
+            .split(separator: "\n").map(String.init)
+            .filter { !$0.hasPrefix("#") && fingerprint(forKeyscanLine: $0) != nil }
+        guard !lines.isEmpty else { throw GitError("Could not read the SSH host key.") }
+        return lines
+    }
+    public static func trust(lines: [String]) throws {
+        let valid = lines.filter { fingerprint(forKeyscanLine: $0) != nil }
+        guard !valid.isEmpty else { throw GitError("Invalid SSH host key.") }
+        let url = knownHostsURL
+        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        var known = Set(existing.split(separator: "\n").map(String.init))
+        var merged = existing
+        for line in valid where known.insert(line).inserted {
+            if !merged.isEmpty, !merged.hasSuffix("\n") { merged += "\n" }
+            merged += line + "\n"
+        }
+        try Data(merged.utf8).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+    }
+}
 
 public struct RemoteCredentialIdentity: Equatable, Hashable, Sendable {
     public let transport: RemoteEndpoint.Transport
@@ -119,7 +188,7 @@ final class NetworkCredentialLease {
             guard let source = components.url else { throw GitError("HTTPS credentials require a valid remote.") }
             let lease = try HTTPSCredentialLease(source: source, credential: .init(username: username, password: password, saveToKeychain: false))
             httpsLease = lease; gitArguments = lease.gitArguments; environment = [:]
-            privateValues = [password]; directoryURL = lease.directoryURL
+            privateValues = [password] + (username.count >= 4 ? [username] : []); directoryURL = lease.directoryURL
             secretURL = lease.credentialURL; askpassURL = nil
         case let .ssh(username, privateKey, passphrase):
             guard endpoint.transport == .ssh else { throw GitError("SSH credentials require an SSH remote.") }
@@ -132,6 +201,7 @@ final class NetworkCredentialLease {
             var command = "ssh -i " + Self.shellQuote(privateKey.path) + " -o IdentitiesOnly=yes"
             command += " -o BatchMode=" + ((passphrase?.isEmpty == false) ? "no" : "yes")
             command += " -p " + String(endpoint.port) + " -l " + Self.shellQuote(username)
+            command += SSHHostKeyTrust.sshOptions
             gitArguments = []
             let passphrase = passphrase.flatMap { $0.isEmpty ? nil : $0 }
             if let passphrase, !Self.valid(passphrase) { throw GitError("SSH key passphrase must be a single-line value.") }
@@ -173,7 +243,7 @@ final class NetworkCredentialLease {
             secretURL = passphrase == nil ? nil : secret
             askpassURL = passphrase == nil ? nil : helper
             environment = ["GIT_SSH_COMMAND": Self.shellQuote(launcher.path)]
-            privateValues = passphrase.map { [$0] } ?? []
+            privateValues = (passphrase.map { [$0] } ?? []) + (username.count >= 4 ? [username] : [])
         }
     }
 

@@ -8,9 +8,75 @@ public struct TextLineDiff: Equatable, Sendable {
     public let targetToSource: [Int]
     public let usedConservativeFallback: Bool
 
+    private init(sourceChangedLines: Set<Int>, targetChangedLines: Set<Int>,
+                 sourceToTarget: [Int], targetToSource: [Int], usedConservativeFallback: Bool) {
+        self.sourceChangedLines = sourceChangedLines
+        self.targetChangedLines = targetChangedLines
+        self.sourceToTarget = sourceToTarget
+        self.targetToSource = targetToSource
+        self.usedConservativeFallback = usedConservativeFallback
+    }
+
+    /// The diff of a text against itself: no changed lines, identity mapping.
+    public static func identity(lineCount: Int) -> TextLineDiff {
+        let count = max(1, lineCount)
+        return TextLineDiff(sourceChangedLines: [], targetChangedLines: [],
+                            sourceToTarget: Array(0..<count), targetToSource: Array(0..<count),
+                            usedConservativeFallback: false)
+    }
+
     public init(source: String, target: String, maximumDetailedLines: Int = 4_000, maximumDetailedProduct: Int = 4_000_000, rules: ComparisonRules = .init()) {
+        // Identical texts have identical line keys under every rule set, so
+        // the general path below would only trim the whole document as a
+        // common prefix. Keep the exact result without splitting either side.
+        if source == target {
+            self = .identity(lineCount: Self.lineCount(of: source))
+            return
+        }
+        // With identity rules the keys are the lines themselves; slicing the
+        // original storage avoids copying every line out of a large document.
+        // Non-contiguous (bridged) storage keeps the NSString split, whose
+        // per-line substrings share the bridged buffer.
+        if !rules.ignoreWhitespace && !rules.ignoreCase && !rules.ignoreLineEndings,
+           let a = Self.lineSlices(of: source), let b = Self.lineSlices(of: target) {
+            self.init(a: a, b: b, maximumDetailedLines: maximumDetailedLines,
+                      maximumDetailedProduct: maximumDetailedProduct, bounded: rules.boundedComparison)
+            return
+        }
         let a = source.components(separatedBy: "\n").map { rules.key(for: $0) }
         let b = target.components(separatedBy: "\n").map { rules.key(for: $0) }
+        self.init(a: a, b: b, maximumDetailedLines: maximumDetailedLines,
+                  maximumDetailedProduct: maximumDetailedProduct, bounded: rules.boundedComparison)
+    }
+
+    /// Number of `components(separatedBy: "\n")` pieces, counted on UTF-8
+    /// bytes: 0x0A never occurs inside a multi-byte sequence.
+    static func lineCount(of text: String) -> Int {
+        var count = 1
+        for byte in text.utf8 where byte == 10 { count += 1 }
+        return count
+    }
+
+    /// Lines split at LF bytes (so a CR stays at the end of its line, exactly
+    /// as `components(separatedBy: "\n")`), or nil for bridged storage.
+    private static func lineSlices(of text: String) -> [Substring]? {
+        text.utf8.withContiguousStorageIfAvailable { buffer in
+            var lines: [Substring] = []
+            var start = text.startIndex
+            var index = text.startIndex
+            for byte in buffer {
+                if byte == 10 {
+                    lines.append(text[start..<index])
+                    start = text.utf8.index(after: index)
+                }
+                index = text.utf8.index(after: index)
+            }
+            lines.append(text[start...])
+            return lines
+        }
+    }
+
+    private init<Line: Hashable>(a: [Line], b: [Line], maximumDetailedLines: Int, maximumDetailedProduct: Int, bounded: Bool) {
         var removed = Set<Int>(), inserted = Set<Int>()
         var conservative = false
         var regions = [(a.startIndex..<a.endIndex, b.startIndex..<b.endIndex)]
@@ -40,7 +106,7 @@ public struct TextLineDiff: Equatable, Sendable {
                     removed.formUnion(aStart..<aEnd); inserted.formUnion(bStart..<bEnd); continue
                 }
             }
-            if large && rules.boundedComparison {
+            if large && bounded {
                 conservative = true
                 removed.formUnion(aStart..<aEnd); inserted.formUnion(bStart..<bEnd); continue
             }
@@ -64,8 +130,8 @@ public struct TextLineDiff: Equatable, Sendable {
         targetToSource = Self.mapping(count: b.count, otherCount: a.count, anchors: anchors.map { ($0.1, $0.0) })
     }
 
-    private static func patienceAnchors(_ a: [String], _ ar: Range<Int>, _ b: [String], _ br: Range<Int>) -> [(Int, Int)] {
-        var positionsA: [String: Int] = [:], positionsB: [String: Int] = [:]
+    private static func patienceAnchors<Line: Hashable>(_ a: [Line], _ ar: Range<Int>, _ b: [Line], _ br: Range<Int>) -> [(Int, Int)] {
+        var positionsA: [Line: Int] = [:], positionsB: [Line: Int] = [:]
         for index in ar { positionsA[a[index]] = positionsA[a[index]] == nil ? index : -1 }
         for index in br { positionsB[b[index]] = positionsB[b[index]] == nil ? index : -1 }
         let pairs = ar.compactMap { index -> (Int, Int)? in

@@ -119,13 +119,53 @@ final class HTTPSCredentialLease {
 }
 
 public extension GitRepository {
+    /// Reject command-executing transports (`ext::`, `fd::`, any `scheme::`)
+    /// and unknown URL schemes before a pasted or configured source reaches Git.
+    /// Local paths and scp-like `user@host:path` / `host:path` remain valid.
+    static func validateCloneSource(_ source: String) throws {
+        let invalid = GitError("Invalid clone source. Use an https, http, ssh, git or file URL, a user@host:path address, or a local path. Custom Git transports such as ext:: are not allowed.")
+        guard !source.isEmpty, !source.hasPrefix("-"),
+              source.rangeOfCharacter(from: .controlCharacters) == nil else { throw invalid }
+        if source.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*::"#, options: .regularExpression) != nil { throw invalid }
+        if source.contains("://") {
+            guard let components = URLComponents(string: source),
+                  let scheme = components.scheme?.lowercased(),
+                  ["https", "http", "ssh", "git", "file"].contains(scheme),
+                  components.query == nil, components.fragment == nil else { throw invalid }
+            if scheme == "file" {
+                guard components.host == nil || components.host?.isEmpty == true || components.host == "localhost",
+                      components.path.hasPrefix("/") else { throw invalid }
+            } else {
+                guard let host = components.host, !host.isEmpty, !components.path.isEmpty else { throw invalid }
+            }
+            return
+        }
+        if let colon = source.firstIndex(of: ":"), !source[..<colon].contains("/") {
+            // scp-like SSH address. A local relative path with a colon must
+            // contain a slash before the colon (for example ./a:b).
+            let authority = String(source[..<colon])
+            let path = String(source[source.index(after: colon)...])
+            let host: String
+            if let at = authority.lastIndex(of: "@") {
+                let user = String(authority[..<at])
+                guard !user.isEmpty, user.range(of: #"^[A-Za-z0-9._%+-]+$"#, options: .regularExpression) != nil else { throw invalid }
+                host = String(authority[authority.index(after: at)...])
+            } else { host = authority }
+            let validHost = host.range(of: #"^[A-Za-z0-9][A-Za-z0-9.-]*$"#, options: .regularExpression) != nil
+                || (host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2)
+            guard validHost, !path.isEmpty,
+                  path.rangeOfCharacter(from: .whitespaces) == nil else { throw invalid }
+            return
+        }
+        // Local absolute, ~/ or relative path.
+    }
     static func initialize(at directory: URL, createDirectory: Bool = true) async throws -> GitRepository {
         if createDirectory { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         _ = try await GitProcess.run(at: directory, arguments: ["init"])
         return try await open(directory)
     }
     static func clone(source: String, destination: URL, credential: HTTPSCloneCredential? = nil, sshCredential: NetworkCredential? = nil) async throws -> GitRepository {
-        guard !source.isEmpty, !source.hasPrefix("-"), !source.contains("\0") else { throw GitError("Invalid clone source") }
+        try validateCloneSource(source)
         if credential != nil, URLComponents(string: source)?.scheme?.lowercased() != "https" {
             throw GitError("HTTPS credentials can only be used with an HTTPS clone URL.")
         }
@@ -145,8 +185,13 @@ public extension GitRepository {
         } else { sshLease = nil }
         defer { sshLease?.remove() }
         let authentication = sshLease?.gitArguments ?? lease?.gitArguments ?? NetworkAuthentication.arguments
-        _ = try await GitCommandLog.$privateCredentials.withValue((credential.map { [$0.password] } ?? []) + (sshLease?.privateValues ?? [])) {
-            try await GitProcess.run(at: destination.deletingLastPathComponent(), arguments: authentication + ["clone", "--progress", "--", source, destination.path], environmentOverrides: sshLease?.environment ?? [:])
+        // Append to any parent credential scope instead of replacing it.
+        _ = try await GitCommandLog.$privateCredentials.withValue(GitCommandLog.privateCredentials + (credential.map { [$0.password] + ($0.username.count >= 4 ? [$0.username] : []) } ?? []) + (sshLease?.privateValues ?? [])) {
+            // A plain local path clone discovers the (possibly bare) source
+            // in-process, so the parent -c override applies and the local
+            // hardlink optimization is kept. A file:// source always goes
+            // through upload-pack, which needs the override in the child.
+            try await GitProcess.run(at: destination.deletingLastPathComponent(), arguments: authentication + GitProcess.localEndpointArguments(source) + ["clone", "--progress"] + (source.lowercased().hasPrefix("file://") ? GitProcess.localEndpointUploadPackArguments(source) : []) + ["--", source, destination.path], environmentOverrides: sshLease?.environment ?? [:], outputLimitPolicy: .truncateTail)
         }
         return try await open(destination)
     }
@@ -155,6 +200,12 @@ public extension GitRepository {
         return try await GitProcess.run(at: url, arguments: ["rev-parse", "--verify", "--end-of-options", value + "^{commit}"]).text.trimmingCharacters(in: .newlines)
     }
     func workflowRead(_ arguments: [String]) async throws -> String { try await GitProcess.run(at: url, arguments: arguments).text }
+    internal func workflowRead(_ arguments: [String], authentication: NetworkAuthentication.CommandOptions,
+                      outputLimitPolicy: GitOutputLimitPolicy = .fail) async throws -> String {
+        try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
+                                 environmentOverrides: authentication.environment,
+                                 outputLimitPolicy: outputLimitPolicy).text
+    }
     func setUpstream(branch: String, remoteBranch: String?) async throws {
         guard !branch.isEmpty, !branch.hasPrefix("-"), !branch.contains("\0"), !branch.contains("\n") else { throw GitError("Invalid branch") }
         var args = ["branch"]
@@ -216,6 +267,13 @@ public extension GitRepository {
         guard descriptor >= 0 else { throw GitError("Stash reference is locked by another Git operation") }
         defer { Darwin.close(descriptor); try? FileManager.default.removeItem(at: lock) }
         let log = resolved(logPath)
+        // Atomic replacement would silently replace a symlinked reflog with a
+        // regular file (and drop ACLs/xattrs); refuse instead of writing through.
+        var logStat = stat()
+        guard lstat(log.path, &logStat) == 0 else { throw GitError("Stash reflog is missing") }
+        guard (logStat.st_mode & S_IFMT) != S_IFLNK else {
+            throw GitError("Stash reflog is a symbolic link; renaming is not supported for this repository layout.")
+        }
         let data = try Data(contentsOf: log)
         guard let text = String(data: data, encoding: .utf8) else { throw GitError("Stash reflog is not UTF-8") }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
@@ -233,8 +291,15 @@ public extension GitRepository {
         // Holding refs/stash.lock prevents Git reference writers during atomic replacement.
         guard try Data(contentsOf: log) == data else { throw GitError("Stash reflog changed while renaming; retry") }
         let permissions = try FileManager.default.attributesOfItem(atPath: log.path)[.posixPermissions]
-        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: log, options: .atomic)
+        let replacement = Data((lines.joined(separator: "\n") + "\n").utf8)
+        try replacement.write(to: log, options: .atomic)
         if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: log.path) }
+        // A writer that does not hold refs/stash.lock (for example reflog
+        // expiry) can still race the replacement; surface that instead of
+        // silently resurrecting or dropping entries.
+        guard try Data(contentsOf: log) == replacement else {
+            throw GitError("Stash reflog changed while renaming; refresh and verify the stash list.")
+        }
         return "Renamed " + reference
     }
     func workflowPath(_ path: String) throws {
@@ -245,7 +310,8 @@ public extension GitRepository {
         let root = url.resolvingSymlinksInPath().path
         guard parent == root || parent.hasPrefix(root + "/") else { throw GitError("Path is outside repository") }
     }
-    func advancedOperation(_ operation: RepositoryWorkflow, first: String, second: String) async throws -> String {
+    func advancedOperation(_ operation: RepositoryWorkflow, first: String, second: String,
+                           credential: NetworkCredential? = nil) async throws -> String {
         func name(_ value: String) throws { guard !value.isEmpty, !value.hasPrefix("-"), !value.contains("\0"), !value.contains("\n") else { throw GitError("Invalid name") } }
         var args: [String]
         switch operation {
@@ -257,7 +323,7 @@ public extension GitRepository {
         case .reflog: return try await reflogText()
         case .blame: return try await blameText(path: first, revision: second.isEmpty ? "HEAD" : second)
         case .remoteList: args = ["remote", "-v"]
-        case .remoteAdd: try name(first); try name(second); args = ["remote", "add", first, second]
+        case .remoteAdd: try name(first); try name(second); try Self.validateCloneSource(second); args = ["remote", "add", first, second]
         case .remoteRemove: try name(first); args = ["remote", "remove", first]
         case .upstream: try name(first); args = ["branch", "--set-upstream-to=" + first]
         case .trackingBranch: try name(first); try name(second); args = ["switch", "--track", "-c", first, second]
@@ -265,7 +331,13 @@ public extension GitRepository {
         case .tagDelete: try name(first); args = ["tag", "-d", "--", first]
         case .annotatedTag: try name(first); args = ["tag", "-a", first, "-m", second]
         case .aheadBehind: return try await upstreamDivergenceOutput()
-        case .pushPreview: args = ["push", "--dry-run", "--porcelain"]
+        case .pushPreview:
+            return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
+                try await remoteAuthenticationTarget(for: .pushPreview).endpoint
+            }) { authentication in
+                try await workflowRead(["push", "--dry-run", "--porcelain", "--recurse-submodules=no"],
+                                       authentication: authentication)
+            }
         case .forcePush: throw GitError("Force push requires a guarded preview. Preview the push again.")
         case .merge: args = ["merge", "--no-edit", try await workflowRevision(first)]
         case .resetSoft, .resetMixed, .resetHard: return try await reset(to: first, mode: operation == .resetSoft ? .soft : operation == .resetMixed ? .mixed : .hard)
@@ -283,8 +355,35 @@ public extension GitRepository {
         case .revertAbort: args = ["revert", "--abort"]
         case .partialStash: let paths = first.split(separator: "\n").map(String.init); guard !paths.isEmpty else { throw GitError("Select at least one path") }; for path in paths { try workflowPath(path) }; args = ["stash", "push", "--include-untracked", "-m", second, "--"] + paths
         case .submodules: args = ["submodule", "status", "--recursive"]
-        case .submoduleUpdate: args = ["submodule", "update", "--init", "--recursive"]
-        case .submoduleAdd: try name(first); try workflowPath(second); args = ["submodule", "add", "--", first, second]
+        case .submoduleUpdate:
+            // .gitmodules is repository-controlled, so file transport stays
+            // blocked unless the user explicitly allowed it in their own
+            // configuration; local config alone does not reach the clone
+            // child, so forward that explicit opt-in only.
+            let fileAllow = try? await workflowRead(["config", "--get", "protocol.file.allow"])
+            args = (fileAllow?.trimmingCharacters(in: .whitespacesAndNewlines) == "always"
+                    ? ["-c", "protocol.file.allow=always"] : [])
+                + ["submodule", "update", "--init", "--recursive"]
+        case .submoduleAdd:
+            try name(first); try Self.validateCloneSource(first); try workflowPath(second)
+            // The user typed this source, so a local path / file URL is a
+            // deliberate choice; Git otherwise rejects file transport for
+            // submodule clones even when the parent config allows it.
+            guard GitProcess.isLocalEndpoint(first) else {
+                args = ["submodule", "add", "--", first, second]
+                break
+            }
+            // submodule add has no --upload-pack option, and -c overrides
+            // are stripped before the upload-pack grandchild that discovers
+            // a bare source. A temporary GIT_CONFIG_GLOBAL (the user's real
+            // global config included, then safe.bareRepository relaxed)
+            // survives that sanitization for this operation only.
+            let globalConfig = try GitProcess.localEndpointGlobalConfig()
+            defer { try? FileManager.default.removeItem(at: globalConfig) }
+            return try await GitProcess.run(at: url, arguments: [
+                "-c", "protocol.file.allow=always", "-c", "safe.bareRepository=all",
+                "submodule", "add", "--", first, second
+            ], environmentOverrides: ["GIT_CONFIG_GLOBAL": globalConfig.path]).text
         case .lfsStatus: args = ["lfs", "status"]
         case .lfsInstall: args = ["lfs", "install", "--local"]
         case .lfsTrack: try name(first); args = ["lfs", "track", "--", first]

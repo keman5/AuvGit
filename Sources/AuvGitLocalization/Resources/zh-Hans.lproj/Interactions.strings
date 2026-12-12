@@ -39,10 +39,11 @@
 "Delete Branch Message" = "删除本地分支 %@？工作区文件和贮藏记录将保留。";
 "Drop Stash Message" = "将永久删除 %@ 贮藏记录。请先确认其中内容已不再需要。";
 
-"Discard Workspace Message" = "已跟踪文件的未暂存修改将恢复为索引版本。未跟踪文件将被永久删除，无法在应用内撤销。已暂存内容保持不变。";
+"Discard Workspace Message" = "已跟踪文件的未暂存修改将恢复为索引版本。未跟踪文件将移到废纸篓。已暂存内容保持不变。";
 
 "File Count Summary" = "%d 个文件";
 
-"Discard Conflict Workspace Message" = "非合并等操作状态下，冲突文件及其索引将恢复为 HEAD 版本；HEAD 中不存在的文件会被删除。其他未暂存修改恢复为索引版本，保留其已暂存内容。未跟踪文件将被永久删除。";
+"Discard Conflict Workspace Message" = "非合并等操作状态下，冲突文件及其索引将恢复为 HEAD 版本；HEAD 中不存在的文件会被删除。其他未暂存修改恢复为索引版本，保留其已暂存内容。未跟踪文件将移到废纸篓。";
 "Drop %@ Stashes…" = "丢弃 %@ 条贮藏…";
 "Drop Multiple Stashes Message" = "将永久删除以下 %@ 条贮藏记录，请确认其中内容已不再需要。\n\n%@";
+"Discard Conflict During Operation Message" = "Git 操作正在进行：冲突文件现在无法丢弃（会被报告），但普通文件仍会丢弃。冲突请用「继续」或「中止」处理。";

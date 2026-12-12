@@ -14,3 +14,6 @@
 "This operation changes the repository. Review the selected commit before continuing." = "此操作會修改倉庫。繼續前請確認所選提交。";
 
 "Recyclable commits" = "可回收提交";
+"Selected commit was not found in the loaded history." = "在已載入的歷史中找不到所選提交。";
+"Open the main window to use this commit message." = "請開啟主視窗以使用此提交訊息。";
+"Switch to the new branch after creation" = "建立後切換到該分支";

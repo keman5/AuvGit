@@ -54,15 +54,35 @@ final class LogBranchNavigationTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
-    func testBatchEmptyUncheckedAndNonBranchSelectionLeaveCommitUntouched() async throws {
+    func testBatchAndEmptySelectionLeaveCommitUntouched() async throws {
         let (root, store, base) = try await fixture()
         defer { store.closeTransientSession(); try? FileManager.default.removeItem(at: root) }
         let navigation = LogBranchSelection(), generation = navigation.navigationGeneration
-        for refs: Set<String> in [["refs/heads/review", "refs/remotes/origin/review"], [], ["refs/heads/main"], [HistoryBranchScope.recyclable], ["refs/tags/v1"]] {
+        for refs: Set<String> in [["refs/heads/review", "refs/remotes/origin/review"], []] {
             XCTAssertNil(navigation.select(refs, in: store))
             XCTAssertEqual(store.selectedCommit, base)
             XCTAssertEqual(navigation.navigationGeneration, generation)
         }
+    }
+
+    // Highlighting navigates independently of the checked scope: unchecked
+    // branches, tags and recyclable rows are not dead UI.
+    func testUncheckedBranchTagAndRecyclableRowsNavigate() async throws {
+        let (root, store, base) = try await fixture()
+        defer { store.closeTransientSession(); try? FileManager.default.removeItem(at: root) }
+        _ = try await store.repository!.workflowRead(["update-ref", "refs/tags/v1", base])
+        let navigation = LogBranchSelection()
+        let scope = store.checkedHistoryRefs
+        // main is not checked in the fixture; its tip is base.
+        await navigation.select(["refs/heads/main"], in: store)?.value
+        XCTAssertEqual(store.selectedCommit, base)
+        await navigation.select(["refs/tags/v1"], in: store)?.value
+        XCTAssertEqual(store.selectedCommit, base)
+        // No recyclable commits exist; the row still resolves without error.
+        await navigation.select([HistoryBranchScope.recyclable], in: store)?.value
+        XCTAssertEqual(store.selectedCommit, base)
+        XCTAssertEqual(store.checkedHistoryRefs, scope)
+        XCTAssertNil(store.error)
     }
 
     func testBatchSelectionCancelsPendingSingleSelection() async throws {

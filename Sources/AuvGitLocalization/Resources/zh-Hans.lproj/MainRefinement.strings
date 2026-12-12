@@ -13,3 +13,4 @@
 "Open in Finder" = "在 Finder 中打开";
 
 "Discard selected unstaged changes, or all eligible changes when none are selected" = "丢弃选中的未暂存修改；未选择文件时丢弃所有符合条件的修改";
+"Discard All" = "丢弃全部";

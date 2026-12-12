@@ -2,6 +2,8 @@ import SwiftUI
 import GitCore
 
 /// Sidebar highlighting navigates commits independently of checked history scope.
+/// Every selectable row navigates — HEAD, branches (checked or not), tags,
+/// stashes and recyclable commits — without changing the checked scope.
 @MainActor
 final class LogBranchSelection: ObservableObject {
     @Published private(set) var navigationGeneration = UUID()
@@ -14,13 +16,20 @@ final class LogBranchSelection: ObservableObject {
         navigationGeneration = UUID()
     }
 
+    /// Whether a sidebar reference can be navigated to. Scope membership is
+    /// deliberately not required: highlighting and checking are independent.
+    static func isNavigable(_ reference: String, branches: [GitBranch]) -> Bool {
+        reference == "HEAD" || reference == HistoryBranchScope.recyclable
+            || reference.hasPrefix("refs/tags/") || reference.hasPrefix("$stash:")
+            || branches.contains { HistoryBranchScope.branchRef($0) == reference }
+    }
+
     @discardableResult
     func select(_ references: Set<String>, in store: RepositoryStore) -> Task<Void, Never>? {
         cancel()
         guard references.count == 1, let reference = references.first,
               !store.isBusy, !store.isRestoringViewState,
-              HistoryBranchScope.isChecked(reference, in: store.checkedHistoryRefs ?? []),
-              reference == "HEAD" || store.branches.contains(where: { HistoryBranchScope.branchRef($0) == reference }),
+              Self.isNavigable(reference, branches: store.branches),
               let repository = store.repository else { return nil }
         let scope = store.currentHistoryScope
         let previousSelection = store.selectedCommit
@@ -30,13 +39,22 @@ final class LogBranchSelection: ObservableObject {
             await Task.yield()
             guard !Task.isCancelled else { return }
             do {
-                guard let commit = try await repository.log(limit: 1, ref: reference).first,
+                let commit: GitCommit?
+                if reference == HistoryBranchScope.recyclable {
+                    if let hash = try await repository.recyclableCommitHashes().first {
+                        commit = try await repository.log(limit: 1, ref: hash).first
+                    } else { commit = nil }
+                } else if reference.hasPrefix("$stash:") {
+                    commit = try await repository.log(limit: 1, ref: String(reference.dropFirst("$stash:".count))).first
+                } else {
+                    commit = try await repository.log(limit: 1, ref: reference).first
+                }
+                guard let commit,
                       !Task.isCancelled, let self, let store,
                       store.repository === repository, !store.isRestoringViewState,
                       store.currentHistoryScope == scope,
                       store.historyNavigationGeneration == navigation,
-                      store.selectedCommit == previousSelection,
-                      HistoryBranchScope.isChecked(reference, in: store.checkedHistoryRefs ?? []) else { return }
+                      store.selectedCommit == previousSelection else { return }
                 if !store.commits.contains(where: { $0.hash == commit.hash }) { store.commits.append(commit) }
                 store.selectedCommit = commit.hash
                 // Scroll only the commit list; keep sidebar range and filter intact.

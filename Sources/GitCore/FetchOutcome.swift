@@ -30,7 +30,7 @@ extension GitRepository {
 
     func fetchOutcome(before: [String: String], remote: String? = nil,
                       authentication: NetworkAuthentication.CommandOptions = .configured,
-                      excludedUpstreamRemote: String? = nil) async throws -> FetchOperationOutcome {
+                      excludedUpstreamRemotes: Set<String> = []) async throws -> FetchOperationOutcome {
         let after = try await fetchTrackingSnapshot(remote: remote)
         var missing: MissingRemoteUpstream?, checkFailure: String?
         do {
@@ -41,7 +41,7 @@ extension GitRepository {
                 let merged = try await upstreamConfiguration(branch: branch, field: "merge").split(separator: "\n").map(String.init)
                 let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
                 if let trackedRemote = configuredRemote.split(separator: "\n").first.map(String.init),
-                   remotes.contains(trackedRemote), trackedRemote != excludedUpstreamRemote, remote == nil || remote == trackedRemote,
+                   remotes.contains(trackedRemote), !excludedUpstreamRemotes.contains(trackedRemote), remote == nil || remote == trackedRemote,
                    merged.count == 1, let merge = merged.first, merge.hasPrefix("refs/heads/") {
                     // A retained tracking ref is not evidence that the branch still exists.
                     if let endpoint = authentication.endpoint {
@@ -61,8 +61,11 @@ extension GitRepository {
                         return String(fields[1].dropFirst(prefix.count))
                     }
                     if !names.contains(String(merge.dropFirst(prefix.count))) {
+                        // Advertised branches are candidates even when the
+                        // fetch mapping excluded them; repair fetches the
+                        // selected branch before setting upstream.
                         missing = MissingRemoteUpstream(localBranch: branch, remote: trackedRemote, mergeRef: merge,
-                            availableBranches: names.map { trackedRemote + "/" + $0 }.filter { after[$0] != nil }.sorted())
+                            availableBranches: names.map { trackedRemote + "/" + $0 }.sorted())
                     }
                 }
             }
@@ -76,14 +79,28 @@ extension GitRepository {
             missingUpstream: missing, upstreamCheckFailure: checkFailure)
     }
 
-    public func repairUpstream(_ expected: MissingRemoteUpstream, trackingBranch: String) async throws {
+    public func repairUpstream(_ expected: MissingRemoteUpstream, trackingBranch: String,
+                               credential: NetworkCredential? = nil) async throws {
         let branch = try await currentBranch()
         let remote = try await upstreamConfiguration(branch: expected.localBranch, field: "remote")
         let merge = try await upstreamConfiguration(branch: expected.localBranch, field: "merge")
         guard branch == expected.localBranch, remote == expected.remote, merge == expected.mergeRef else {
             throw GitError("Branch or upstream changed. Fetch again before setting a tracking branch.")
         }
-        guard expected.availableBranches.contains(trackingBranch) else { throw GitError("Invalid remote branch") }
+        guard expected.availableBranches.contains(trackingBranch),
+              trackingBranch.hasPrefix(expected.remote + "/") else { throw GitError("Invalid remote branch") }
+        // The existing tracking ref may be stale or absent when the fetch
+        // mapping excluded this branch; fetch it (and retain its mapping)
+        // so divergence is computed from the current remote head.
+        let remoteBranch = String(trackingBranch.dropFirst(expected.remote.count + 1))
+        try await fetchRemoteBranches(remote: expected.remote, branches: [remoteBranch], credential: credential)
+        let currentBranch = try await currentBranch()
+        let currentRemote = try await upstreamConfiguration(branch: expected.localBranch, field: "remote")
+        let currentMerge = try await upstreamConfiguration(branch: expected.localBranch, field: "merge")
+        guard currentBranch == expected.localBranch, currentRemote == expected.remote,
+              currentMerge == expected.mergeRef else {
+            throw GitError("Branch or upstream changed. Fetch again before setting a tracking branch.")
+        }
         try await setUpstream(branch: expected.localBranch, remoteBranch: "refs/remotes/" + trackingBranch)
     }
 

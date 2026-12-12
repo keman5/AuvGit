@@ -167,3 +167,17 @@
 
 "Merge in progress" = "正在合并（Merge）";
 "Rebase in progress" = "正在变基（Rebase）";
+"Cherry-pick in progress" = "正在拣选提交（Cherry-pick）";
+"Revert in progress" = "正在还原提交（Revert）";
+"Finish the in-progress operation with Continue before committing." = "有操作正在进行，请先用「继续」完成它再提交。";
+"Cannot amend while a merge is in progress." = "合并进行中不能修订提交。";
+"Workspace changed since this was confirmed. Review the staged files and try again." = "确认后工作区已变化，请检查已暂存文件后重试。";
+"Automatic staging could not be rolled back; review the staged files." = "自动暂存未能回滚，请检查已暂存文件。";
+"Only %ld staged file(s) will be committed." = "将只提交已暂存的 %ld 个文件。";
+"No staged files: %ld changed file(s) will be staged automatically." = "无已暂存文件：%ld 个已更改文件将被自动暂存。";
+"Includes %ld untracked file(s)." = "包含 %ld 个未跟踪文件。";
+"%ld changed file(s), including %ld untracked." = "%ld 个已更改文件，其中 %ld 个未跟踪。";
+"Large file over 50 MB: %@" = "超过 50 MB 的大文件：%@";
+"Nested Git repository (staged as a gitlink): %@" = "嵌套的 Git 仓库（将以 gitlink 暂存）：%@";
+"There are no staged files. Amending will stage all tracked changes. Include untracked files too?" = "没有已暂存文件。修订提交将暂存全部已跟踪更改。是否也包含未跟踪文件？";
+"The destination overlaps the open repository. Close it first or choose another destination." = "目标位置与已打开的仓库重叠。请先关闭该仓库或选择其他目标位置。";

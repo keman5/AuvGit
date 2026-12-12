@@ -72,7 +72,11 @@ final class RepositoryPresentationCache: @unchecked Sendable {
                   let data = try? Data(contentsOf: file),
                   let entry = try? JSONDecoder().decode(Entry.self, from: data), (1...3).contains(entry.version),
                   entry.repository == repository.standardizedFileURL.path else { return nil }
-            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            // LRU touch, throttled: eviction order only needs hour-level
+            // recency, and a filesystem write on every load is waste.
+            if let modified = attributes[.modificationDate] as? Date, Date().timeIntervalSince(modified) > 3600 {
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            }
             var snapshot = entry.snapshot
             if entry.version == 1 { snapshot.localUnpushedCommitHashes = nil }
             if entry.version < 3 { snapshot.historyState = nil }

@@ -65,3 +65,5 @@
 "Commit template preview" = "コミットテンプレートのプレビュー";
 "Enter a valid commit template containing $1" = "$1 を含む有効なテンプレートを入力してください";
 "AI output does not match the requested commit format" = "AI の出力がコミット形式に合わなかったため、下書きを保持しました";
+"Workspace keeps changing; try again when it settles" = "作業ツリーが変化し続けています。落ち着いてから再試行してください";
+"Workspace scope: contents of %ld untracked file(s) will be sent to your AI service." = "作業ツリー範囲：未追跡ファイル %ld 件の内容が AI サービスに送信されます。";

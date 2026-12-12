@@ -33,7 +33,8 @@ struct CloneDestination: Codable, Equatable {
     }
     static func repositoryName(_ source: String) -> String? {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty, !source.hasPrefix("-"), !source.contains("\0") else { return nil }
+        guard !source.isEmpty, !source.hasPrefix("-"), !source.contains("\0"),
+              source.range(of: #"^[A-Za-z][A-Za-z0-9+.-]*::"#, options: .regularExpression) == nil else { return nil }
         let path: String
         if source.contains("://") {
             guard let url = URLComponents(string: source), ["https", "http", "ssh", "git", "file"].contains(url.scheme?.lowercased() ?? "") else { return nil }
@@ -55,6 +56,8 @@ struct CloneDestination: Codable, Equatable {
         guard let source = value?.trimmingCharacters(in: .whitespacesAndNewlines), repositoryName(source) != nil else { return nil }
         if source.contains("://") {
             guard let url = URLComponents(string: source) else { return nil }
+            // Never auto-fill a URL carrying an embedded password/token.
+            guard url.password == nil else { return nil }
             if url.scheme?.lowercased() == "file" { return url.path.hasPrefix("/") ? source : nil }
             return url.host?.isEmpty == false && !url.path.isEmpty ? source : nil
         }
@@ -92,14 +95,24 @@ struct RepositoryCreationDraft: Codable, Equatable {
         destination = cloneDestination.path
         return true
     }
+    /// Strip any embedded password/token from a clone URL before it is
+    /// persisted or restored from an older draft.
+    static func redactedSource(_ source: String) -> String {
+        guard var components = URLComponents(string: source), components.password != nil else { return source }
+        components.password = nil
+        return components.string ?? ""
+    }
     static func load(defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: preference),
-              let draft = try? JSONDecoder().decode(Self.self, from: data),
+              var draft = try? JSONDecoder().decode(Self.self, from: data),
               draft.cloneDestination.parent.isFileURL,
               draft.cloneDestination.parent.path.hasPrefix("/") else { return Self(defaults: defaults) }
+        draft.source = redactedSource(draft.source)
         return draft
     }
     func save(defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.preference) }
+        var copy = self
+        copy.source = Self.redactedSource(source)
+        if let data = try? JSONEncoder().encode(copy) { defaults.set(data, forKey: Self.preference) }
     }
 }

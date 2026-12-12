@@ -2,6 +2,10 @@ import AppKit
 import SwiftUI
 
 /// A native responder gives Select All / Copy their normal macOS behavior.
+/// Expanding a row never steals keyboard focus; focus arrives only by
+/// clicking or tabbing into the text, and is reported back through onFocus
+/// either way. Content reloads (late child commands) preserve the scroll
+/// position and selection instead of jumping to the top.
 struct OperationLogTextView: NSViewRepresentable {
     let content: String
     let focused: Bool
@@ -26,17 +30,29 @@ struct OperationLogTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let text = scroll.documentView as? OperationDetailTextView else { return }
         text.onFocus = onFocus
-        if text.string != content { text.string = content; text.sizeToFit(); text.setFrameOrigin(.zero) }
-        if focused && !context.coordinator.focused {
-            DispatchQueue.main.async { [weak text] in
-                guard let text, let window = text.window else { return }
-                window.makeFirstResponder(text)
-            }
-        }
         context.coordinator.focused = focused
+        guard text.string != content else { return }
+        let visibleOrigin = scroll.contentView.bounds.origin
+        let selection = text.selectedRange()
+        text.string = content
+        text.sizeToFit()
+        let length = (content as NSString).length
+        if selection.location <= length {
+            text.setSelectedRange(NSRange(location: selection.location,
+                                          length: min(selection.length, length - selection.location)))
+        }
+        // Restore the scroll offset, clamped to the new content height.
+        let maxY = max(0, text.frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: visibleOrigin.x, y: min(visibleOrigin.y, maxY)))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 }
 private final class OperationDetailTextView: NSTextView {
     var onFocus: (() -> Void)?
     override func mouseDown(with event: NSEvent) { onFocus?(); super.mouseDown(with: event) }
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
 }

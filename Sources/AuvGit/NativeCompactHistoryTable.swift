@@ -13,6 +13,14 @@ struct HistoryNativeReferenceBadge {
     var width: CGFloat { labelWidth + stateWidth + 10 }
 }
 
+/// Merge fold toggling only responds over the graph actually drawn for the
+/// row; the column may be far wider (many lanes elsewhere, or user-resized).
+enum HistoryGraphClickHit {
+    static func contains(x: CGFloat, rowLaneCount: Int) -> Bool {
+        x < HistoryColumnLayout.leadingInset + HistoryColumnLayout.graphWidth(laneCount: rowLaneCount) + 4
+    }
+}
+
 /// Compact history keeps native rows alive when repository commit identities change.
 struct NativeCompactHistoryTable: NSViewRepresentable {
     let commits: [GitCommit]
@@ -20,6 +28,9 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
     let styles: HistoryGraphStylePlan
     @Binding var selection: String?
     let navigationGeneration: UUID?
+    /// Query identity (search/author); changing it re-arms pagination even
+    /// when the first row and count happen to stay the same.
+    var paginationContext: String = ""
     let graphWidth: CGFloat
     let nameWidth: CGFloat
     let dateWidth: CGFloat
@@ -121,8 +132,12 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         table.registerForDraggedTypes([HistoryGraphDragPayload.pasteboardType])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.graphClick = { [weak coordinator = context.coordinator] row, x in
-            guard let coordinator, let commit = coordinator.parent.commit(at: row), commit.parents.count > 1,
-                  x < coordinator.parent.graphWidth + 8 else { return false }
+            guard let coordinator, let commit = coordinator.parent.commit(at: row), commit.parents.count > 1 else { return false }
+            // Hit-test against this row's drawn graph, not the whole column:
+            // badges and subject text start right after the row's lanes.
+            let graphIndex = row - coordinator.parent.virtualRows.count
+            guard coordinator.parent.graph.rows.indices.contains(graphIndex),
+                  HistoryGraphClickHit.contains(x: x, rowLaneCount: coordinator.parent.graph.rows[graphIndex].laneCount) else { return false }
             coordinator.parent.onToggleMerge?(commit.hash)
             return coordinator.parent.onToggleMerge != nil
         }
@@ -157,6 +172,17 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         coordinator.updatingSelection = true
         if previous.navigationGeneration != navigationGeneration {
             coordinator.rangeSelection = .init()
+            coordinator.gate.reset()
+            coordinator.staleDeliveredSelection = nil
+        }
+        if let selection, coordinator.staleDeliveredSelection?.contains(selection) == true {
+            // The binding caught up with the delivered selection; a later
+            // click on that row is a fresh explicit activation again.
+            coordinator.staleDeliveredSelection = nil
+        }
+        if previous.paginationContext != paginationContext { coordinator.gate.reset() }
+        if previous.isLoading, !isLoading {
+            coordinator.gate.loadFinished(commitCount: rowIDs.count)
         }
         coordinator.rangeSelection.synchronize(primary: selection, orderedIDs: rowIDs)
         if !selectedCommitIDs.isEmpty {
@@ -199,6 +225,12 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         var observer: NSObjectProtocol?
         var updatingSelection = false
         var didDeliverSelectionActivation = false
+        /// Selection delivered by tableViewSelectionDidChange whose binding
+        /// did not reflect the new primary afterwards (stale/constant
+        /// binding). Only that delivery must not be repeated by the click
+        /// handler; a live binding that was later cleared to nil must still
+        /// resynchronize on an explicit click.
+        var staleDeliveredSelection: Set<String>?
         var pendingScroll = true
         var appliedSelection: String?
         var rangeSelection = ListSelectionState<String>()
@@ -229,15 +261,23 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             let ids = Set(table.selectedRowIndexes.compactMap { parent.rowIDs.indices.contains($0) ? parent.rowIDs[$0] : nil })
             let clicked = parent.rowIDs.indices.contains(table.clickedRow) ? parent.rowIDs[table.clickedRow] : nil
             guard ids != rangeSelection.ids else { return }
-            parent.selection = rangeSelection.select(ids, orderedIDs: parent.rowIDs, preferred: clicked)
+            let primary = rangeSelection.select(ids, orderedIDs: parent.rowIDs, preferred: clicked)
+            parent.selection = primary
+            staleDeliveredSelection = parent.selection == primary ? nil : ids
             didDeliverSelectionActivation = true
             parent.onSelectCommits?(ids)
         }
         /// Clicking the initially auto-selected HEAD is an explicit request to
         /// open its journal files, even though the native selection is unchanged.
+        /// When the click already changed the selection, tableViewSelectionDidChange
+        /// delivered the callback; if the binding never reflected that delivery
+        /// it must not make this path deliver it a second time. A live binding
+        /// that was cleared afterwards (selection == nil while the row stays
+        /// highlighted) is not stale: the click resynchronizes it.
         func activateSelectionFromExplicitClick(row: Int) {
             if !updatingSelection, let table, parent.rowIDs.indices.contains(row),
-               table.selectedRowIndexes == IndexSet(integer: row), parent.selection != parent.rowIDs[row] {
+               table.selectedRowIndexes == IndexSet(integer: row), parent.selection != parent.rowIDs[row],
+               staleDeliveredSelection != [parent.rowIDs[row]] {
                 let id = parent.rowIDs[row]
                 parent.selection = rangeSelection.select([id], orderedIDs: parent.rowIDs, preferred: id)
                 didDeliverSelectionActivation = true
@@ -290,12 +330,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
                         item.keyEquivalentModifierMask = binding.eventModifiers
                     }
                 }
-                let batchText: String?
-                switch action {
-                case .copyHash where isBatch: batchText = selected.map(\.hash).joined(separator: "\n")
-                case .copyMessage where isBatch: batchText = selected.map(\.subject).joined(separator: "\n")
-                default: batchText = nil
-                }
+                let batchText = isBatch ? HistoryBatchCopy.text(action: action, commits: selected) : nil
                 item.representedObject = MenuCommand(action: action, commit: commit, scope: menuScope(for: action), batchText: batchText)
                 item.isEnabled = (!action.isMutation || !parent.isBusy) && (!isBatch || batchText != nil)
                 menu.addItem(item)
@@ -469,7 +504,9 @@ final class CompactHistoryTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         mouseOrigin = convert(event.locationInWindow, from: nil)
         let row = self.row(at: mouseOrigin)
-        if row >= 0, graphClick?(row, mouseOrigin.x) == true { return }
+        // Shift/Command clicks are range/multi selection, never fold toggles.
+        let selecting = !event.modifierFlags.intersection([.shift, .command]).isEmpty
+        if row >= 0, !selecting, graphClick?(row, mouseOrigin.x) == true { return }
         super.mouseDown(with: event)
         if row >= 0 { didClickSelection?(row) }
     }
@@ -492,6 +529,21 @@ final class CompactHistoryCell: NSView {
     private var avatar: NSImage?
     private var avatarTask: Task<Void, Never>?
     override var isFlipped: Bool { true }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // Own layer with on-set-needs-display redraw, like HistorySelectionView:
+        // selection changes during mouse tracking must be drawable on demand
+        // (layer.displayIfNeeded) instead of waiting for the next runloop
+        // commit in SwiftUI's layer-backed hierarchy. The transparent layer
+        // also lets the graph halo erase reveal the row selection below.
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
     func configure(parent: NativeCompactHistoryTable, index: Int) {
         self.parent = parent
         self.index = index
@@ -625,7 +677,18 @@ final class CompactHistoryCell: NSView {
 final class CompactHistoryRowView: NativeSelectionRowView {
     override var isSelected: Bool {
         didSet {
-            if oldValue != isSelected { display() }
+            guard oldValue != isSelected else { return }
+            // Selected text/graph colors must present synchronously while
+            // AppKit is still tracking, before SwiftUI publishes the new
+            // binding. display() alone only marks layer-backed views dirty
+            // (the draw is deferred to the next Core Animation commit), and
+            // the superclass observer that sets needsDisplay may run after
+            // this one, so mark dirty first and then force each layer.
+            needsDisplay = true
+            for subview in subviews { subview.needsDisplay = true }
+            display()
+            layer?.displayIfNeeded()
+            for subview in subviews { subview.layer?.displayIfNeeded() }
         }
     }
     override func drawSelection(in dirtyRect: NSRect) {

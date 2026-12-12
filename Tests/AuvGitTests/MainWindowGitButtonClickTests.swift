@@ -49,16 +49,16 @@ final class MainWindowGitButtonClickTests: XCTestCase {
         }
         XCTAssertTrue(try command("stage").enabled)
         try command("stage").action()
-        try await waitUntil { !store.isBusy && store.files.contains { $0.path == "tracked.txt" && $0.isStaged } }
+        try await waitUntil("stage", store: store) { !store.isBusy && store.files.contains { $0.path == "tracked.txt" && $0.isStaged } }
         let staged = try await repository.workflowRead(["diff", "--cached", "--name-only"])
         XCTAssertEqual(staged.trimmingCharacters(in: .whitespacesAndNewlines), "tracked.txt")
         try command("unstage").action()
-        try await waitUntil { !store.isBusy && store.files.contains { $0.path == "tracked.txt" && !$0.isStaged && $0.isUnstaged } }
+        try await waitUntil("unstage", store: store) { !store.isBusy && store.files.contains { $0.path == "tracked.txt" && !$0.isStaged && $0.isUnstaged } }
         let index = try await repository.workflowRead(["diff", "--cached", "--name-only"])
         XCTAssertTrue(index.isEmpty)
         try "new file\n".write(to: root.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
         try command("refresh").action()
-        try await waitUntil { store.files.contains { $0.path == "new.txt" && $0.isUntracked } }
+        try await waitUntil("refresh", store: store) { store.files.contains { $0.path == "new.txt" && $0.isUntracked } }
         store.mode = "history"
         try command("commit").action()
         XCTAssertEqual(store.mode, "workspace", "The toolbar Commit command selects the workspace editor; it does not create a commit")
@@ -131,12 +131,13 @@ final class MainWindowGitButtonClickTests: XCTestCase {
         [view] + view.subviews.flatMap(descendants)
     }
 
-    private func waitUntil(_ condition: () -> Bool) async throws {
+    private func waitUntil(_ step: String, store: RepositoryStore, _ condition: () -> Bool) async throws {
         for _ in 0..<400 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(15))
         }
-        XCTFail("Timed out waiting for the production toolbar action to finish")
+        let files = store.files.map { "\($0.path) staged=\($0.isStaged) unstaged=\($0.isUnstaged) untracked=\($0.isUntracked)" }
+        XCTFail("Timed out waiting for the production toolbar \(step) action to finish; isBusy=\(store.isBusy) files=\(files) error=\(store.error ?? "nil")")
     }
 
 }

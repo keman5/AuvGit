@@ -2,11 +2,20 @@ import SwiftUI
 import AppKit
 import GitCore
 
+/// What the metadata pane may claim: range files must not be paired with a
+/// single commit's line stats, and a comparison shows its range title.
+enum LogMetadataPresentation {
+    static func showsLineStats(comparisonTitle: String?, isStash: Bool) -> Bool {
+        comparisonTitle == nil && !isStash
+    }
+}
+
 /// Commit identity and change summary sit at the top of the unified file inspector.
 struct LogCommitMetadata: View {
     let commit: GitCommit
     let files: [GitCommitFile]
     let lineStats: GitCommitLineStats?
+    var comparisonTitle: String? = nil
 
     private var statusCounts: [(String, Int, Color)] {
         let groups: [(String, Color)] = [("A", .green), ("M", .orange), ("D", .red), ("R", .blue)]
@@ -18,6 +27,10 @@ struct LogCommitMetadata: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if let comparisonTitle {
+                Text(comparisonTitle)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1)
+            }
             Text(commit.subject)
                 .font(.system(size: 14, weight: .semibold)).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)

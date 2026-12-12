@@ -29,7 +29,15 @@ struct RepositorySessionPersistence {
         guard lastSession != session else { return }
         encodingCount += 1
         guard let bytes = try? session.encoded() else { return }
-        if let lastBytes, lastBytes != bytes { defaults.set(lastBytes, forKey: Self.backup) }
+        let backupCorrupt = defaults.data(forKey: Self.backup)
+            .map { (try? RepositorySession.decode($0)) == nil } ?? false
+        if backupCorrupt {
+            // Both copies were unreadable; seed a usable backup now instead
+            // of leaving the corrupt one in place indefinitely.
+            defaults.set(bytes, forKey: Self.backup)
+        } else if let lastBytes, lastBytes != bytes {
+            defaults.set(lastBytes, forKey: Self.backup)
+        }
         defaults.set(bytes, forKey: Self.primary)
         lastBytes = bytes
         lastSession = session

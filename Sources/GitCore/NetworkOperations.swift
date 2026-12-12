@@ -41,9 +41,21 @@ public struct NetworkOperationResult: Sendable {
     public let output: String
     public let pullOutcome: PullOperationOutcome?
     public let fetchOutcome: FetchOperationOutcome?
-    public init(output: String, pullOutcome: PullOperationOutcome? = nil, fetchOutcome: FetchOperationOutcome? = nil) {
+    /// Remotes that failed during a multi-remote fetch while others succeeded.
+    public let failedRemotes: [String]
+    public init(output: String, pullOutcome: PullOperationOutcome? = nil, fetchOutcome: FetchOperationOutcome? = nil,
+                failedRemotes: [String] = []) {
         self.output = output; self.pullOutcome = pullOutcome; self.fetchOutcome = fetchOutcome
+        self.failedRemotes = failedRemotes
     }
+}
+/// A fetch failure attributed to one remote, so authentication prompts and
+/// retries target that remote instead of the branch's default remote.
+public struct NetworkRemoteFailure: LocalizedError, Sendable {
+    public let remote: String
+    public let message: String
+    public var errorDescription: String? { "Fetch from remote '\(remote)' failed: " + message }
+    public init(remote: String, message: String) { self.remote = remote; self.message = message }
 }
 public struct CredentialConfiguration: Sendable {
     public let helpers: [String]
@@ -98,7 +110,9 @@ extension GitRepository {
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    public func runNetwork(_ operation: NetworkOperation, credential: NetworkCredential? = nil, remoteName: String? = nil, progress: @escaping @Sendable (NetworkProgress) -> Void) async throws -> NetworkOperationResult {
+    public func runNetwork(_ operation: NetworkOperation, credential: NetworkCredential? = nil, remoteName: String? = nil,
+                           credentialsByRemote: [String: NetworkCredential] = [:],
+                           progress: @escaping @Sendable (NetworkProgress) -> Void) async throws -> NetworkOperationResult {
         var destination: [String] = []
         if let remoteName {
             let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
@@ -120,12 +134,21 @@ extension GitRepository {
         switch operation {
         case .fetch: args = fetchArguments + (remoteName == nil ? ["--all"] : []) + destination
         case .pull: args = ["pull", "--rebase", "--ff", "--no-autostash", "--progress"] + destination
-        case .pushPreview: args = ["push", "--dry-run", "--porcelain", "--progress"]
-        case .push: args = ["push", "--porcelain", "--progress"]
+        case .pushPreview: args = ["push", "--dry-run", "--porcelain", "--progress", "--recurse-submodules=no"]
+        case .push: args = ["push", "--porcelain", "--progress", "--recurse-submodules=no"]
         }
         let before = operation == .fetch ? try await fetchTrackingSnapshot(remote: remoteName) : nil
         let lines = ProgressLines(progress)
         defer { lines.finish() }
+        if let before, operation == .fetch, remoteName == nil {
+            let remotes = try await workflowRead(["remote"]).split(separator: "\n").map(String.init)
+            if remotes.count > 1 {
+                return try await fetchAllRemotes(remotes, credential: credential,
+                                                 credentialsByRemote: credentialsByRemote,
+                                                 before: before, arguments: fetchArguments,
+                                                 progress: { lines.accept($0) })
+            }
+        }
         if let before, remoteName == nil, let credential, case .ssh = credential {
             let target = try await remoteAuthenticationTarget(for: .fetch)
             return try await fetchAllWithSSHCredential(credential, target: target, before: before, arguments: fetchArguments,
@@ -139,12 +162,73 @@ extension GitRepository {
                     environment: authentication.environment, fetchArguments: ["fetch", "--progress"] + destination, progress: { lines.accept($0) })
             }
             let output = try await GitProcess.run(at: url, arguments: authentication.arguments + args,
-                                     progress: { lines.accept($0) }, environmentOverrides: authentication.environment)
+                                     progress: { lines.accept($0) }, environmentOverrides: authentication.environment,
+                                     outputLimitPolicy: operation == .pushPreview ? .fail : .truncateTail)
             let outcome: FetchOperationOutcome?
             if let before { outcome = try await fetchOutcome(before: before, remote: remoteName, authentication: authentication) }
             else { outcome = nil }
             return NetworkOperationResult(output: GitCommandLog.redact(output.text + (output.error.isEmpty ? "" : "\n" + output.error)), fetchOutcome: outcome)
         }
+    }
+
+    /// Fetch each remote with its own credential. A single `--all` fetch can
+    /// only carry one host's HTTPS helper / one SSH key, so another private
+    /// remote would fail forever behind a prompt for the wrong host.
+    private func fetchAllRemotes(_ remotes: [String], credential: NetworkCredential?,
+                                 credentialsByRemote: [String: NetworkCredential],
+                                 before: [String: String], arguments: [String],
+                                 progress: @escaping @Sendable (String) -> Void) async throws -> NetworkOperationResult {
+        let targetRemote = credential == nil ? nil
+            : try? await remoteAuthenticationTarget(for: .fetch).remoteName
+        var output: [String] = []
+        var failures: [(remote: String, error: Error)] = []
+        var skipped: Set<String> = []
+        var attempted = 0
+        for remote in remotes {
+            try Task.checkCancellation()
+            if try await remoteSkipsFetchAll(remote) { skipped.insert(remote); continue }
+            attempted += 1
+            let remoteCredential = credentialsByRemote[remote]
+                ?? (remote == targetRemote ? credential : nil)
+            do {
+                let result = try await NetworkAuthentication.withCredential(remoteCredential, at: url, endpoint: {
+                    try await remoteAuthenticationTarget(for: .fetch, remoteName: remote).endpoint
+                }) { authentication in
+                    try await GitProcess.run(at: url,
+                        arguments: authentication.arguments + arguments + ["--", remote],
+                        progress: progress, environmentOverrides: authentication.environment,
+                        outputLimitPolicy: .truncateTail)
+                }
+                output += [result.text, result.error]
+            } catch {
+                if error is CancellationError { throw error }
+                failures.append((remote, error))
+            }
+        }
+        if attempted > 0, failures.count == attempted, let first = failures.first {
+            throw NetworkRemoteFailure(remote: first.remote,
+                                       message: GitCommandLog.redact(first.error.localizedDescription))
+        }
+        // A skipped (skipFetchAll/skipDefaultUpdate) upstream remote was not
+        // checked, so it must not be reported as a missing upstream.
+        let outcome = try await fetchOutcome(before: before, excludedUpstreamRemotes: skipped)
+        var text = output.filter { !$0.isEmpty }.joined(separator: "\n")
+        for failure in failures {
+            text += "\nFetch from remote '\(failure.remote)' failed: "
+                + GitCommandLog.redact(failure.error.localizedDescription)
+        }
+        return NetworkOperationResult(output: GitCommandLog.redact(text), fetchOutcome: outcome,
+                                      failedRemotes: failures.map(\.remote))
+    }
+
+    private func remoteSkipsFetchAll(_ remote: String) async throws -> Bool {
+        for key in ["skipfetchall", "skipdefaultupdate"] {
+            let value = try await GitProcess.run(at: url, arguments: [
+                "config", "--type=bool", "--get", "remote." + remote + "." + key
+            ], allowedCodes: [0, 1])
+            if value.text.trimmingCharacters(in: .newlines) == "true" { return true }
+        }
+        return false
     }
 
     private func fetchAllWithSSHCredential(_ credential: NetworkCredential, target: RemoteAuthenticationTarget,
@@ -176,7 +260,8 @@ extension GitRepository {
         var otherFailure: Error?
         do {
             let result = try await GitProcess.run(at: url, arguments: configured.arguments + arguments + ["--all"],
-                                                 progress: progress, environmentOverrides: configuration)
+                                                 progress: progress, environmentOverrides: configuration,
+                                                 outputLimitPolicy: .truncateTail)
             output += [result.text, result.error]
         } catch {
             try Task.checkCancellation()
@@ -184,7 +269,7 @@ extension GitRepository {
         }
         if skipped {
             if let otherFailure { throw otherFailure }
-            let outcome = try await fetchOutcome(before: before, excludedUpstreamRemote: remote)
+            let outcome = try await fetchOutcome(before: before, excludedUpstreamRemotes: [remote])
             return NetworkOperationResult(output: GitCommandLog.redact(output.filter { !$0.isEmpty }.joined(separator: "\n")), fetchOutcome: outcome)
         }
 
@@ -197,7 +282,8 @@ extension GitRepository {
         }) { authentication in
             let result = try await GitProcess.run(at: url,
                 arguments: authentication.arguments + arguments + ["--no-all", "--", remote],
-                progress: progress, environmentOverrides: authentication.environment)
+                progress: progress, environmentOverrides: authentication.environment,
+                outputLimitPolicy: .truncateTail)
             if let otherFailure { throw otherFailure }
             output += [result.text, result.error]
             let outcome = try await fetchOutcome(before: before, authentication: authentication)
@@ -217,38 +303,131 @@ extension GitRepository {
                 try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
                     try RemoteEndpoint.authenticated(endpoint)
                 }) { authentication in
+                    // Background refresh is automatic: never execute commands
+                    // named by the repository's own config (credential
+                    // helpers, askpass, proxy/vcs helpers, hooks, ext/fd
+                    // transports). A stored credential lease is re-added
+                    // after the helper chain is cleared.
+                    // An empty remote.<name>.vcs is not "no helper": Git
+                    // tries to run a helper literally named "" (git-remote-),
+                    // breaking every background fetch. There is no config
+                    // value that unsets a helper, so a remote that configures
+                    // one is left to manual fetch instead of executing it
+                    // automatically.
+                    let vcs = try await GitProcess.run(at: url, arguments: [
+                        "config", "--get", "remote." + remote + ".vcs"
+                    ], allowedCodes: [0, 1], timeout: 10)
+                    guard vcs.code != 0 else {
+                        throw GitError("Background refresh does not run the remote helper configured for '\(remote)'. Fetch manually to use it.")
+                    }
+                    let safety = ["-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never",
+                                  "-c", "credential.helper=", "-c", "core.askPass=/usr/bin/false",
+                                  "-c", "core.gitProxy=", "-c", "core.hooksPath=/dev/null"]
+                    let prefix = safety + (authentication.endpoint == nil ? [] : authentication.arguments)
+                    // Clear any repository-configured proxy command for this
+                    // remote. Via the environment, not -c, so remote names
+                    // containing "=" are not split at the first "=".
+                    var environment = authentication.environment
+                    let configCount = Int(environment["GIT_CONFIG_COUNT"]
+                        ?? ProcessInfo.processInfo.environment["GIT_CONFIG_COUNT"] ?? "") ?? 0
+                    let nextCount = configCount.addingReportingOverflow(1)
+                    guard configCount >= 0, !nextCount.overflow else {
+                        throw GitError("Invalid Git configuration count.")
+                    }
+                    environment["GIT_CONFIG_COUNT"] = String(nextCount.partialValue)
+                    environment["GIT_CONFIG_KEY_\(configCount)"] = "remote." + remote + ".proxy"
+                    environment["GIT_CONFIG_VALUE_\(configCount)"] = ""
                     var sshCommand: String?
                     if credential == nil && (["ssh://", "git+ssh://", "ssh+git://"].contains(where: endpoint.hasPrefix) || (!endpoint.contains("://") && !endpoint.hasPrefix("/") && endpoint.contains(":"))) {
-                        let configured = try await GitProcess.run(at: url, arguments: ["config", "--get", "core.sshCommand"], allowedCodes: [0, 1], timeout: 30).text.trimmingCharacters(in: .newlines)
+                        // Ignore repository core.sshCommand entirely: it can
+                        // smuggle -oProxyCommand=<arbitrary command>. Only the
+                        // user's own environment/preference command is used.
                         let environment = GitRuntimePreferences.shared.environment(ProcessInfo.processInfo.environment)
-                        let ssh = environment["GIT_SSH_COMMAND"] ?? (configured.isEmpty ? (environment["GIT_SSH"] ?? "ssh") : configured)
+                        let ssh = environment["GIT_SSH_COMMAND"] ?? (environment["GIT_SSH"] ?? "ssh")
                         guard let executable = ["ssh", "/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"].first(where: { ssh == $0 || ssh.hasPrefix($0 + " ") }) else {
                             // ponytail: custom SSH wrappers need a noninteractive contract before background use.
                             throw GitError("Background refresh requires a noninteractive SSH command.")
                         }
-                        sshCommand = executable + " -oBatchMode=yes" + ssh.dropFirst(executable.count)
+                        sshCommand = executable + " -oBatchMode=yes" + ssh.dropFirst(executable.count) + SSHHostKeyTrust.sshOptions
                     }
-                    let advertised = try await GitProcess.run(at: url, arguments: authentication.arguments + ["ls-remote", "--heads", "--", remote],
-                        timeout: 10, environmentOverrides: authentication.environment, noninteractive: credential == nil, sshCommand: sshCommand).text
+                    let advertised = try await GitProcess.run(at: url, arguments: prefix + ["ls-remote", "--heads", "--", remote],
+                        timeout: 10, environmentOverrides: environment, noninteractive: credential == nil, sshCommand: sshCommand).text
                     let tracking = try await GitProcess.run(at: url, arguments: ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/" + remote + "/"], timeout: 10).text
-                    let localHeads = Set(tracking.split(separator: "\n").map { line in
+                    let trackingLines = tracking.split(separator: "\n").map(String.init)
+                        .filter { !$0.hasSuffix(" refs/remotes/" + remote + "/HEAD") }
+                    let localHeads = Set(trackingLines.map { line in
                         line.replacingOccurrences(of: " refs/remotes/" + remote + "/", with: " refs/heads/")
                     })
-                    let changed = advertised.split(separator: "\n").contains { line in
+                    let advertisedHeads = Set(advertised.split(separator: "\n").compactMap { line -> String? in
                         let fields = line.split(whereSeparator: { $0.isWhitespace })
-                        return fields.count == 2 && !localHeads.contains(String(fields[0]) + " " + fields[1])
+                        return fields.count == 2 ? String(fields[0]) + " " + String(fields[1]) : nil
+                    })
+                    let specs = try await GitProcess.run(at: url, arguments: [
+                        "config", "--get-all", "remote." + remote + ".fetch"
+                    ], allowedCodes: [0, 1], timeout: 10).text.split(separator: "\n").map(String.init)
+                    let wildcard = "+refs/heads/*:refs/remotes/" + remote + "/*"
+                    // Only heads the configured mapping would fetch count as
+                    // changes; excluded branches must not trigger a fetch.
+                    let relevantHeads: Set<String>
+                    if specs == [wildcard] || specs.isEmpty {
+                        relevantHeads = advertisedHeads
+                    } else {
+                        func matches(_ pattern: String, _ ref: String) -> Bool {
+                            if let star = pattern.firstIndex(of: "*") {
+                                return ref.hasPrefix(pattern[..<star])
+                                    && ref.hasSuffix(pattern[pattern.index(after: star)...])
+                            }
+                            return pattern == ref
+                        }
+                        let positive = specs.filter { !$0.hasPrefix("^") }.map {
+                            String($0.trimmingCharacters(in: CharacterSet(charactersIn: "+"))
+                                .split(separator: ":", maxSplits: 1).first ?? "")
+                        }
+                        let negative = specs.filter { $0.hasPrefix("^") }.map { String($0.dropFirst()) }
+                        relevantHeads = advertisedHeads.filter { head in
+                            guard let ref = head.split(separator: " ").last.map(String.init) else { return false }
+                            return positive.contains { matches($0, ref) }
+                                && !negative.contains { matches($0, ref) }
+                        }
                     }
+                    let advertisedNames = Set(relevantHeads.compactMap { $0.split(separator: " ").last.map(String.init) })
+                    let localNames = Set(localHeads.compactMap { $0.split(separator: " ").last.map(String.init) })
+                    // A deleted remote branch is also a change, so pruning
+                    // (when the preference allows it) can remove its record.
+                    // For a custom mapping only tracking refs that mapping
+                    // owns can be stale.
+                    let ownedLocalNames = specs == [wildcard] ? localNames : localNames.filter { name in
+                        specs.contains {
+                            $0.hasSuffix(":refs/remotes/" + remote + "/"
+                                + name.dropFirst("refs/heads/".count))
+                                || $0.hasSuffix(":refs/remotes/" + remote + "/*")
+                        }
+                    }
+                    let changed = !relevantHeads.isSubset(of: localHeads)
+                        || !ownedLocalNames.isSubset(of: advertisedNames)
                     guard changed else { return }
                     let current = try? await effectiveRemoteURL(remote, timeout: 30)
                     try Task.checkCancellation()
                     guard current == endpoint else {
                         throw GitError("The remote changed during background refresh. Fetch again to check the updated remote.")
                     }
-                    _ = try await GitProcess.run(at: url, arguments: authentication.arguments + [
-                        "fetch", "--quiet", "--no-prune", "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
-                        "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "--", remote,
-                        "+refs/heads/*:refs/remotes/" + remote + "/*"
-                        ], timeout: 30, environmentOverrides: authentication.environment, noninteractive: credential == nil, sshCommand: sshCommand)
+                    // Respect the configured fetch mapping (single-branch
+                    // clones, negative refspecs); only the standard wildcard
+                    // mapping uses the explicit fast-path refspec.
+                    let prune = GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune"
+                    var fetchArguments = prefix + [
+                        "fetch", "--quiet", prune, "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
+                        "--no-write-fetch-head", "--no-auto-maintenance"
+                    ]
+                    if specs == [wildcard] {
+                        fetchArguments += ["--refmap=", "--", remote, wildcard]
+                    } else {
+                        fetchArguments += ["--", remote]
+                    }
+                    _ = try await GitProcess.run(at: url, arguments: fetchArguments,
+                        timeout: 30, environmentOverrides: environment,
+                        noninteractive: credential == nil, sshCommand: sshCommand,
+                        outputLimitPolicy: .truncateTail)
                 }
             }
             catch { if Task.isCancelled { throw CancellationError() }; failure = error }

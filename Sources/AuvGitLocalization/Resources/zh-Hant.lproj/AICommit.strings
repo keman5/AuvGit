@@ -65,3 +65,5 @@
 "Commit template preview" = "提交範本預覽";
 "Enter a valid commit template containing $1" = "請輸入包含 $1 的有效範本";
 "AI output does not match the requested commit format" = "AI 產生的內容不符合提交格式，已保留草稿";
+"Workspace keeps changing; try again when it settles" = "工作區持續變化，請等它穩定後再試";
+"Workspace scope: contents of %ld untracked file(s) will be sent to your AI service." = "工作區範圍：%ld 個未追蹤檔案的內容將傳送到你的 AI 服務。";

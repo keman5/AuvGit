@@ -2,7 +2,12 @@ import Foundation
 import CryptoKit
 
 public enum RepositoryOperationState: String, Codable, Sendable {
-    case merge, rebase
+    case merge, rebase, cherryPick, revert
+
+    /// Operations that must be finished with Continue/Abort rather than an
+    /// ordinary commit. A merge is the exception: its concluding commit is
+    /// an ordinary (non-amend) commit.
+    public var requiresContinue: Bool { self != .merge }
 }
 
 /// Git-visible state, excluding ignored build/log activity and transient lock files.
@@ -54,8 +59,22 @@ public extension GitRepository {
         let manager = FileManager.default
         if manager.fileExists(atPath: directory.appendingPathComponent("rebase-merge").path)
             || manager.fileExists(atPath: directory.appendingPathComponent("rebase-apply/rebasing").path) { return .rebase }
+        if manager.fileExists(atPath: directory.appendingPathComponent("CHERRY_PICK_HEAD").path) { return .cherryPick }
+        if manager.fileExists(atPath: directory.appendingPathComponent("REVERT_HEAD").path) { return .revert }
+        // A leftover sequencer means a cherry-pick/revert sequence is still
+        // in progress even between individual picks.
+        if manager.fileExists(atPath: directory.appendingPathComponent("sequencer").path) { return .cherryPick }
         if manager.fileExists(atPath: directory.appendingPathComponent("MERGE_HEAD").path) { return .merge }
         return nil
+    }
+
+    /// True only when an interactive rebase stopped at an `edit` instruction,
+    /// where amending HEAD before Continue is the intended workflow. Git
+    /// marks that stop with `rebase-merge/amend` (the commit to amend); a
+    /// conflict stop has `stopped-sha` but no `amend` file, and a `break`
+    /// stop has neither, so both stay distinguishable from an edit stop.
+    func rebaseStoppedForEdit() async throws -> Bool {
+        FileManager.default.fileExists(atPath: try await rebaseGitPath("rebase-merge/amend").path)
     }
 
     func changeState(files: [GitFile]) async throws -> RepositoryChangeState {

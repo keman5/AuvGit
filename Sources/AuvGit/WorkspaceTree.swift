@@ -84,6 +84,12 @@ struct WorkspaceTree: View {
             .onDisappear { reloadTask?.cancel(); ignoredTask?.cancel(); reloadID = UUID(); stateID = UUID() }
             .task(id: rowsKey) {
                 let key = rowsKey
+                // The synchronous row cache already produced the complete
+                // unfiltered rows for this key during body evaluation;
+                // preparing them again would publish a second full-window
+                // layout pass after a repository switch.
+                if rowCache.isComplete(repository: key.repository, generation: key.generation,
+                                       visiblePaths: key.visiblePaths, expanded: key.expanded) { return }
                 let source = displayedNodes
                 let worker = Task.detached(priority: .userInitiated) { WorkspaceTreeRows.prepare(source, visiblePaths: key.visiblePaths, expanded: key.expanded) }
                 let rows = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
@@ -253,6 +259,23 @@ enum WorkspaceTreeRows {
         append(nodes, depth: 0)
         return rows
     }
+
+    /// Complete visible rows, or nil when more than `limit` rows would be
+    /// visible. Only visible rows are visited: collapsed subtrees cost
+    /// nothing, unlike a total-node budget that truncates a flat tree.
+    static func flatten(_ nodes: [WorkspaceFileNode], expanded: Set<String>, limit: Int) -> [WorkspaceTreeRow]? {
+        var rows: [WorkspaceTreeRow] = []
+        rows.reserveCapacity(min(limit, nodes.count))
+        func append(_ nodes: [WorkspaceFileNode], depth: Int) -> Bool {
+            for node in nodes {
+                if rows.count >= limit { return false }
+                rows.append(WorkspaceTreeRow(path: node.path, isDirectory: node.isDirectory, depth: depth))
+                if node.isDirectory, expanded.contains(node.path), !append(node.children, depth: depth + 1) { return false }
+            }
+            return true
+        }
+        return append(nodes, depth: 0) ? rows : nil
+    }
 }
 
 /// Expand directories to changed descendants. Preserve an unmatched path so a
@@ -305,17 +328,40 @@ final class WorkspaceTreeRowCache {
     private var visiblePaths: Set<String>?
     private var expanded: Set<String> = []
     private var result: [WorkspaceTreeRow] = []
+    private var complete = false
+    /// Whether `rows` already returned the complete rows for this key, so
+    /// the asynchronous preparation task has nothing left to publish.
+    func isComplete(repository: String, generation: UUID, visiblePaths: Set<String>?, expanded: Set<String>) -> Bool {
+        complete && self.repository == repository && self.generation == generation
+            && self.visiblePaths == visiblePaths && self.expanded == expanded
+    }
     func rows(nodes: [WorkspaceFileNode], repository: String, generation: UUID, visiblePaths: Set<String>?, expanded: Set<String>) -> [WorkspaceTreeRow] {
         if self.repository == repository, self.generation == generation, self.visiblePaths == visiblePaths, self.expanded == expanded { return result }
         self.repository = repository; self.generation = generation; self.visiblePaths = visiblePaths; self.expanded = expanded
-        // Bound work on the rendering thread; the asynchronous preparation fills in large views.
+        if visiblePaths == nil {
+            // Unfiltered flattening visits only visible rows and each row
+            // is a path reference plus depth, so a generous visible-row
+            // bound costs about a millisecond. Truncating at a total-node
+            // budget instead forced a second full-window layout when the
+            // asynchronous preparation published the remaining rows.
+            if let rows = WorkspaceTreeRows.flatten(nodes, expanded: expanded, limit: 12_000) {
+                result = rows; complete = true
+            } else {
+                result = WorkspaceTreeRows.flatten(Array(nodes.prefix(2_000)), expanded: [])
+                complete = false
+            }
+            return result
+        }
+        // Filtering walks every node including collapsed children; bound
+        // that work on the rendering thread and let the asynchronous
+        // preparation fill in large filtered views.
         var budget = 2_000
         func isSmall(_ nodes: [WorkspaceFileNode]) -> Bool {
             for node in nodes { budget -= 1; if budget < 0 { return false }; if !isSmall(node.children) { return false } }
             return true
         }
-        result = isSmall(nodes) ? WorkspaceTreeRows.prepare(nodes, visiblePaths: visiblePaths, expanded: expanded)
-            : (visiblePaths == nil ? WorkspaceTreeRows.flatten(Array(nodes.prefix(2_000)), expanded: []) : [])
+        complete = isSmall(nodes)
+        result = complete ? WorkspaceTreeRows.prepare(nodes, visiblePaths: visiblePaths, expanded: expanded) : []
         return result
     }
 }

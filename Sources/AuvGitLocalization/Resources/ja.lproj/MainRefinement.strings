@@ -13,3 +13,4 @@
 "Open in Finder" = "Finder で開く";
 
 "Discard selected unstaged changes, or all eligible changes when none are selected" = "選択した未ステージ変更を破棄します。未選択の場合は対象となるすべての変更を破棄します";
+"Discard All" = "すべて破棄";

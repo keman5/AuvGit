@@ -57,7 +57,8 @@ public extension GitRepository {
         let result = try await GitProcess.run(at: url, arguments: ["update-ref", "-d", "refs/tags/" + name, expectedObjectHash], allowedCodes: [0, 1, 128])
         guard result.code == 0 else { throw GitError("The local tag changed after confirmation. Confirm its deletion again.") }
     }
-    func prepareTagSynchronization(name: String, remote: String, delete: Bool) async throws -> TagSynchronizationPreview {
+    func prepareTagSynchronization(name: String, remote: String, delete: Bool,
+                                   credential: NetworkCredential? = nil) async throws -> TagSynchronizationPreview {
         try await validateManagedTag(name)
         let endpoint = try await tagPushEndpoint(remote)
         let transport = try await tagRemoteOptions(remote)
@@ -67,14 +68,25 @@ public extension GitRepository {
             throw GitError("The tag or remote changed. Preview the tag operation again.")
         }
         let hash: String
-        if delete {
-            let advertisement = try await workflowRead(configuration + ["ls-remote", "--refs", alias, "refs/tags/" + name])
-            let rows = advertisement.split(separator: "\n").map { $0.split(separator: "\t").map(String.init) }
-            guard rows.count == 1, rows[0].count == 2, rows[0][1] == "refs/tags/" + name,
-                  Self.validTagObjectHash(rows[0][0]) else { throw GitError("The remote tag no longer exists. Preview the tag operation again.") }
-            hash = rows[0][0]
-        } else { hash = try await managedTagObjectHash(name) }
-        let output = try await workflowRead(configuration + tagPushArguments(name: name, remote: alias, hash: hash, delete: delete, preview: true))
+        let output: String
+        // The alias pins the endpoint; the credential lease is host-scoped,
+        // so it still applies to the aliased remote.
+        (hash, output) = try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
+            try RemoteEndpoint.authenticated(endpoint)
+        }) { authentication in
+            let hash: String
+            if delete {
+                let advertisement = try await workflowRead(configuration + ["ls-remote", "--refs", alias, "refs/tags/" + name],
+                                                           authentication: authentication)
+                let rows = advertisement.split(separator: "\n").map { $0.split(separator: "\t").map(String.init) }
+                guard rows.count == 1, rows[0].count == 2, rows[0][1] == "refs/tags/" + name,
+                      Self.validTagObjectHash(rows[0][0]) else { throw GitError("The remote tag no longer exists. Preview the tag operation again.") }
+                hash = rows[0][0]
+            } else { hash = try await managedTagObjectHash(name) }
+            let output = try await workflowRead(configuration + tagPushArguments(name: name, remote: alias, hash: hash, delete: delete, preview: true),
+                                                authentication: authentication, outputLimitPolicy: .truncateTail)
+            return (hash, output)
+        }
         let currentHash = delete ? hash : try await managedTagObjectHash(name)
         guard endpoint == (try await tagPushEndpoint(remote)), transport == (try await tagRemoteOptions(remote)), hash == currentHash else {
             throw GitError("The tag or remote changed. Preview the tag operation again.")
@@ -82,7 +94,7 @@ public extension GitRepository {
         return TagSynchronizationPreview(name: name, remote: remote, delete: delete, output: output,
                                          repository: url, endpoint: endpoint, transport: transport, objectHash: hash)
     }
-    func synchronizeTag(_ preview: TagSynchronizationPreview) async throws -> String {
+    func synchronizeTag(_ preview: TagSynchronizationPreview, credential: NetworkCredential? = nil) async throws -> String {
         let currentHash = preview.delete ? preview.objectHash : try await managedTagObjectHash(preview.name)
         guard preview.repository == url, preview.endpoint == (try await tagPushEndpoint(preview.remote)),
               preview.transport == (try await tagRemoteOptions(preview.remote)),
@@ -94,8 +106,13 @@ public extension GitRepository {
         guard try await tagAliasEndpoint(alias, configuration: configuration) == preview.endpoint else {
             throw GitError("The tag or remote changed after confirmation. Preview the tag operation again.")
         }
-        return try await workflowRead(configuration + tagPushArguments(name: preview.name, remote: alias,
-                                                       hash: preview.objectHash, delete: preview.delete, preview: false))
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
+            try RemoteEndpoint.authenticated(preview.endpoint)
+        }) { authentication in
+            try await workflowRead(configuration + tagPushArguments(name: preview.name, remote: alias,
+                                                           hash: preview.objectHash, delete: preview.delete, preview: false),
+                                   authentication: authentication, outputLimitPolicy: .truncateTail)
+        }
     }
     private static func validTagObjectHash(_ hash: String) -> Bool {
         [40, 64].contains(hash.count) && hash.allSatisfy(\.isHexDigit)
@@ -132,12 +149,19 @@ public extension GitRepository {
             + (delete ? ["--force-with-lease=" + reference + ":" + hash] : [])
             + [remote, (delete ? "" : hash) + ":" + reference]
     }
-    func synchronizeTag(name: String, remote: String, delete: Bool, preview: Bool) async throws -> String {
+    func synchronizeTag(name: String, remote: String, delete: Bool, preview: Bool,
+                        credential: NetworkCredential? = nil) async throws -> String {
         guard preview else { throw GitError("Tag synchronization requires a confirmed preview. Preview the tag operation again.") }
-        return try await prepareTagSynchronization(name: name, remote: remote, delete: delete).output
+        return try await prepareTagSynchronization(name: name, remote: remote, delete: delete, credential: credential).output
     }
-    func fetchTags(remote: String) async throws -> String {
+    func fetchTags(remote: String, credential: NetworkCredential? = nil) async throws -> String {
         guard try await workflowRead(["remote"]).split(separator: "\n").contains(Substring(remote)) else { throw GitError("Unknown remote") }
-        return try await workflowRead(["fetch", "--tags", remote])
+        let endpoint = try await effectiveRemoteURL(remote)
+        return try await NetworkAuthentication.withCredential(credential, at: url, endpoint: {
+            try RemoteEndpoint.authenticated(endpoint)
+        }) { authentication in
+            try await workflowRead(["fetch", "--tags", "--", remote],
+                                   authentication: authentication, outputLimitPolicy: .truncateTail)
+        }
     }
 }

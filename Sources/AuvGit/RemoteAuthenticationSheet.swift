@@ -45,7 +45,7 @@ struct RemoteAuthenticationSubmission {
 }
 
 struct RemoteAuthenticationRetryContext {
-    let credential: NetworkCredential
+    let credential: NetworkCredential?
     let credentialSaveTarget: RemoteAuthenticationTarget?
     let remoteChanged: Bool
 
@@ -109,6 +109,8 @@ struct RemoteAuthenticationRequest: Identifiable {
     let preferredUsername: String?
     let preferredSSHUsername: String?
     let privateKey: URL?
+    var hostKeyLines: [String] = []
+    var hostKeyFingerprints: [String] = []
     let retry: @MainActor (RemoteAuthenticationRetryContext) -> Void
 }
 
@@ -121,6 +123,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
     private var presentationGeneration = UUID()
     // Retain only the account name between retries, never the rejected secret.
     private var lastHTTPSAttempt: (repository: URL, endpoint: RemoteEndpoint, username: String)?
+    private var rejectedStoredCredential: (endpoint: RemoteEndpoint, username: String)?
 
     init(credentials: RemoteCredentialStore = .shared) { self.credentials = credentials }
 
@@ -142,7 +145,9 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         presentationGeneration = generation
         guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName),
               !Task.isCancelled, !isSubmitting, presentationGeneration == generation, isCurrent(),
-              NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) != nil else { return false }
+              NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) != nil
+                || (target.endpoint.transport == .ssh
+                    && NetworkAuthenticationPolicy.isHostKeyFailure(error)) else { return false }
         let attempted = lastHTTPSAttempt.flatMap {
             $0.repository == repository.url && $0.endpoint == target.endpoint ? $0.username : nil
         }
@@ -157,12 +162,57 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
             if let preferredSSHUsername,
                case let .ssh(_, key, _)? = try? credentials.load(for: candidate, username: preferredSSHUsername) { privateKey = key }
         }
-        submissionError = target.endpoint.transport == .https && NetworkAuthenticationPolicy.credentialWasRejected(error)
-            ? networkText("httpsCredentialRejected") : nil
+        // A stored credential the server explicitly rejected is deleted if
+        // the user cancels, so the next operation does not repeat the loop.
+        if let preferred, credentials.preferredUsername(for: target.endpoint) == preferred,
+           (try? credentials.load(for: target.endpoint, username: preferred)) != nil,
+           NetworkAuthenticationPolicy.credentialWasRejected(error)
+            || NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) == .ssh,
+           !NetworkAuthenticationPolicy.isHostKeyFailure(error) {
+            rejectedStoredCredential = (target.endpoint, preferred)
+        } else {
+            rejectedStoredCredential = nil
+        }
+        var hostKeyLines: [String] = []
+        var hostKeyFingerprints: [String] = []
+        if NetworkAuthenticationPolicy.isHostKeyFailure(error) {
+            if NetworkAuthenticationPolicy.isChangedHostKey(error) {
+                submissionError = networkText("hostKeyChanged")
+            } else {
+                hostKeyLines = (try? await SSHHostKeyTrust.scan(host: target.endpoint.host,
+                                                                port: target.endpoint.port)) ?? []
+                hostKeyFingerprints = hostKeyLines.compactMap(SSHHostKeyTrust.fingerprint(forKeyscanLine:))
+                submissionError = networkText(hostKeyLines.isEmpty ? "hostKeyVerificationFailed" : "hostKeyTrustPrompt")
+            }
+            guard !Task.isCancelled, presentationGeneration == generation, isCurrent() else { return false }
+        } else {
+            submissionError = target.endpoint.transport == .https && NetworkAuthenticationPolicy.credentialWasRejected(error)
+                ? networkText("httpsCredentialRejected") : nil
+        }
         request = RemoteAuthenticationRequest(repository: repository, operation: operation, remoteName: remoteName, target: target,
                                               preferredUsername: preferred, preferredSSHUsername: preferredSSHUsername,
-                                              privateKey: privateKey, retry: retry)
+                                              privateKey: privateKey, hostKeyLines: hostKeyLines,
+                                              hostKeyFingerprints: hostKeyFingerprints, retry: retry)
         return true
+    }
+
+    /// Trust the scanned host key in the app-owned known-hosts file, then
+    /// retry the original operation. Changed keys are never offered here.
+    func trustHostKey(requestID: UUID, isCurrent: () -> Bool) async {
+        guard let request, request.id == requestID, !request.hostKeyLines.isEmpty,
+              !isSubmitting, isCurrent() else { return }
+        do {
+            try SSHHostKeyTrust.trust(lines: request.hostKeyLines)
+        } catch {
+            submissionError = OperationFailure.message(error, repository: request.repository.url)
+            return
+        }
+        let username = credentials.preferredUsername(for: request.endpoint) ?? request.endpoint.username
+        let stored = username.flatMap { try? credentials.load(for: request.endpoint, username: $0) } ?? nil
+        self.request = nil
+        submissionError = nil
+        rejectedStoredCredential = nil
+        request.retry(.init(credential: stored, credentialSaveTarget: nil, remoteChanged: false))
     }
 
     func submit(_ submission: RemoteAuthenticationSubmission, requestID: UUID, isCurrent: () -> Bool) async {
@@ -227,6 +277,10 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         presentationGeneration = UUID()
         guard !isSubmitting else { return }
         lastHTTPSAttempt = nil
+        if request != nil, let rejected = rejectedStoredCredential {
+            try? credentials.delete(for: rejected.endpoint, username: rejected.username)
+        }
+        rejectedStoredCredential = nil
         if request != nil { request = nil }
         if submissionError != nil { submissionError = nil }
     }
@@ -259,12 +313,14 @@ struct RemoteAuthenticationSheet: View {
     let isSubmitting: Bool
     let submit: (RemoteAuthenticationSubmission) -> Void
     let cancel: () -> Void
+    var trustHostKey: (() -> Void)? = nil
     @State private var draft: RemoteAuthenticationDraft
 
     init(request: RemoteAuthenticationRequest, error: String?, isSubmitting: Bool,
-         submit: @escaping (RemoteAuthenticationSubmission) -> Void, cancel: @escaping () -> Void) {
+         submit: @escaping (RemoteAuthenticationSubmission) -> Void, cancel: @escaping () -> Void,
+         trustHostKey: (() -> Void)? = nil) {
         self.request = request; self.error = error; self.isSubmitting = isSubmitting
-        self.submit = submit; self.cancel = cancel
+        self.submit = submit; self.cancel = cancel; self.trustHostKey = trustHostKey
         _draft = State(initialValue: RemoteAuthenticationDraft(endpoint: request.endpoint,
                                                                 preferredUsername: request.preferredUsername,
                                                                 privateKey: request.privateKey,
@@ -324,6 +380,14 @@ struct RemoteAuthenticationSheet: View {
                              ? (request.endpoint.transport == .https ? "sshMigrationScope" : "sshCredentialScope")
                              : "httpsCredentialScope"))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !request.hostKeyFingerprints.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(request.hostKeyFingerprints, id: \.self) { fingerprint in
+                        Text(fingerprint).font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+            }
             // Reserve feedback space so typing and validation never resize the footer.
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -342,7 +406,11 @@ struct RemoteAuthenticationSheet: View {
                 ProgressView().controlSize(.small).frame(width: 16, height: 16).opacity(isSubmitting ? 1 : 0)
                     .accessibilityHidden(!isSubmitting)
                 DialogButton(networkText("cancel"), role: .cancel, action: cancel).disabled(isSubmitting).fixedSize()
-                DialogButton(networkText("retry"), prominent: true) {
+                if let trustHostKey, !request.hostKeyLines.isEmpty {
+                    DialogButton(networkText("trustHostKeyAndRetry"), prominent: true) { trustHostKey() }
+                        .disabled(isSubmitting).fixedSize()
+                }
+                DialogButton(networkText("retry"), prominent: request.hostKeyLines.isEmpty) {
                     guard let submission = draft.submission else { return }
                     submit(submission)
                 }.disabled(draft.submission == nil || isSubmitting).fixedSize()

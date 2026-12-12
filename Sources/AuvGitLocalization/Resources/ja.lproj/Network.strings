@@ -67,3 +67,9 @@
 "fetchChooseTracking" = "追跡ブランチを選択";
 "fetchTrackingOnly" = "上流の設定のみを変更します。プル、プッシュ、リベースやローカルファイルの変更は行いません。";
 "authenticationTargetChanged" = "リモート設定が変更されました。このダイアログを閉じ、操作をやり直してください。";
+"hostKeyVerificationFailed" = "SSH ホスト鍵の検証に失敗しました。信頼できる経路でサーバーのフィンガープリントを確認し、ターミナルで一度 ssh して信頼してから再試行してください。";
+"hostKeyChanged" = "リモートホストの識別情報が変更されています。中間者攻撃の可能性があります。接続前に信頼できる経路で新しいフィンガープリントを確認してください。AuvGit が自動で信頼することはありません。";
+"hostKeyTrustPrompt" = "この SSH サーバーはまだ信頼されていません。下のフィンガープリントを信頼できる経路のものと比較してください。信頼情報は AuvGit 専用の known-hosts ファイルにのみ保存され、~/.ssh/known_hosts は変更されません。";
+"trustHostKeyAndRetry" = "ホスト鍵を信頼して再試行";
+"pullPartiallyRestored" = "保存した変更はワークスペースに部分的に復元され、stash は保持されています。stash を直接再適用せず、競合を解決して不足分だけを復元してください。";
+"pullCancelledSaved" = "ローカルの変更を保存した後にプルがキャンセルされました。";

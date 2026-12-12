@@ -82,3 +82,4 @@
 
 "stagedRatio" = "%ld/%ld ステージ済み";
 "Add Signed-off-by" = "署名者を追加";
+"replaceDraftMessage" = "現在のコミットメッセージの下書きを置き換えますか？";

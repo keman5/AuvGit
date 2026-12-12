@@ -20,6 +20,7 @@ final class RepositoryCreationOperation: ObservableObject {
     private let createRepository: CreateRepository
     private let trashItem: (URL) throws -> Void
     private var prepared = false
+    private var creationTask: Task<Void, Never>?
     private var operationObservation: AnyCancellable?
     private(set) var operationStore: RepositoryStore?
     @Published var prompt: Prompt?
@@ -82,11 +83,40 @@ final class RepositoryCreationOperation: ObservableObject {
         prepared = false
     }
 
+    func cancel() {
+        creationTask?.cancel()
+    }
+
+    /// Refuse targets that overlap an open repository: trashing/cloning over
+    /// it (or an ancestor) would pull the directory from under its store,
+    /// file observer and any in-flight operation.
+    private func overlappingOpenRepository(_ target: URL) -> String? {
+        let targetPath = target.resolvingSymlinksInPath().standardizedFileURL.path
+        var openPaths = store.openRepositories
+        if let path = store.repositoryURL?.path { openPaths.append(path) }
+        for session in store.workspaceProjects?.sessions ?? [] {
+            openPaths += session.openRepositories
+            if let path = session.repositoryURL?.path { openPaths.append(path) }
+        }
+        return openPaths.first { open in
+            let openPath = URL(fileURLWithPath: open).resolvingSymlinksInPath().standardizedFileURL.path
+            return targetPath == openPath
+                || openPath.hasPrefix(targetPath + "/")
+                || targetPath.hasPrefix(openPath + "/")
+        }
+    }
+
     func create() {
         let store = store
         let cloning = clone, cloneSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target = CloneDestination.targetURL(destination) else { return }
         guard !busy else { return }
+        if cloning, let overlap = overlappingOpenRepository(target) {
+            error = workflowText("The destination overlaps the open repository. Close it first or choose another destination.")
+                + "\n" + overlap
+            isPresented = true
+            return
+        }
         if cloning, (try? FileManager.default.attributesOfItem(atPath: target.path)) != nil {
             prompt = .replace(target)
             return
@@ -109,7 +139,11 @@ final class RepositoryCreationOperation: ObservableObject {
         let progress = runner.progressHandler(for: targetRepository, operationID: operationID)
         store.objectWillChange.send()
         isPresented = false
-        Task {
+        // Clone only starts into a nonexistent target (existing targets go
+        // through the replace prompt), so a cancelled clone may remove the
+        // partial directory it created.
+        let targetExisted = FileManager.default.fileExists(atPath: target.path)
+        creationTask = Task {
             do {
                 let endpoint = RemoteEndpoint.parse(cloneSource)
                 var sshCredential: NetworkCredential?
@@ -145,6 +179,9 @@ final class RepositoryCreationOperation: ObservableObject {
 
             }
             catch {
+                if error is CancellationError, cloning, !targetExisted {
+                    try? FileManager.default.removeItem(at: target)
+                }
                 runner.finishUserOperation(name, repository: targetRepository, failure: error)
                 store.adoptCreationResult(from: runner, previousOperationID: previousOperationID)
                 switch CloneAuthentication.classify(source: cloneSource, error: error) {
@@ -165,13 +202,19 @@ final class RepositoryCreationOperation: ObservableObject {
             password = ""; keyPassphrase = ""
             if !isPresented { prepared = false }
             busy = false; runner.isBusy = false
+            creationTask = nil
             store.objectWillChange.send()
         }
+        runner.registerUserOperationTask(creationTask!, operationID: operationID)
     }
 
     func replaceAndCreate(_ target: URL) {
         guard !busy, clone, CloneDestination.targetURL(destination)?.path == target.standardizedFileURL.path else { return }
         do {
+            if let overlap = overlappingOpenRepository(target) {
+                throw GitError(workflowText("The destination overlaps the open repository. Close it first or choose another destination.")
+                    + "\n" + overlap)
+            }
             let cloneSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
             let localSource = URL(string: cloneSource).flatMap { $0.isFileURL ? $0 : nil }
                 ?? (!cloneSource.contains(":") ? URL(fileURLWithPath: (cloneSource as NSString).expandingTildeInPath, relativeTo: target.deletingLastPathComponent()) : nil)

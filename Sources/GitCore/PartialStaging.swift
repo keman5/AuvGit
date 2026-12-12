@@ -32,7 +32,28 @@ extension GitRepository {
             defer { try? FileManager.default.removeItem(at: directory) }
             try before.write(to: directory.appendingPathComponent("before")); try after.write(to: directory.appendingPathComponent("after"))
             let raw = try await GitProcess.run(at: directory, arguments: ["diff", "--no-index", "--no-color", "--", "before", "after"], allowedCodes: [0, 1]).text
-            func quote(_ value: String) -> String { "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\t", with: "\\t") + "\"" }
+            // Git C-style quoted path: control bytes (including \r) and
+            // non-ASCII bytes must be escaped or git apply misparses the
+            // synthesized header.
+            func quote(_ value: String) -> String {
+                var result = "\""
+                for byte in value.utf8 {
+                    switch byte {
+                    case 0x07: result += "\\a"
+                    case 0x08: result += "\\b"
+                    case 0x09: result += "\\t"
+                    case 0x0A: result += "\\n"
+                    case 0x0B: result += "\\v"
+                    case 0x0C: result += "\\f"
+                    case 0x0D: result += "\\r"
+                    case 0x22: result += "\\\""
+                    case 0x5C: result += "\\\\"
+                    case 0x20...0x7E: result.append(Character(UnicodeScalar(byte)))
+                    default: result += String(format: "\\%03o", Int(byte))
+                    }
+                }
+                return result + "\""
+            }
             if let range = raw.range(of: "@@ ") {
                 let oldName = quote("a/" + path), newName = quote("b/" + path)
                 let metadata = ["diff --git \(oldName) \(newName)", "--- \(oldName)", "+++ \(newName)"]
@@ -92,7 +113,16 @@ extension GitRepository {
             offset += newCount - oldCount
         }
         guard !pieces.isEmpty else { throw GitError("Select at least one changed line.") }
+        // Strip a bare mode change (selecting lines must not stage chmod),
+        // but keep new/deleted file modes: without "new file mode 100755"
+        // git apply --cached would record a new executable as 100644.
         var header = expected.header.split(separator: "\n").filter { !$0.hasPrefix("old mode ") && !$0.hasPrefix("new mode ") }.joined(separator: "\n")
+        if !expected.file.index.exists, !header.contains("new file mode "),
+           let mode = expected.file.worktree.gitMode, ["100644", "100755"].contains(mode) {
+            var lines = header.split(separator: "\n").map(String.init)
+            lines.insert("new file mode " + mode, at: min(1, lines.count))
+            header = lines.joined(separator: "\n")
+        }
         if header.contains("deleted file mode ") && retainedOriginalLines {
             let headerLines = header.split(separator: "\n").map(String.init)
             guard let original = headerLines.first(where: { $0.hasPrefix("--- ") }) else { throw GitError("Invalid patch hunk.") }
@@ -126,6 +156,12 @@ extension GitRepository {
             throw GitError("The index changed. Reload before saving to the index.")
         }
         _ = try await GitProcess.run(at: url, arguments: ["update-index", "--add", "--cacheinfo", mode, oid, path])
+        // Read back: a concurrent index write between verification and
+        // update-index cannot be prevented, but it must not pass silently.
+        let written = try await GitProcess.run(at: url, arguments: ["ls-files", "--stage", "--", path]).text
+        guard written.hasPrefix(mode + " " + oid + " ") else {
+            throw GitError("The index changed while saving. Reload before saving to the index.")
+        }
         var saved = decodeComparisonContent(data)
         saved.gitMode = mode
         saved.objectID = oid
@@ -141,6 +177,13 @@ extension GitRepository {
         guard !current.isConflict, !original.isConflict, !current.index.exists, current.worktree.isEditable,
               current.worktree.data == expected.worktree.data, current.worktree.gitMode == expected.worktree.gitMode,
               !original.worktree.exists, original.index.isEditable, let oid = original.index.objectID, let mode = original.index.gitMode else { throw GitError("Choose a missing tracked original file and an unchanged new regular file.") }
+        // A symlink (120000) or submodule (160000) identity must not be
+        // transplanted onto a regular worktree file.
+        guard ["100644", "100755"].contains(mode) else { throw GitError("Only a regular file can provide the rename identity.") }
         _ = try await GitProcess.run(at: url, arguments: ["update-index", "--add", "--cacheinfo", mode, oid, path, "--force-remove", "--", originalPath])
+        let written = try await GitProcess.run(at: url, arguments: ["ls-files", "--stage", "--", path]).text
+        guard written.hasPrefix(mode + " " + oid + " ") else {
+            throw GitError("The index changed while preparing the rename. Reload before continuing.")
+        }
     }
 }

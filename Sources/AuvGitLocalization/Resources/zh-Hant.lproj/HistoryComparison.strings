@@ -5,3 +5,5 @@
 "auxiliary" = "輔助分支";
 "stalePreview" = "圖譜預覽後儲存庫已發生變化，請重新檢查操作。";
 "backToWorkspace" = "返回工作區";
+"localBranch" = "本機";
+"remoteBranch" = "遠端";

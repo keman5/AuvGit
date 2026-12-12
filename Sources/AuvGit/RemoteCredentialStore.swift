@@ -111,6 +111,21 @@ final class RemoteCredentialStore {
         }
     }
 
+    /// Remove a stored credential (for example after the server rejected
+    /// it) so the next operation does not repeat the same failure/prompt.
+    func delete(for endpoint: RemoteEndpoint, username: String) throws {
+        let identity = endpoint.identity(username: username)
+        try keychain.delete(service: httpsService, account: identity.storageKey)
+        try keychain.delete(service: "com.raygit.remote-auth.https", account: identity.storageKey)
+        try keychain.delete(service: sshService, account: identity.storageKey)
+        try keychain.delete(service: "com.raygit.remote-auth.ssh-passphrase", account: identity.storageKey)
+        defaults.removeObject(forKey: pathKey(identity))
+        defaults.removeObject(forKey: bookmarkKey(identity))
+        if defaults.string(forKey: preferredKey(endpoint)) == username {
+            defaults.removeObject(forKey: preferredKey(endpoint))
+        }
+    }
+
     private func readCredential(service: String, legacy: String, account: String) throws -> String? {
         if let value = try keychain.read(service: service, account: account) { return value }
         return try keychain.read(service: legacy, account: account)

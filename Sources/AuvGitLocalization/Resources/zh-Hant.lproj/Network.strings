@@ -67,3 +67,9 @@
 "fetchChooseTracking" = "選擇遠端追蹤分支";
 "fetchTrackingOnly" = "僅修改上游關聯，不會拉取、推送、重定基底或改動本機檔案。";
 "authenticationTargetChanged" = "遠端設定已變更。請關閉此對話框，再重新執行操作。";
+"hostKeyVerificationFailed" = "SSH 主機金鑰驗證失敗。請透過可信管道核對伺服器指紋，先在終端機用 ssh 信任一次，然後重試。";
+"hostKeyChanged" = "遠端主機識別已變更，可能存在中間人攻擊。請先透過可信管道核對新指紋再連線；AuvGit 不會自動信任。";
+"hostKeyTrustPrompt" = "此 SSH 伺服器尚未受信任。請將下方指紋與可信管道提供的指紋比對。信任只會儲存到 AuvGit 自己的 known-hosts 檔案，不會修改 ~/.ssh/known_hosts。";
+"trustHostKeyAndRetry" = "信任主機金鑰並重試";
+"pullPartiallyRestored" = "已儲存的變更已部分還原到工作區，stash 仍保留。請勿直接再次 apply 該 stash；先解決衝突，只還原仍缺失的部分。";
+"pullCancelledSaved" = "拉取已在儲存本機變更後取消。";

@@ -134,11 +134,16 @@ enum Subprocess {
         var status: Int32 = 0
         var reap: pid_t
         repeat { reap = waitpid(pid, &status, 0) } while reap == -1 && errno == EINTR
-        if cancelled { throw CancellationError() }
         if let waitFailure { throw SubprocessError.wait(waitFailure) }
         if reap == -1 { throw SubprocessError.reap(errno) }
         if retainedOutput { throw SubprocessError.retainedOutput }
+        let exit = SubprocessExit(status: status)
+        // The leader already succeeded (for example a push was accepted)
+        // before cancellation/timeout could stop it; report that success
+        // instead of inviting a duplicate retry.
+        if exit.signal == 0, exit.code == 0, !stopWhen() { return exit }
+        if cancelled { throw CancellationError() }
         if timedOut { throw SubprocessError.timedOut }
-        return SubprocessExit(status: status)
+        return exit
     }
 }

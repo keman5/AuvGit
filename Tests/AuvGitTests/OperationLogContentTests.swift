@@ -34,7 +34,7 @@ final class OperationLogContentTests: XCTestCase {
         let loaded = try await loader.load(snapshot)
         XCTAssertTrue(loaded.complete)
         XCTAssertTrue(loaded.text.contains(large))
-        XCTAssertTrue(loaded.text.contains("child [redacted]"))
+        XCTAssertTrue(loaded.text.contains("child token=[redacted]"))
         XCTAssertFalse(loaded.text.contains("private-value"))
         XCTAssertEqual(loaded.pages.joined(), loaded.text)
         let cached = try await loader.load(snapshot)

@@ -4,14 +4,29 @@ public struct PullOperationOutcome: Sendable {
     public let conflicts: [String]
     public let stashHash: String?
     public let changesRestored: Bool
+    /// Some saved changes are already back in the workspace while the stash
+    /// is retained; applying it again would duplicate/conflict.
+    public let partiallyRestored: Bool
     public let restorationError: String?
     public var needsNotice: Bool { !conflicts.isEmpty || stashHash != nil }
+    public init(conflicts: [String], stashHash: String?, changesRestored: Bool,
+                partiallyRestored: Bool = false, restorationError: String?) {
+        self.conflicts = conflicts; self.stashHash = stashHash
+        self.changesRestored = changesRestored; self.partiallyRestored = partiallyRestored
+        self.restorationError = restorationError
+    }
 }
 
 public struct PullRecoveryFailure: LocalizedError, Sendable {
     public let stashHash: String
     public let message: String
+    /// The user cancelled after the auto-stash was created; this is a
+    /// cancellation with a retained stash, not a pull failure.
+    public let cancelled: Bool
     public var errorDescription: String? { message + "\nSaved changes remain in stash " + stashHash }
+    public init(stashHash: String, message: String, cancelled: Bool = false) {
+        self.stashHash = stashHash; self.message = message; self.cancelled = cancelled
+    }
 }
 
 extension GitRepository {
@@ -22,14 +37,14 @@ extension GitRepository {
                           progress: @escaping @Sendable (String) -> Void) async throws -> NetworkOperationResult {
         try await requirePullReady()
         do {
-            let result = try await GitProcess.run(at: url, arguments: arguments, progress: progress, environmentOverrides: environment)
+            let result = try await GitProcess.run(at: url, arguments: arguments, progress: progress, environmentOverrides: environment, outputLimitPolicy: .truncateTail)
             return NetworkOperationResult(output: pullOutput(result))
         } catch {
             if error is CancellationError { throw error }
             let conflicts = try await status().filter(\.isConflict).map(\.path)
             if !conflicts.isEmpty {
                 return NetworkOperationResult(output: GitCommandLog.redact(error.localizedDescription),
-                    pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: nil, changesRestored: false, restorationError: nil))
+                    pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: nil, changesRestored: false, partiallyRestored: false, restorationError: nil))
             }
             let message = error.localizedDescription.lowercased()
             let dirtyRebase = message.contains("cannot pull with rebase") &&
@@ -41,7 +56,7 @@ extension GitRepository {
                 // Git rejects dirty rebase input before contacting the remote.
                 // Verify access before moving the user's changes into a stash.
                 _ = try await GitProcess.run(at: url, arguments: Array(arguments[..<pullIndex]) + fetchArguments,
-                    progress: progress, environmentOverrides: environment)
+                    progress: progress, environmentOverrides: environment, outputLimitPolicy: .truncateTail)
                 do {
                     // A rebase rejects all tracked edits, even when the fetched
                     // update can carry them through a fast-forward unchanged.
@@ -67,7 +82,7 @@ extension GitRepository {
         do {
             var output: String
             do {
-                let result = try await GitProcess.run(at: url, arguments: arguments, progress: progress, environmentOverrides: environment)
+                let result = try await GitProcess.run(at: url, arguments: arguments, progress: progress, environmentOverrides: environment, outputLimitPolicy: .truncateTail)
                 output = pullOutput(result)
             } catch {
                 if error is CancellationError { throw error }
@@ -75,7 +90,7 @@ extension GitRepository {
                 guard !conflicts.isEmpty else { throw error }
                 // Do not apply saved work on top of an unresolved rebase.
                 return NetworkOperationResult(output: GitCommandLog.redact(error.localizedDescription),
-                    pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved, changesRestored: false, restorationError: nil))
+                    pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved, changesRestored: false, partiallyRestored: false, restorationError: nil))
             }
 
             // Preserve the original index when possible. Git can reject --index
@@ -95,13 +110,22 @@ extension GitRepository {
                     try await dropStashes([recovery])
                 }
                 return NetworkOperationResult(output: output,
-                    pullOutcome: PullOperationOutcome(conflicts: [], stashHash: nil, changesRestored: true, restorationError: nil))
+                    pullOutcome: PullOperationOutcome(conflicts: [], stashHash: nil, changesRestored: true, partiallyRestored: false, restorationError: nil))
             }
+            let workspaceChanged = !(try await status()).isEmpty
             return NetworkOperationResult(output: output,
-                pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved, changesRestored: restored.code == 0,
+                pullOutcome: PullOperationOutcome(conflicts: conflicts, stashHash: saved,
+                    changesRestored: restored.code == 0 && conflicts.isEmpty,
+                    partiallyRestored: workspaceChanged,
                     restorationError: restored.code == 0 || !conflicts.isEmpty ? nil : pullOutput(restored)))
         } catch {
-            throw PullRecoveryFailure(stashHash: saved, message: GitCommandLog.redact(error.localizedDescription))
+            if error is CancellationError {
+                throw PullRecoveryFailure(stashHash: saved,
+                                           message: "Pull cancelled after local changes were saved.",
+                                           cancelled: true)
+            }
+            throw PullRecoveryFailure(stashHash: saved, message: GitCommandLog.redact(error.localizedDescription),
+                                      cancelled: false)
         }
     }
 

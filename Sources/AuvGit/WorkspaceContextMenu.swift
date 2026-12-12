@@ -44,9 +44,11 @@ struct WorkspaceContextMenu {
     var allowsCleanHistory = false
 
     func make(target: NSObject, selector: Selector) -> NSMenu {
+        // attributesOfItem also succeeds for a broken symlink, whose link
+        // itself can still be renamed/trashed/deleted.
         let existing = Set(paths.filter { path in
             guard let repository else { return false }
-            return FileManager.default.fileExists(atPath: repository.url.appendingPathComponent(path).path)
+            return (try? FileManager.default.attributesOfItem(atPath: repository.url.appendingPathComponent(path).path)) != nil
         })
         let eligibility = WorkspaceContextEligibility(paths: paths, files: files, existing: existing,
             recreatableConflicts: recreatableConflicts)

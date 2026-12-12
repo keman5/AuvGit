@@ -3,15 +3,21 @@ import GitCore
 import AuvGitLocalization
 
 enum OperationFailure {
-    struct Event: Sendable { let repository: URL?; let message: String }
+    struct Event: Sendable {
+        let repository: URL?
+        let message: String
+        /// False when the caller already records this failure as a user
+        /// operation summary, so the log does not list it twice.
+        var recordInLog = true
+    }
     static let notification = Notification.Name("AuvGitOperationFailed")
     private static let table = "OperationLog"
 
     /// Keep the original diagnostic in the log and return a localized summary to the dialog.
-    static func message(_ error: Error, repository: URL? = nil) -> String {
+    static func message(_ error: Error, repository: URL? = nil, recordInLog: Bool = true) -> String {
         let diagnostic = GitCommandLog.redact(error.localizedDescription)
         if !(error is CancellationError) {
-            NotificationCenter.default.post(name: notification, object: Event(repository: repository, message: diagnostic))
+            NotificationCenter.default.post(name: notification, object: Event(repository: repository, message: diagnostic, recordInLog: recordInLog))
         }
         return summary(diagnostic) ?? diagnostic
     }

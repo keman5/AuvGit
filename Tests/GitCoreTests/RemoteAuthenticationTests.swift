@@ -258,7 +258,7 @@ final class RemoteAuthenticationTests: XCTestCase {
         XCTAssertNil(lease.environment["SSH_ASKPASS"])
         XCTAssertFalse(lease.gitArguments.joined(separator: " ").contains(passphrase))
         XCTAssertFalse(lease.environment.values.joined(separator: " ").contains(passphrase))
-        XCTAssertEqual(lease.privateValues, [passphrase])
+        XCTAssertEqual(lease.privateValues, [passphrase, "deploy"])
         XCTAssertEqual(try permissions(at: try XCTUnwrap(lease.directoryURL)), 0o700)
         XCTAssertEqual(try permissions(at: try XCTUnwrap(lease.secretURL)), 0o600)
         XCTAssertEqual(try permissions(at: try XCTUnwrap(lease.askpassURL)), 0o700)

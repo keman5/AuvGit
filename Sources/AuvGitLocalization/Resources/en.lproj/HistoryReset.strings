@@ -13,3 +13,4 @@
 "checking" = "Checking the current branch…";
 "busy" = "The repository is busy. Wait for the current operation to finish, then try again.";
 "resetting" = "Resetting…";
+"headFallback" = "No commit is selected — the target is the current HEAD.";

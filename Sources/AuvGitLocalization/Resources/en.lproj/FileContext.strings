@@ -30,3 +30,5 @@
 "recreateConflict" = "Recreate Conflict…";
 
 "recreateConflictMessage" = "Restore the saved conflict versions? Current contents will be replaced and these files will become unmerged again.";
+"resolveConflictMessage" = "Resolve %1$ld conflicted file(s) with “%2$@”? Working-tree contents (including manual edits) will be overwritten and staged; a missing side deletes the file.";
+"directoryContents" = "(directory, including all contents)";

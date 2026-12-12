@@ -39,14 +39,16 @@ struct PullResultNotice: Identifiable {
         }
         if let stash = outcome.stashHash {
             parts.append(L10n.text("pullSavedChanges", table: "Network", arguments: [String(stash.prefix(12))]))
-            parts.append(networkText(outcome.changesRestored ? "pullChangesRestored" : "pullChangesRetained"))
+            parts.append(networkText(outcome.partiallyRestored ? "pullPartiallyRestored"
+                : outcome.changesRestored ? "pullChangesRestored" : "pullChangesRetained"))
         }
         if let error = outcome.restorationError { parts.append(Self.localizedFailure(error)) }
         message = parts.joined(separator: "\n\n")
     }
     init(error: Error) {
         if let recovery = error as? PullRecoveryFailure {
-            message = Self.localizedFailure(recovery.message) + "\n\n" +
+            message = (recovery.cancelled ? networkText("pullCancelledSaved")
+                        : Self.localizedFailure(recovery.message)) + "\n\n" +
                 L10n.text("pullSavedChanges", table: "Network", arguments: [String(recovery.stashHash.prefix(12))]) +
                 "\n\n" + networkText("pullChangesRetained")
         } else { message = Self.localizedFailure(error.localizedDescription) }

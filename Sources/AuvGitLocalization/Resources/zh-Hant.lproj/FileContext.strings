@@ -30,3 +30,5 @@
 "recreateConflict" = "重現衝突…";
 
 "recreateConflictMessage" = "恢復已儲存的衝突版本？目前內容將被取代，這些檔案將重新變為未解決衝突。";
+"resolveConflictMessage" = "用「%2$@」解決 %1$ld 個衝突檔案？工作區內容（包括手動編輯）將被覆蓋並暫存；缺失的一側將刪除檔案。";
+"directoryContents" = "（目錄，含全部內容）";

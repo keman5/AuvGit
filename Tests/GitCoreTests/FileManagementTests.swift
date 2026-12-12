@@ -110,9 +110,12 @@ final class FileManagementTests: XCTestCase {
         try Data("keep".utf8).write(to: dir.appendingPathComponent("keep"))
         try FileManager.default.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("link"), withDestinationURL: dir.appendingPathComponent("keep"))
-        for path in ["", ".", "../keep", ".git", "link"] {
+        for path in ["", ".", "../keep", ".git"] {
             do { try await repo.permanentlyDeleteWorkspaceFile(path: path); XCTFail("Must reject protected path: \(path)") } catch { }
         }
+        // Deleting a symlink removes the link itself, never its target.
+        try await repo.permanentlyDeleteWorkspaceFile(path: "link")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("link").path))
         XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("keep"), encoding: .utf8), "keep")
         try await repo.permanentlyDeleteWorkspaceFile(path: "keep")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("keep").path))

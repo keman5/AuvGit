@@ -167,3 +167,17 @@
 
 "Merge in progress" = "マージ進行中";
 "Rebase in progress" = "リベース進行中";
+"Cherry-pick in progress" = "チェリーピック進行中";
+"Revert in progress" = "リバート進行中";
+"Finish the in-progress operation with Continue before committing." = "進行中の操作を「続行」で完了してからコミットしてください。";
+"Cannot amend while a merge is in progress." = "マージ進行中はコミットを修正できません。";
+"Workspace changed since this was confirmed. Review the staged files and try again." = "確認後に作業ツリーが変化しました。ステージ済みファイルを確認して再試行してください。";
+"Automatic staging could not be rolled back; review the staged files." = "自動ステージを元に戻せませんでした。ステージ済みファイルを確認してください。";
+"Only %ld staged file(s) will be committed." = "ステージ済みの %ld ファイルのみがコミットされます。";
+"No staged files: %ld changed file(s) will be staged automatically." = "ステージ済みファイルがありません：変更された %ld ファイルが自動でステージされます。";
+"Includes %ld untracked file(s)." = "未追跡ファイル %ld 件を含みます。";
+"%ld changed file(s), including %ld untracked." = "変更されたファイル %ld 件（未追跡 %ld 件を含む）。";
+"Large file over 50 MB: %@" = "50 MB を超える大きなファイル：%@";
+"Nested Git repository (staged as a gitlink): %@" = "入れ子の Git リポジトリ（gitlink としてステージ）：%@";
+"There are no staged files. Amending will stage all tracked changes. Include untracked files too?" = "ステージ済みファイルがありません。コミット修正では追跡済みの変更がすべてステージされます。未追跡ファイルも含めますか？";
+"The destination overlaps the open repository. Close it first or choose another destination." = "保存先が開いているリポジトリと重なっています。そのリポジトリを閉じるか、別の保存先を選択してください。";

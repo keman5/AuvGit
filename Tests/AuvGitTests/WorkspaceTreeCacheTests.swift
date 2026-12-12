@@ -4,11 +4,15 @@ import GitCore
 
 final class WorkspaceTreeCacheTests: XCTestCase {
     @MainActor
-    func testLargeFlatTreeHasBoundedFirstFrameAndCompleteBackgroundRows() async throws {
+    func testLargeFlatTreeHasCompleteFirstFrameAndOversizedTreeStaysBounded() async throws {
         let nodes = (0..<10_000).map { WorkspaceFileNode(path: "file\($0)", isDirectory: false, children: []) }
         let cache = WorkspaceTreeRowCache()
-        let first = cache.rows(nodes: nodes, repository: "/large", generation: UUID(), visiblePaths: nil, expanded: [])
-        XCTAssertLessThanOrEqual(first.count, 2_000)
+        let generation = UUID()
+        let first = cache.rows(nodes: nodes, repository: "/large", generation: generation, visiblePaths: nil, expanded: [])
+        XCTAssertEqual(first.count, nodes.count)
+        XCTAssertTrue(cache.isComplete(repository: "/large", generation: generation, visiblePaths: nil, expanded: []))
+        let oversized = (0..<12_001).map { WorkspaceFileNode(path: "file\($0)", isDirectory: false, children: []) }
+        XCTAssertLessThanOrEqual(cache.rows(nodes: oversized, repository: "/huge", generation: UUID(), visiblePaths: nil, expanded: []).count, 2_000)
         let complete = await Task.detached { WorkspaceTreeRows.prepare(nodes, visiblePaths: nil, expanded: []) }.value
         XCTAssertEqual(complete.count, nodes.count)
         XCTAssertEqual(complete.last?.path, "file9999")

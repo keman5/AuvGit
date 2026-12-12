@@ -61,7 +61,9 @@ struct FirstBranchPushSheet: View {
             RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting,
                 submit: { submission in
                     Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
-                }, cancel: { authentication.cancel() })
+                }, cancel: { authentication.cancel() }, trustHostKey: {
+                    Task { await authentication.trustHostKey(requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+                })
         }
     }
 

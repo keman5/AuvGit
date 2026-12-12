@@ -53,7 +53,9 @@ public extension GitRepository {
             try RemoteEndpoint.authenticated(String(endpoint))
         }) { authentication in
             let advertised = try await GitProcess.run(at: url, arguments: authentication.arguments +
-                ["ls-remote", "--refs", "--", String(endpoint), target.branch],
+                ["ls-remote", "--refs"]
+                + GitProcess.localEndpointUploadPackArguments(String(endpoint)) +
+                ["--", String(endpoint), target.branch],
                 environmentOverrides: authentication.environment)
             let serverHash = advertised.text.split(separator: "\n").compactMap { line -> String? in
                 let fields = line.split(whereSeparator: { $0.isWhitespace })
@@ -68,10 +70,19 @@ public extension GitRepository {
             }
             guard serverHash == hash else { throw GitError(changedMessage) }
             // Keep the lease: a commit can still arrive between this read and the push.
+            // Push to the pinned endpoint, not the remote name, so a config
+            // change after confirmation cannot redirect the deletion.
             do {
-                return try await GitProcess.run(at: url, arguments: authentication.arguments +
-                    ["push", "--porcelain", "--force-with-lease=" + target.branch + ":" + hash, "--", target.remote, ":" + target.branch],
-                    environmentOverrides: authentication.environment)
+                let result = try await GitProcess.run(at: url, arguments: authentication.arguments +
+                    ["push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+                     "--force-with-lease=" + target.branch + ":" + hash]
+                    + GitProcess.localEndpointReceivePackArguments(String(endpoint)) +
+                    [String(endpoint), ":" + target.branch],
+                    environmentOverrides: authentication.environment, outputLimitPolicy: .truncateTail)
+                // A URL push does not update tracking refs; remove the local
+                // record only if it still holds the confirmed hash.
+                _ = try await GitProcess.run(at: url, arguments: ["update-ref", "--no-deref", "-d", reference, hash])
+                return result
             } catch {
                 if error.localizedDescription.lowercased().contains("stale info") {
                     throw GitError(changedMessage + "\n" + error.localizedDescription)

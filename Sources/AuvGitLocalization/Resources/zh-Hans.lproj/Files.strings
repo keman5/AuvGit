@@ -30,3 +30,4 @@
 "type" = "类型变化";
 
 "stagedStatus" = "已暂存";
+"discardAll" = "丢弃全部更改…";

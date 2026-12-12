@@ -16,21 +16,52 @@ func historyActionText(_ key: String) -> String { L10n.text(key, table: "History
 
 struct HistoryPaginationGate {
     let prefetchDistance: Int
+    /// A page that failed or added no new commits may be retried by scrolling
+    /// again, but not in a tight loop while the error keeps recurring.
+    static let retryInterval: TimeInterval = 2
     private var lastRequestedCount: Int?
+    private var retryNotBefore: Date?
 
     init(prefetchDistance: Int) {
         self.prefetchDistance = max(1, prefetchDistance)
     }
 
-    mutating func shouldRequestMore(visibleIndex: Int, commitCount: Int, hasMore: Bool, isLoading: Bool) -> Bool {
+    mutating func shouldRequestMore(visibleIndex: Int, commitCount: Int, hasMore: Bool, isLoading: Bool, now: Date = Date()) -> Bool {
         guard hasMore, !isLoading, commitCount > 0,
-              visibleIndex >= max(0, commitCount - prefetchDistance),
-              lastRequestedCount != commitCount else { return false }
+              visibleIndex >= max(0, commitCount - prefetchDistance) else { return false }
+        if lastRequestedCount == commitCount {
+            guard let retryNotBefore, now >= retryNotBefore else { return false }
+        }
         lastRequestedCount = commitCount
+        retryNotBefore = nil
         return true
     }
 
-    mutating func reset() { lastRequestedCount = nil }
+    /// Call when a page load finishes. If the count did not grow (the request
+    /// failed, or every row was a duplicate), arm a delayed retry instead of
+    /// treating the request as permanently satisfied.
+    mutating func loadFinished(commitCount: Int, now: Date = Date()) {
+        guard lastRequestedCount == commitCount else { return }
+        retryNotBefore = now.addingTimeInterval(Self.retryInterval)
+    }
+
+    mutating func reset() { lastRequestedCount = nil; retryNotBefore = nil }
+}
+
+/// Batch copy text shared by the context menu and keyboard shortcuts so both
+/// entrances copy the same content for a multi-selection.
+enum HistoryBatchCopy {
+    static func text(action: HistoryAction, commits: [GitCommit]) -> String? {
+        switch action {
+        case .copyHash: commits.map(\.hash).joined(separator: "\n")
+        case .copyMessage: commits.map(\.subject).joined(separator: "\n")
+        default: nil
+        }
+    }
+    /// Only copy actions may run on a multi-selection, matching the menu.
+    static func allowsKeyboardAction(_ action: HistoryAction, selectedCount: Int) -> Bool {
+        selectedCount <= 1 || action == .copyHash || action == .copyMessage
+    }
 }
 
 struct HistoryPane: View {
@@ -55,6 +86,9 @@ struct HistoryPane: View {
     var currentBranch: GitBranch? = nil
     var localUnpushedCommitHashes: Set<String>? = nil
     var navigationGeneration: UUID? = nil
+    /// Scroll-only navigation (e.g. sidebar branch jump). Unlike
+    /// `navigationGeneration` it must not clear collapsed merges.
+    var scrollGeneration: UUID? = nil
     var onJump: (String) -> Void = { _ in }
     var firstParentGraph: Bool = false
     var onFind: () -> Void = {}
@@ -64,7 +98,9 @@ struct HistoryPane: View {
     var selectedCommitIDs: Set<String> = []
     var onSelectCommits: ((Set<String>) -> Void)? = nil
     var virtualRows: [HistoryVirtualRow] = []
-    var onGraphDrop: ((HistoryGraphDropRequest) -> Void)? = nil
+    /// Returns whether the drop operation actually started; false keeps the
+    /// preview sheet open so the user can retry instead of a silent no-op.
+    var onGraphDrop: ((HistoryGraphDropRequest) -> Bool)? = nil
     var overlapLoader: ((String, [String]) async throws -> [String: Int])? = nil
     var graphRepositoryIdentity: UUID? = nil
     var branches: [GitBranch] = []
@@ -130,7 +166,8 @@ struct HistoryPane: View {
                             Divider()
                         }
                         NativeCompactHistoryTable(commits: visible, graph: graph, styles: styles,
-                            selection: $selection, navigationGeneration: navigationGeneration,
+                            selection: $selection, navigationGeneration: scrollGeneration ?? navigationGeneration,
+                            paginationContext: search + "\0" + authorFilter,
                             graphWidth: graphWidth(graph), nameWidth: nameWidth, dateWidth: calendarWidth,
                             showAvatars: showAvatars, showNames: showNames,
                             showRemoteLabels: showRemoteLabels, showTagLabels: showTagLabels,
@@ -171,6 +208,18 @@ struct HistoryPane: View {
                     return false
                 }, action: { action in
                     if action.isMutation && isBusy { return }
+                    // Multi-selection: only batch copy runs, exactly like the
+                    // context menu. Other actions are swallowed (same policy
+                    // as busy) instead of acting on the primary commit alone.
+                    let batch = commits.filter { selectedCommitIDs.contains($0.hash) }
+                    if batch.count > 1 {
+                        if HistoryBatchCopy.allowsKeyboardAction(action, selectedCount: batch.count),
+                           let text = HistoryBatchCopy.text(action: action, commits: batch) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                        }
+                        return
+                    }
                     if let commit = commits.first(where: { $0.hash == selection }) {
                         onAction(action, commit)
                     } else if action == .reset || action == .resetAdvanced {
@@ -188,9 +237,9 @@ struct HistoryPane: View {
                 .sheet(isPresented: Binding(get: { pendingGraphDrop != nil }, set: { if !$0 { pendingGraphDrop = nil } })) {
                     if let request = pendingGraphDrop {
                         HistoryGraphDropPreview(request: request, confirm: { confirmed in
+                            guard !isBusy, commits.contains(where: { $0.hash == confirmed.targetCommitID }),
+                                  onGraphDrop?(confirmed) == true else { return }
                             pendingGraphDrop = nil
-                            guard !isBusy, commits.contains(where: { $0.hash == confirmed.targetCommitID }) else { return }
-                            onGraphDrop?(confirmed)
                         }, cancel: { pendingGraphDrop = nil })
                     }
                 }

@@ -167,3 +167,17 @@
 
 "Merge in progress" = "Merge in progress";
 "Rebase in progress" = "Rebase in progress";
+"Cherry-pick in progress" = "Cherry-pick in progress";
+"Revert in progress" = "Revert in progress";
+"Finish the in-progress operation with Continue before committing." = "Finish the in-progress operation with Continue before committing.";
+"Cannot amend while a merge is in progress." = "Cannot amend while a merge is in progress.";
+"Workspace changed since this was confirmed. Review the staged files and try again." = "Workspace changed since this was confirmed. Review the staged files and try again.";
+"Automatic staging could not be rolled back; review the staged files." = "Automatic staging could not be rolled back; review the staged files.";
+"Only %ld staged file(s) will be committed." = "Only %ld staged file(s) will be committed.";
+"No staged files: %ld changed file(s) will be staged automatically." = "No staged files: %ld changed file(s) will be staged automatically.";
+"Includes %ld untracked file(s)." = "Includes %ld untracked file(s).";
+"%ld changed file(s), including %ld untracked." = "%ld changed file(s), including %ld untracked.";
+"Large file over 50 MB: %@" = "Large file over 50 MB: %@";
+"Nested Git repository (staged as a gitlink): %@" = "Nested Git repository (staged as a gitlink): %@";
+"There are no staged files. Amending will stage all tracked changes. Include untracked files too?" = "There are no staged files. Amending will stage all tracked changes. Include untracked files too?";
+"The destination overlaps the open repository. Close it first or choose another destination." = "The destination overlaps the open repository. Close it first or choose another destination.";

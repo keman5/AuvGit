@@ -36,7 +36,7 @@ struct StructuredHistoryView: View {
             TableColumn(sessionText("Date")) { row in Text(row.date, format: .dateTime.year().month().day().locale(L10n.locale)) }.width(105)
             TableColumn(sessionText("Commit")) { row in Text(String(row.hash.prefix(10))).font(.system(.caption, design: .monospaced)) }.width(90)
             TableColumn(sessionText("Code")) { row in Text(row.code).font(.system(size: 12, design: .monospaced)) }
-        }.contextMenu(forSelectionType: Int.self) { ids in if let row = ids.first { Button(sessionText("Open commit")) { open(lines.first { $0.id == row }?.hash) } } } primaryAction: { ids in if let row = ids.first { open(lines.first { $0.id == row }?.hash) } }
+        }.contextMenu(forSelectionType: Int.self) { ids in if let row = HistoryContextTarget.resolve(selected: ids, primary: selection) { Button(sessionText("Open commit")) { open(lines.first { $0.id == row }?.hash) } } } primaryAction: { ids in if let row = HistoryContextTarget.resolve(selected: ids, primary: selection) { open(lines.first { $0.id == row }?.hash) } }
     }
     private var reflogTable: some View {
         Table(entries, selection: ListSelectionState.binding($rangeSelection, primary: $selection, orderedIDs: entries.map(\.id))) {
@@ -45,11 +45,11 @@ struct StructuredHistoryView: View {
             TableColumn(sessionText("Date")) { row in Text(row.date, format: .dateTime.year().month().day().hour().minute().second().locale(L10n.locale)) }.width(150)
             TableColumn(sessionText("Commit")) { row in Text(String(row.hash.prefix(10))).font(.system(.caption, design: .monospaced)) }.width(90)
             TableColumn(sessionText("Action"), value: \.action)
-        }.contextMenu(forSelectionType: Int.self) { ids in if let row = ids.first { Button(sessionText("Open commit")) { open(entries.first { $0.id == row }?.hash) } } } primaryAction: { ids in if let row = ids.first { open(entries.first { $0.id == row }?.hash) } }
+        }.contextMenu(forSelectionType: Int.self) { ids in if let row = HistoryContextTarget.resolve(selected: ids, primary: selection) { Button(sessionText("Open commit")) { open(entries.first { $0.id == row }?.hash) } } } primaryAction: { ids in if let row = HistoryContextTarget.resolve(selected: ids, primary: selection) { open(entries.first { $0.id == row }?.hash) } }
     }
     private var selectedHash: String? { blamePath != nil ? lines.first { $0.id == selection }?.hash : entries.first { $0.id == selection }?.hash }
     private func load() async {
-        let token = UUID(); request = token; loading = true; error = ""; selection = nil; lines = []; entries = []
+        let token = UUID(); request = token; loading = true; error = ""; selection = nil; rangeSelection = .init(); lines = []; entries = []
         do { if let blamePath { let result = try await repository.blameLines(path: blamePath, revision: revision); if request == token, !Task.isCancelled { lines = result } } else { let result = try await repository.reflogEntries(); if request == token, !Task.isCancelled { entries = result } } }
         catch is CancellationError {} catch { if request == token { self.error = OperationFailure.message(error, repository: repository.url) } }
         if request == token { loading = false }

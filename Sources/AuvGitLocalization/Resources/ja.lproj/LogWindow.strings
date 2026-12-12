@@ -14,3 +14,6 @@
 "This operation changes the repository. Review the selected commit before continuing." = "この操作はリポジトリを変更します。実行前に選択したコミットを確認してください。";
 
 "Recyclable commits" = "復元可能なコミット";
+"Selected commit was not found in the loaded history." = "選択したコミットが読み込まれた履歴に見つかりませんでした。";
+"Open the main window to use this commit message." = "このコミットメッセージを使うにはメインウィンドウを開いてください。";
+"Switch to the new branch after creation" = "作成後に新しいブランチへ切り替える";

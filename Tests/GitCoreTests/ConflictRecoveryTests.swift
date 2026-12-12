@@ -57,21 +57,28 @@ final class ConflictRecoveryTests: XCTestCase {
         XCTAssertTrue(status.isEmpty)
     }
 
-    func testDiscardRejectsActiveOperationBeforeChangingAnyPath() async throws {
+    func testDiscardDuringActiveOperationRejectsConflictButDiscardsOrdinary() async throws {
         let repo = try await fixture(), root = repo.url
         defer { try? FileManager.default.removeItem(at: root) }
-        try "worktree\n".write(to: root.appendingPathComponent("normal"), atomically: true, encoding: .utf8)
-        try "new".write(to: root.appendingPathComponent("new"), atomically: true, encoding: .utf8)
         let head = try await repo.workflowRevision("HEAD"), before = try await repo.workflowRead(["ls-files", "-u"])
         for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"] {
+            try "worktree\n".write(to: root.appendingPathComponent("normal"), atomically: true, encoding: .utf8)
+            try "new".write(to: root.appendingPathComponent("new"), atomically: true, encoding: .utf8)
             let path = try await repo.workflowRead(["rev-parse", "--git-path", marker]).trimmingCharacters(in: .newlines)
             let url = path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path)
             try head.write(to: url, atomically: true, encoding: .utf8)
-            do { try await repo.discardWorkspace(paths: ["conflict", "normal", "new"]); XCTFail("Active \(marker) accepted") } catch { }
+            do {
+                try await repo.discardWorkspace(paths: ["conflict", "normal", "new"])
+                XCTFail("Active \(marker) conflict discard accepted")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("Completed"), error.localizedDescription)
+            }
             let after = try await repo.workflowRead(["ls-files", "-u"])
-            XCTAssertEqual(after, before)
-            XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("normal"), encoding: .utf8), "worktree\n")
-            XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("new").path))
+            XCTAssertEqual(after, before, "conflict index untouched during \(marker)")
+            XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("normal"), encoding: .utf8), "base\n",
+                           "ordinary file discarded during \(marker)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("new").path),
+                           "untracked file discarded during \(marker)")
             try FileManager.default.removeItem(at: url)
         }
     }

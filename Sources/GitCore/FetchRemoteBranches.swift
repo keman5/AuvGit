@@ -10,7 +10,7 @@ public extension GitRepository {
             _ = try await GitProcess.run(at: url, arguments: authentication.arguments + [
                 "fetch", "--atomic", "--progress", GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune",
                 "--no-tags", "--no-recurse-submodules", "--refmap=", "--", remote, refspec
-            ], environmentOverrides: authentication.environment)
+            ], environmentOverrides: authentication.environment, outputLimitPolicy: .truncateTail)
             // Persist only after a successful fetch so later ordinary fetches include new branches.
             _ = try await workflowRead(["config", "--local", "--replace-all", "remote." + remote + ".fetch", refspec])
             return try await fetchOutcome(before: before, remote: remote, authentication: authentication)
@@ -57,7 +57,8 @@ public extension GitRepository {
     private func runRemoteBranchCommand(remote: String, arguments: [String], credential: NetworkCredential?) async throws -> GitOutput {
         try await withRemoteBranchAuthentication(remote: remote, credential: credential) { authentication in
             try await GitProcess.run(at: url, arguments: authentication.arguments + arguments,
-                                     environmentOverrides: authentication.environment)
+                                     environmentOverrides: authentication.environment,
+                                     outputLimitPolicy: arguments.first == "fetch" ? .truncateTail : .fail)
         }
     }
 

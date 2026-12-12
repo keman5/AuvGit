@@ -24,6 +24,11 @@ final class WorkspaceCommitTests: XCTestCase {
         store.repository = repo; store.repositoryURL = repo.url
         store.files = try await repo.status(); store.commitMessage = "Amend workspace"; store.amend = true
         store.commit(); try await waitForCommit(store)
+        // Amending with nothing staged and untracked files present asks first
+        // instead of silently sweeping the whole workspace into the amend.
+        let request = try XCTUnwrap(store.workspaceCommitRequest)
+        XCTAssertTrue(request.amending)
+        store.confirmWorkspaceCommit(request, includeUntracked: true); try await waitForCommit(store)
         XCTAssertNil(store.workspaceCommitRequest)
         let content = try await repo.workflowRead(["show", "HEAD:tracked.txt"])
         let tree = try await repo.workflowRead(["ls-tree", "-r", "--name-only", "HEAD"])

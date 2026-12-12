@@ -50,6 +50,53 @@ final class MainWindowSwitchPerformanceTests: XCTestCase {
         return packed
     }
 
+    /// The filename cell must carry the expected name, fit it without
+    /// truncation, and actually draw contrasting glyphs. Vision OCR on the
+    /// full-width selected row (white 12pt text on the accent background,
+    /// status badge pill beside it) reliably reads only the badge, so OCR
+    /// alone cannot distinguish a rendering bug from an OCR miss; the
+    /// label, its geometry, and label-rect pixels can. The timed switches
+    /// still compare the whole row against this validated reference.
+    private func assertFilenameRendered(in table: NSTableView, expected: String, tree: Bool) throws {
+        let columnID = tree ? "treeName" : "filename"
+        let index = try XCTUnwrap(table.tableColumns.firstIndex { $0.identifier.rawValue == columnID })
+        let column = table.tableColumns[index]
+        XCTAssertFalse(column.isHidden, "Filename column must not be hidden")
+        let cell = try XCTUnwrap(table.view(atColumn: index, row: 0, makeIfNecessary: true))
+        let label: NSTextField
+        if let cell = cell as? WorkspaceNativeFilesTable.Cell { label = cell.label }
+        else if let cell = cell as? WorkspaceTreeTable.Cell { label = cell.label }
+        else { XCTFail("Unexpected filename cell type \(type(of: cell))"); return }
+        print("MAIN_WINDOW_FILENAME expected=\(expected) label=\(label.stringValue) columnWidth=\(column.width) labelFrame=\(label.frame) selectedRows=\(table.selectedRowIndexes) tableWidth=\(table.frame.width) clipOrigin=\(table.enclosingScrollView?.contentView.bounds.origin ?? .zero) textColor=\(String(describing: label.textColor))")
+        XCTAssertEqual(label.stringValue, expected)
+        XCTAssertFalse(label.isHiddenOrHasHiddenAncestor)
+        let textWidth = ceil(try XCTUnwrap(label.cell).cellSize.width)
+        XCTAssertGreaterThanOrEqual(label.frame.width + 0.01, textWidth, "Filename must render without truncation")
+        // Glyph pixels inside the label rect must contrast with its
+        // background corner (white-on-accent when selected, dark-on-light
+        // otherwise); white-on-white or an undrawn label yields ~none.
+        var rect = label.convert(label.bounds, to: table)
+        rect.size.width = min(rect.width, textWidth + 8)
+        let bitmap = try XCTUnwrap(table.bitmapImageRepForCachingDisplay(in: rect))
+        table.cacheDisplay(in: rect, to: bitmap)
+        let image = try XCTUnwrap(bitmap.cgImage)
+        let raw = try XCTUnwrap(image.dataProvider?.data as Data?)
+        let channels = max(1, image.bitsPerPixel / 8)
+        func channel(_ offset: Int, _ component: Int) -> Int { Int(raw[offset + component]) }
+        var contrasting = 0
+        for y in 0..<image.height {
+            for x in 0..<image.width {
+                let offset = y * image.bytesPerRow + x * channels
+                guard offset + 2 < raw.count else { continue }
+                if abs(channel(offset, 0) - channel(0, 0)) > 40
+                    || abs(channel(offset, 1) - channel(0, 1)) > 40
+                    || abs(channel(offset, 2) - channel(0, 2)) > 40 { contrasting += 1 }
+            }
+        }
+        print("MAIN_WINDOW_FILENAME_PIXELS expected=\(expected) contrasting=\(contrasting) image=\(image.width)x\(image.height)")
+        XCTAssertGreaterThan(contrasting, 20, "Filename glyphs must be drawn with contrasting pixels")
+    }
+
     private func recognizedText(_ image: CGImage) throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -239,9 +286,13 @@ final class MainWindowSwitchPerformanceTests: XCTestCase {
             let fileText = try recognizedText(images.files), historyText = try recognizedText(images.history), branchText = try recognizedText(images.branches)
             print("MAIN_WINDOW_REFERENCE repo=\(repo.lastPathComponent) files=\(fileText) history=\(historyText) branches=\(branchText)")
             if !emptySource || repo != repositories[0] {
-                XCTAssertTrue(fileText.contains(repo.lastPathComponent + "-file00000"))
+                // OCR of the selected list row reads only the status badge;
+                // validate the filename through its cell and pixels instead
+                // (fileText stays in the log above for diagnosis).
+                let fileTable = try XCTUnwrap(tables(in: host).first { $0.numberOfRows == 6_001 })
+                try assertFilenameRendered(in: fileTable, expected: repo.lastPathComponent + "-file00000", tree: tree)
                 if !tree {
-                    let table = try XCTUnwrap(tables(in: host).first { $0.numberOfRows == 6_001 })
+                    let table = fileTable
                     let index = try XCTUnwrap(table.tableColumns.firstIndex { $0.identifier.rawValue == "status" })
                     let cell = try XCTUnwrap(table.view(atColumn: index, row: 0, makeIfNecessary: true) as? WorkspaceNativeFilesTable.Cell)
                     XCTAssertEqual(cell.label.stringValue, productionBootstrap ? "Modified" : "Untracked")

@@ -349,7 +349,52 @@ extension GitRepository {
 
 extension GitRepository {
     public func resolveConflict(path: String, side: ConflictDraft.Side) async throws {
-        let snapshot = try await fileComparison(path: path)
+        try await resolveConflict(path: path, side: side, snapshot: try await fileComparison(path: path))
+    }
+
+    /// Batch resolution preflights every file (still conflicted, chosen side
+    /// restorable, both-sides text available) before mutating any of them,
+    /// then reports completed/failed files instead of stopping silently
+    /// halfway through the batch.
+    public func resolveConflicts(paths: [String], side: ConflictDraft.Side) async throws {
+        var snapshots: [(String, FileComparisonSnapshot)] = []
+        for path in Set(paths).sorted() {
+            let snapshot = try await fileComparison(path: path)
+            guard snapshot.isConflict else {
+                throw GitError("The file or conflict changed. Reload before continuing: " + path)
+            }
+            switch side {
+            case .ours, .theirs:
+                let source = side == .ours ? snapshot.ours : snapshot.theirs
+                if let source, source.exists {
+                    guard source.data != nil, source.gitMode?.hasPrefix("100") == true else {
+                        throw GitError("Only a regular file revision can be restored: " + path)
+                    }
+                }
+            case .oursThenTheirs, .theirsThenOurs:
+                if snapshot.ours?.exists == true, snapshot.theirs?.exists == true {
+                    guard snapshot.ours?.text != nil, snapshot.theirs?.text != nil else {
+                        throw GitError("Binary files are read-only: " + path)
+                    }
+                }
+            case .base:
+                guard snapshot.base != nil else { throw GitError("No file loaded: " + path) }
+            }
+            snapshots.append((path, snapshot))
+        }
+        var completed: [String] = []
+        var failures: [(String, Error)] = []
+        for (path, snapshot) in snapshots {
+            do { try await resolveConflict(path: path, side: side, snapshot: snapshot); completed.append(path) }
+            catch { failures.append((path, error)) }
+        }
+        guard failures.isEmpty else {
+            let failed = failures.map { "\($0.0) (\($0.1.localizedDescription))" }.joined(separator: ", ")
+            throw GitError("Conflict resolution partially completed. Completed \(completed.count): \(completed.joined(separator: ", ")). Failed \(failures.count): \(failed)")
+        }
+    }
+
+    private func resolveConflict(path: String, side: ConflictDraft.Side, snapshot: FileComparisonSnapshot) async throws {
         guard snapshot.isConflict else { throw GitError("The file or conflict changed. Reload before continuing.") }
         switch side {
         case .ours, .theirs:
@@ -425,11 +470,21 @@ extension GitRepository {
         let file = try comparisonURL(path)
         guard !current.worktree.exists || current.worktree.data != nil, source.exists, let data = source.data, source.gitMode?.hasPrefix("100") == true else { throw GitError("Only a regular file revision can be restored.") }
         if resolve, let text = source.text, ConflictDraft.hasConflictMarkers(in: text) { throw GitError("Remove the conflict markers before marking this file resolved.") }
-        let mode = source.gitMode == "100755" ? 0o755 : 0o644
+        // Keep the existing file's permissions/xattrs (only the executable
+        // bits follow the restored revision) instead of resetting to
+        // 644/755 through the atomic replace.
+        let existing = try? FileManager.default.attributesOfItem(atPath: file.path)
+        let extended = existing == nil ? [] : FileAttributePreservation.extendedAttributes(of: file)
+        let executable = source.gitMode == "100755"
+        var mode = executable ? 0o755 : 0o644
+        if let permissions = (existing?[.posixPermissions] as? NSNumber)?.intValue {
+            mode = executable ? permissions | 0o111 : permissions & ~0o111
+        }
         try data.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        FileAttributePreservation.restoreExtendedAttributes(extended, to: file)
         var restored = decodeComparisonContent(data)
-        restored.gitMode = mode == 0o755 ? "100755" : "100644"
+        restored.gitMode = executable ? "100755" : "100644"
         return try await finishComparedWorktreeWrite(restored, path: path, resolve: resolve)
     }
     @discardableResult

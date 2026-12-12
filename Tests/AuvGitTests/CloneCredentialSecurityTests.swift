@@ -17,7 +17,7 @@ final class CloneCredentialSecurityTests: XCTestCase {
         try Data("fixture".utf8).write(to: key)
         let executable = directory.appendingPathComponent("git-fixture")
         let captured = directory.appendingPathComponent("ssh-command")
-        try Data("#!/bin/sh\nprintf '%s' \"$GIT_SSH_COMMAND\" > '\(captured.path)'\n\"$SSH_ASKPASS\" >&2\nexit 1\n".utf8).write(to: executable)
+        try Data("#!/bin/sh\nprintf '%s\\n' \"$GIT_SSH_COMMAND\" > '\(captured.path)'\nlauncher=$(printf '%s' \"$GIT_SSH_COMMAND\" | tr -d \"'\")\ncat \"$launcher\" >> '\(captured.path)' 2>/dev/null\n[ -n \"$SSH_ASKPASS\" ] && \"$SSH_ASKPASS\" >&2\nexit 1\n".utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         defaults.set(executable.path, forKey: setting)
         func leases() throws -> Set<String> {

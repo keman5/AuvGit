@@ -43,16 +43,19 @@ final class LogWindowSelectionFocusTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
         } while !NSApp.isActive && ContinuousClock.now < deadline
         _ = try XCTUnwrap(NSApp.isActive ? NSApp : nil, "Focus checks require an active AppKit host")
-        func graph(in view: NSView) -> CommitGraphView? {
-            if let graph = view as? CommitGraphView { return graph }
-            for child in view.subviews { if let graph = graph(in: child) { return graph } }
+        // Expanded history rows are native CompactHistoryCells (the graph is
+        // drawn inside the cell); find the requested commit's cell and walk
+        // up to its table.
+        func cell(in view: NSView) -> CompactHistoryCell? {
+            if let cell = view as? CompactHistoryCell, cell.displayedCommitHash == hash { return cell }
+            for child in view.subviews { if let cell = cell(in: child) { return cell } }
             return nil
         }
         var target: NSTableView?
         for _ in 0..<100 {
             window.contentView?.layoutSubtreeIfNeeded()
-            if let graph = window.contentView.flatMap({ graph(in: $0) }), graph.nativeSelected {
-                var parent = graph.superview
+            if let cell = window.contentView.flatMap({ cell(in: $0) }) {
+                var parent = cell.superview
                 while let view = parent, !(view is NSTableView) { parent = view.superview }
                 target = parent as? NSTableView
                 if window.firstResponder === target { break }

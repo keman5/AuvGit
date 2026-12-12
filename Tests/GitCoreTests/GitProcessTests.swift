@@ -170,7 +170,7 @@ final class GitProcessTests: XCTestCase {
         try Data("#!/bin/sh\nprintf '%s\\n' 'fixture diagnostic token=fixture-private-value' >&2\n".utf8).write(to: hook)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
         let push = try await repository.runNetwork(.push, progress: { _ in })
-        XCTAssertTrue(push.output.contains("fixture diagnostic [redacted]"))
+        XCTAssertTrue(push.output.contains("fixture diagnostic token=[redacted]"))
         XCTAssertFalse(push.output.contains("fixture-private-value"))
         let updated = try await GitProcess.run(at: remote, arguments: ["--git-dir=" + remote.path, "show-ref", "refs/heads/main"])
         XCTAssertTrue(updated.text.contains("refs/heads/main"))

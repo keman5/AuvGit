@@ -61,6 +61,22 @@ struct HistoryBranchScope {
     static func preservingStashes(in refs: Set<String>, forBranch branch: String) -> Set<String> {
         refs.filter { $0 == allStashes || $0.hasPrefix("$stash:") }.union([branch])
     }
+    /// Widens a checked scope so a requested branch is visible, without
+    /// dropping the user's other checked references.
+    static func widened(_ refs: Set<String>, forBranch branch: String) -> Set<String> {
+        refs.union([branch])
+    }
+    /// A deep selection survives a refresh only while it still belongs to
+    /// the checked scope; a stale selection from another scope is cleared.
+    static func selectionIsInScope(selected: String, containingRefs: [String], checkedRefs: Set<String>,
+                                   currentBranchRef: String?, checkedStashHashes: [String],
+                                   recyclableHashes: [String] = []) -> Bool {
+        if checkedStashHashes.contains(selected) { return true }
+        if checkedRefs.contains(recyclable), recyclableHashes.contains(selected) { return true }
+        var scope = checkedRefs
+        if scope.contains("HEAD"), let currentBranchRef { scope.insert(currentBranchRef) }
+        return !scope.intersection(containingRefs).isEmpty
+    }
     static func presentationReference(requested: String?, previous: String?, availableBranches: Set<String>) -> String {
         if let requested { return requested }
         if let previous, previous == "HEAD" || availableBranches.contains(previous) { return previous }

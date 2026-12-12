@@ -6,11 +6,12 @@ public struct HistoryReferenceState: Equatable, Sendable {
     let shallowBoundary: String
     let upstream: String?
     let recyclableCommits: [String]?
+    let grafts: String
 
     public var head: String? {
         refs.split(separator: "\n").first { $0.hasSuffix(" HEAD") }?.split(separator: " ").first.map(String.init)
     }
-    var identity: String { symbolicHead + refs + "\0" + shallowBoundary + "\0" + (upstream ?? "") }
+    var identity: String { symbolicHead + refs + "\0" + shallowBoundary + "\0" + (upstream ?? "") + "\0" + grafts }
 }
 
 public actor GitRepository {
@@ -24,23 +25,34 @@ public actor GitRepository {
     private var publicationCache: (identity: String, hashes: Set<String>)?
     private var remoteOnlyCache: (identity: String, hashes: Set<String>)?
     private var shallowFile: URL?
+    private var graftsFile: URL?
+    private var unionHistoryCache: (key: String, ordered: [String])?
+    /// Guards the fixed rebase-tools directory against actor-reentrant calls.
+    var rebaseInFlight = false
     private(set) var fileHistoryTraversalCount = 0
     private(set) var publicationTraversalCount = 0
+    private(set) var unionTraversalCount = 0
 
     /// References, detached HEAD and shallow boundaries determine reachability.
     /// Recyclable history also depends on commits retained only by reflogs.
     public func historyReferenceState(includeRecyclable: Bool = false) async throws -> HistoryReferenceState {
         async let upstream = upstreamCommit()
         let (head, refs) = try await historyReferences()
-        if shallowFile == nil {
-            let path = try await run(["rev-parse", "--git-path", "shallow"]).text.trimmingCharacters(in: .newlines)
-            shallowFile = URL(fileURLWithPath: path, relativeTo: url.appendingPathComponent("", isDirectory: true)).standardizedFileURL
+        // Strip only the record terminator; a path may itself end in a newline.
+        func gitPath(_ name: String) async throws -> URL {
+            let output = try await run(["rev-parse", "--git-path", name]).text
+            let path = output.hasSuffix("\n") ? String(output.dropLast()) : output
+            return URL(fileURLWithPath: path, relativeTo: url.appendingPathComponent("", isDirectory: true)).standardizedFileURL
         }
+        if shallowFile == nil { shallowFile = try await gitPath("shallow") }
+        if graftsFile == nil { graftsFile = try await gitPath("info/grafts") }
         let shallow = shallowFile.flatMap { try? Data(contentsOf: $0) } ?? Data()
+        let grafts = graftsFile.flatMap { try? Data(contentsOf: $0) } ?? Data()
         let recyclable = includeRecyclable ? try await recyclableCommitHashes().sorted() : nil
         return try await HistoryReferenceState(symbolicHead: head, refs: refs,
                                                shallowBoundary: String(decoding: shallow, as: UTF8.self),
-                                               upstream: upstream, recyclableCommits: recyclable)
+                                               upstream: upstream, recyclableCommits: recyclable,
+                                               grafts: String(decoding: grafts, as: UTF8.self))
     }
 
     func historyReferences() async throws -> (head: String, refs: String) {
@@ -51,7 +63,8 @@ public actor GitRepository {
     public init(url: URL) { self.url = url.standardizedFileURL }
     public static func open(_ url: URL) async throws -> GitRepository {
         let result = try await GitProcess.run(at: url, arguments: ["rev-parse", "--show-toplevel"])
-        return GitRepository(url: URL(fileURLWithPath: result.text.trimmingCharacters(in: .newlines)))
+        let path = result.text.hasSuffix("\n") ? String(result.text.dropLast()) : result.text
+        return GitRepository(url: URL(fileURLWithPath: path))
     }
     private func run(_ args: [String], allowedCodes: Set<Int32> = [0]) async throws -> GitOutput { try await GitProcess.run(at: url, arguments: args, allowedCodes: allowedCodes) }
     private func fields(_ data: Data) -> [String] { data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) } }
@@ -78,17 +91,33 @@ public actor GitRepository {
     }
     public func branches() async throws -> [GitBranch] {
         let output = try await run(["for-each-ref", "--format=%(HEAD)%00%(refname)%00%(symref)%00%(upstream:short)%00%(worktreepath)%00%(upstream:track)", "refs/heads", "refs/remotes"])
-        return output.text.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 6, parts[2].isEmpty else { return nil }
-            let remote = parts[1].hasPrefix("refs/remotes/")
-            let upstream = remote || parts[3].isEmpty ? nil : parts[3]
-            let inSync = upstream != nil && parts[5].isEmpty
-            return GitBranch(name: String(parts[1].dropFirst(remote ? 13 : 11)), isCurrent: parts[0] == "*", isRemote: remote,
-                             upstream: upstream, worktreePath: parts[4].isEmpty ? nil : parts[4],
-                             ahead: inSync ? 0 : Self.trackingCount(parts[5], direction: "ahead"),
-                             behind: inSync ? 0 : Self.trackingCount(parts[5], direction: "behind"))
+        // Parse the NUL token stream, not lines: a worktree path may contain
+        // newlines. Records are newline-terminated, so each track field (which
+        // never contains a newline) carries the next record's HEAD marker.
+        let tokens = fields(output.data)
+        var result: [GitBranch] = []
+        var head = tokens.first ?? ""
+        var index = 1
+        while index + 4 < tokens.count {
+            let refname = tokens[index], symref = tokens[index + 1], upstreamShort = tokens[index + 2]
+            let worktree = tokens[index + 3], trackAndNext = tokens[index + 4]
+            index += 5
+            let currentHead = head
+            let track: String
+            if let newline = trackAndNext.lastIndex(of: "\n") {
+                track = String(trackAndNext[..<newline])
+                head = String(trackAndNext[trackAndNext.index(after: newline)...])
+            } else { track = trackAndNext; head = "" }
+            guard symref.isEmpty, refname.hasPrefix("refs/heads/") || refname.hasPrefix("refs/remotes/") else { continue }
+            let remote = refname.hasPrefix("refs/remotes/")
+            let upstream = remote || upstreamShort.isEmpty ? nil : upstreamShort
+            let inSync = upstream != nil && track.isEmpty
+            result.append(GitBranch(name: String(refname.dropFirst(remote ? 13 : 11)), isCurrent: currentHead == "*", isRemote: remote,
+                             upstream: upstream, worktreePath: worktree.isEmpty ? nil : worktree,
+                             ahead: inSync ? 0 : Self.trackingCount(track, direction: "ahead"),
+                             behind: inSync ? 0 : Self.trackingCount(track, direction: "behind")))
         }
+        return result
     }
     public func currentBranch() async throws -> String {
         let symbolic = try await run(["symbolic-ref", "--quiet", "--short", "HEAD"], allowedCodes: [0, 1])
@@ -101,6 +130,8 @@ public actor GitRepository {
         return upstream.text.trimmingCharacters(in: .newlines)
     }
 
+    /// At most `limit` hashes in rev-list order; callers must not treat a
+    /// full-size result as the complete unpushed set.
     public func localUnpushedCommitHashes(limit: Int) async throws -> Set<String>? {
         guard let upstream = try await upstreamCommit() else { return nil }
         guard limit > 0 else { return [] }
@@ -121,13 +152,22 @@ public actor GitRepository {
         async let unpublished = run(["rev-list", "--branches"] + head + ["--not", "--remotes", "--"])
         var hashes: Set<String> = []
         if let head = state.head, let upstream = state.upstream, head != upstream {
-            let outgoing = try await run(["rev-list", upstream + ".." + head, "--"])
-            hashes.formUnion(outgoing.text.split(separator: "\n").map(String.init))
+            // A local-branch upstream is not a publication boundary; the
+            // --not --remotes walk above already covers unpublished commits.
+            let symbolic = try await run(["rev-parse", "--symbolic-full-name", "@{upstream}"], allowedCodes: [0, 128]).text
+                .trimmingCharacters(in: .newlines)
+            if !symbolic.hasPrefix("refs/heads/") {
+                let outgoing = try await run(["rev-list", upstream + ".." + head, "--"])
+                hashes.formUnion(outgoing.text.split(separator: "\n").map(String.init))
+            }
         }
         try await hashes.formUnion(unpublished.text.split(separator: "\n").map(String.init))
         try Task.checkCancellation()
         publicationTraversalCount += 1
-        publicationCache = (identity, hashes)
+        // Do not poison the cache if refs moved while the live walks ran.
+        if try await historyReferenceState().identity == identity {
+            publicationCache = (identity, hashes)
+        }
         return hashes.intersection(commits.map(\.hash))
     }
 
@@ -137,10 +177,14 @@ public actor GitRepository {
         let identity = references.identity
         if let cached = remoteOnlyCache, cached.identity == identity { return cached.hashes }
         let head = references.head.map { [$0] } ?? []
-        let output = try await run(["rev-list", "--remotes", "--not", "--branches"] + head + ["--"])
+        // Commits retained by a local tag or the stash are not remote-only.
+        let stash = references.refs.contains(" refs/stash\n") || references.refs.hasSuffix(" refs/stash") ? ["^refs/stash"] : []
+        let output = try await run(["rev-list", "--remotes"] + stash + ["--not", "--branches", "--tags"] + head + ["--"])
         try Task.checkCancellation()
         let hashes = Set(output.text.split(separator: "\n").map(String.init))
-        remoteOnlyCache = (identity, hashes)
+        if try await historyReferenceState().identity == identity {
+            remoteOnlyCache = (identity, hashes)
+        }
         return hashes
     }
 
@@ -170,6 +214,12 @@ public actor GitRepository {
     }
 
     public func log(limit: Int = 200, skip: Int = 0, search: String = "", path: String? = nil, ref: String? = nil, author: String = "", firstParent: Bool = false, refs: [String]? = nil, stashHashes: [String] = [], includeRecyclable: Bool = false, incomingOnly: Bool = false, capturedReferences: HistoryReferenceState? = nil) async throws -> [GitCommit] {
+        // Ambiguous combinations used to silently drop one side of the query.
+        guard ref == nil || refs == nil else { throw GitError("Pass either a single ref or a ref set, not both") }
+        guard !incomingOnly || (stashHashes.isEmpty && !includeRecyclable) else {
+            throw GitError("Incoming-only history cannot include stash or recyclable commits")
+        }
+        guard path != nil || !search.contains("\n") else { throw GitError("History search must be a single line") }
         let recyclable: [String]?
         if includeRecyclable && !incomingOnly {
             if let captured = capturedReferences?.recyclableCommits { recyclable = captured }
@@ -181,7 +231,8 @@ public actor GitRepository {
             return search.isEmpty && author.isEmpty ? rows : try await projectedHistory(rows)
         }
         try validatePath(path)
-        var identity = try await historyReferenceState().identity
+        let baseIdentity = try await historyReferenceState().identity
+        var identity = baseIdentity
         // Reflog selectors and the recyclable scope may change while every
         // ordinary ref returns to its previous hash. Resolve those dependencies.
         for revision in (refs ?? []) + (ref.map { [$0] } ?? []) where revision.contains("@{") {
@@ -193,9 +244,12 @@ public actor GitRepository {
         }
         // Encode fields to keep paths and revision names unambiguous. Filters and
         // pagination do not change rename traversal, so share the complete result.
-        let key = String(decoding: try JSONEncoder().encode([path, ref ?? "", String(firstParent), String(includeRecyclable), String(incomingOnly)]
+        // The identity is part of the key so a reentrant call that finishes
+        // late can never serve its rows under another call's ref state.
+        let key = String(decoding: try JSONEncoder().encode([identity, path, ref ?? "", String(firstParent), String(includeRecyclable), String(incomingOnly)]
             + (refs.map { ["refs"] + $0.sorted() } ?? ["default"]) + ["stashes"] + stashHashes.sorted()), as: UTF8.self)
         let rows: [GitCommit]
+        var cacheable = true
         if let cached = fileHistoryCache[key] {
             rows = cached
         } else {
@@ -203,24 +257,35 @@ public actor GitRepository {
                 firstParent: firstParent, refs: refs, stashHashes: stashHashes, recyclable: recyclable, incomingOnly: incomingOnly)
             try Task.checkCancellation()
             fileHistoryTraversalCount += 1
-            fileHistoryCache[key] = rows
-            fileHistoryCosts[key] = rows.reduce(0) { $0 + $1.body.utf8.count + $1.subject.utf8.count + 512 }
+            cacheable = try await historyReferenceState().identity == baseIdentity
+            if cacheable {
+                if fileHistoryIdentity != identity {
+                    fileHistoryCache = [:]; fileHistoryCosts = [:]; fileHistoryOrder = []; fileHistoryIdentity = identity
+                }
+                fileHistoryCache[key] = rows
+                fileHistoryCosts[key] = rows.reduce(0) { $0 + $1.body.utf8.count + $1.subject.utf8.count + 512 }
+            }
         }
-        fileHistoryOrder.removeAll { $0 == key }; fileHistoryOrder.append(key)
-        // Long commit messages must not turn a file-history cache into unbounded memory.
-        while fileHistoryOrder.count > 8 || fileHistoryCosts.values.reduce(0, +) > 32 * 1024 * 1024 {
-            guard !fileHistoryOrder.isEmpty else { break }
-            let oldest = fileHistoryOrder.removeFirst()
-            fileHistoryCache.removeValue(forKey: oldest); fileHistoryCosts.removeValue(forKey: oldest)
+        if cacheable {
+            fileHistoryOrder.removeAll { $0 == key }; fileHistoryOrder.append(key)
+            // Long commit messages must not turn a file-history cache into
+            // unbounded memory, but a single oversized entry the user is
+            // actively paging is kept rather than evicted on insertion.
+            while fileHistoryOrder.count > 8 || fileHistoryCosts.values.reduce(0, +) > 32 * 1024 * 1024 {
+                guard fileHistoryOrder.count > 1 else { break }
+                let oldest = fileHistoryOrder.removeFirst()
+                fileHistoryCache.removeValue(forKey: oldest); fileHistoryCosts.removeValue(forKey: oldest)
+            }
         }
         let matching = rows.lazy.filter { (search.isEmpty || $0.body.range(of: search, options: .caseInsensitive) != nil)
-            && (author.isEmpty || $0.author.range(of: author, options: .caseInsensitive) != nil) }
+            && (author.isEmpty || $0.author.range(of: author, options: .caseInsensitive) != nil
+                || $0.authorEmail.range(of: author, options: .caseInsensitive) != nil) }
         return try await projectedHistory(Array(matching.dropFirst(max(0, skip)).prefix(max(0, limit))))
     }
     private func readLog(limit: Int, skip: Int, search: String, path: String?, ref: String?, author: String,
                          firstParent: Bool, refs: [String]?, stashHashes: [String], recyclable: [String]?, incomingOnly: Bool) async throws -> [GitCommit] {
         if let refs, refs.isEmpty, stashHashes.isEmpty, recyclable == nil { return [] }
-        var args = ["log", "--topo-order", "--decorate=full", "-z", "--format=%H%x00%P%x00%an%x00%at%x00%s%x00%B%x00%D%x00%ae%x00%cn%x00%ce%x00%ct"]
+        var args = ["-c", "log.showSignature=false", "log", "--topo-order", "--decorate=full", "-z", "--format=%H%x00%P%x00%aN%x00%at%x00%s%x00%B%x00%D%x00%aE%x00%cN%x00%cE%x00%ct"]
         if firstParent { args.append("--first-parent") }
         if path == nil { args += ["--max-count=\(max(0,limit))", "--skip=\(max(0,skip))"] }
         if path == nil && !author.isEmpty { args += ["--fixed-strings", "--regexp-ignore-case", "--author=" + author] }
@@ -229,6 +294,7 @@ public actor GitRepository {
         if refs == ["HEAD"], head.code != 0, stashHashes.isEmpty, recyclable == nil { return [] }
         if ref == "HEAD", refs == nil, head.code != 0, stashHashes.isEmpty, recyclable == nil { return [] }
         var revisionInput: URL?
+        var stashSet = Set<String>()
         defer { if let revisionInput { try? FileManager.default.removeItem(at: revisionInput) } }
         if incomingOnly {
             if let refs { for value in Set(refs).sorted() { args.append(try await validatedCommit(value)) } }
@@ -239,7 +305,10 @@ public actor GitRepository {
             // Enumerate normal history independently so stash index/untracked parents
             // do not enter the log, and first-parent applies only to branch commits.
             var selected = Set(recyclable ?? [])
-            for hash in Set(stashHashes) { selected.insert(try await validatedCommit(hash)) }
+            for hash in Set(stashHashes) {
+                let resolved = try await validatedCommit(hash)
+                selected.insert(resolved); stashSet.insert(resolved)
+            }
             let normalRefs = refs ?? (ref.map { [$0] } ?? [])
             var revisions: [String] = []
             for value in Set(normalRefs).sorted() {
@@ -250,20 +319,46 @@ public actor GitRepository {
                 revisions += ["--exclude=refs/stash", "--all"]
                 if head.code == 0 { revisions.append("HEAD") }
             }
-            if !revisions.isEmpty {
-                let traversal = ["rev-list"] + (firstParent ? ["--first-parent"] : []) + revisions + ["--"]
-                selected.formUnion(try await run(traversal).text.split(separator: "\n").map(String.init))
+            // Cache the ordered union so paging does not retraverse the whole
+            // history; the key pins every input that can change the order.
+            let identity = try await historyReferenceState().identity
+            let cacheKey = ([identity, String(firstParent)] + revisions + ["selected"] + selected.sorted()).joined(separator: "\0")
+            let ordered: [String]
+            if let cached = unionHistoryCache, cached.key == cacheKey {
+                ordered = cached.ordered
+            } else {
+                // Stream both traversals to disk so large histories are not
+                // bounded by the 32 MB in-memory output limit.
+                func streamedHashes(_ arguments: [String], input: URL? = nil) async throws -> [String] {
+                    let file = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-revlist-" + UUID().uuidString)
+                    defer { try? FileManager.default.removeItem(at: file) }
+                    _ = try await GitProcess.run(at: url, arguments: arguments, outputFile: file, inputFile: input)
+                    let data = try Data(contentsOf: file)
+                    return data.split(separator: 10).map { String(decoding: $0, as: UTF8.self) }
+                }
+                if !revisions.isEmpty {
+                    let traversal = ["rev-list"] + (firstParent ? ["--first-parent"] : []) + revisions + ["--"]
+                    selected.formUnion(try await streamedHashes(traversal))
+                }
+                if selected.isEmpty { return [] }
+                let input = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-history-" + UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: input) }
+                try Data((selected.sorted().joined(separator: "\n") + "\n").utf8).write(to: input, options: .atomic)
+                // Date sorting can put a parent before its child when clocks
+                // differ. Order the union before pagination, then retain only
+                // requested hashes so stash index/untracked parents do not
+                // leak into the graph.
+                ordered = try await streamedHashes(["rev-list", "--topo-order", "--stdin", "--"], input: input)
+                    .filter { selected.contains($0) }
+                unionTraversalCount += 1
+                if ordered.count <= 1_000_000, try await historyReferenceState().identity == identity {
+                    unionHistoryCache = (cacheKey, ordered)
+                }
             }
-            if selected.isEmpty { return [] }
+            if ordered.isEmpty { return [] }
             let input = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-history-" + UUID().uuidString)
-            try Data((selected.sorted().joined(separator: "\n") + "\n").utf8).write(to: input, options: .atomic)
-            revisionInput = input
-            // Date sorting can put a parent before its child when clocks differ.
-            // Order the union before pagination, then retain only requested hashes
-            // so stash index/untracked parents do not leak into the graph.
-            let traversal = try await GitProcess.run(at: url, arguments: ["rev-list", "--topo-order", "--stdin", "--"], inputFile: input)
-            let ordered = traversal.text.split(separator: "\n").filter { selected.contains(String($0)) }
             try Data((ordered.joined(separator: "\n") + "\n").utf8).write(to: input, options: .atomic)
+            revisionInput = input
             args += ["--no-walk=unsorted", "--stdin"]
         } else if let refs {
             for value in Set(refs).sorted() { args.append(try await validatedCommit(value)) }
@@ -272,12 +367,55 @@ public actor GitRepository {
         else { args.append("--all"); if head.code == 0 { args.append("HEAD") } }
         if let path { try validatePath(path); args += ["--follow", "--", path] }
         else { args.append("--") }
-        let output = try await GitProcess.run(at: url, arguments: args, allowedCodes: [0, 128], inputFile: revisionInput)
-        if output.code != 0 { if (try await run(["show-ref"], allowedCodes: [0, 1])).code == 1 { return [] }; throw GitError(output.error) }
-        let tokens = fields(output.data)
+        let output: GitOutput
+        if path != nil {
+            // File history is unpaginated; stream it past the output limit.
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-log-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let streamed = try await GitProcess.run(at: url, arguments: args, allowedCodes: [0, 128], outputFile: file, inputFile: revisionInput)
+            output = GitOutput(data: (try? Data(contentsOf: file)) ?? Data(), error: streamed.error, code: streamed.code)
+        } else {
+            output = try await GitProcess.run(at: url, arguments: args, allowedCodes: [0, 128], inputFile: revisionInput)
+        }
+        if output.code != 0 {
+            // Only an unborn/empty repository reads as empty history; other
+            // failures (corruption, missing objects) must surface.
+            var unborn = output.error.contains("does not have any commits yet")
+            if !unborn, output.error.contains("unknown revision") {
+                unborn = (try await run(["show-ref"], allowedCodes: [0, 1])).code == 1
+            }
+            if unborn { return [] }
+            throw GitError(output.error)
+        }
+        return try Self.parseHistoryLog(output.data, stashHashes: stashSet)
+    }
+    /// Parses the NUL-separated log stream. Records are 11 fields per commit
+    /// plus the empty tail; a NUL inside a field (e.g. a commit message)
+    /// shifts every later field, so reject instead of emitting shifted rows.
+    /// Internal so the malformed-stream guard is directly testable: git's own
+    /// %B expansion truncates at a NUL, so a real repository cannot produce
+    /// the shifted stream through `log`.
+    static func parseHistoryLog(_ data: Data, stashHashes: Set<String> = []) throws -> [GitCommit] {
+        let tokens = data.split(separator: 0, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        guard tokens.count == 1 || (tokens.count - 1) % 11 == 0 else {
+            throw GitError("History contains a malformed commit record")
+        }
+        func isObjectID(_ value: String) -> Bool { [40, 64].contains(value.count) && value.allSatisfy(\.isHexDigit) }
         var result: [GitCommit] = []
         for i in stride(from: 0, to: max(0, tokens.count - 10), by: 11) {
-            result.append(GitCommit(hash: tokens[i], parents: tokens[i+1].split(separator: " ").map(String.init), author: tokens[i+2], date: Date(timeIntervalSince1970: Double(tokens[i+3]) ?? 0), subject: tokens[i+4], body: tokens[i+5], refs: tokens[i+6].components(separatedBy: ", ").filter { !$0.isEmpty }, authorEmail: tokens[i+7], committer: tokens[i+8], committerEmail: tokens[i+9], committedDate: Date(timeIntervalSince1970: Double(tokens[i+10]) ?? 0)))
+            let parents = tokens[i+1].split(separator: " ").map(String.init)
+            guard isObjectID(tokens[i]), parents.allSatisfy(isObjectID),
+                  let authored = TimeInterval(tokens[i+3]), let committed = TimeInterval(tokens[i+10]) else {
+                throw GitError("History contains a malformed commit record")
+            }
+            var commit = GitCommit(hash: tokens[i], parents: parents, author: tokens[i+2], date: Date(timeIntervalSince1970: authored), subject: tokens[i+4], body: tokens[i+5], refs: tokens[i+6].components(separatedBy: ", ").filter { !$0.isEmpty }, authorEmail: tokens[i+7], committer: tokens[i+8], committerEmail: tokens[i+9], committedDate: Date(timeIntervalSince1970: committed))
+            if stashHashes.contains(commit.hash) {
+                // Index/untracked parents never appear as rows; keep them out
+                // of the graph so their lanes do not dangle to the frontier.
+                commit = commit.historyPresentation(graphParents: Array(parents.prefix(1)))
+            }
+            result.append(commit)
         }
         return result
     }
@@ -287,7 +425,36 @@ public actor GitRepository {
         var args = ["rev-list", "--reflog", "--not", "--all"]
         if (try await run(["rev-parse", "--verify", "HEAD"], allowedCodes: [0, 128])).code == 0 { args.append("HEAD") }
         args.append("--")
-        return try await run(args).text.split(separator: "\n").map(String.init)
+        var candidates = Set(try await run(args).text.split(separator: "\n").map(String.init))
+        guard !candidates.isEmpty else { return [] }
+        // The stash reflog makes older stash entries and their index/untracked
+        // pseudo-commits look recyclable; they belong to the stash, not here.
+        let stashWalk = try await run(["rev-list", "--walk-reflogs", "--parents", "refs/stash", "--"], allowedCodes: [0, 128])
+        if stashWalk.code == 0 {
+            let original = candidates
+            for line in stashWalk.text.split(separator: "\n") {
+                let fields = line.split(separator: " ").map(String.init)
+                candidates.subtract(fields) // stash commit plus all its parents
+                // The first parent is ordinary history and may genuinely be
+                // recyclable through another reflog.
+                if fields.count > 1, original.contains(fields[1]) { candidates.insert(fields[1]) }
+            }
+        }
+        guard !candidates.isEmpty else { return [] }
+        // Dropped stashes leave no reflog entry to walk; their pseudo-commits
+        // are still recognizable by subject and must not surface as rows.
+        let input = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-recyclable-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: input) }
+        try Data((candidates.sorted().joined(separator: "\n") + "\n").utf8).write(to: input, options: .atomic)
+        let listing = try await GitProcess.run(at: url, arguments: ["-c", "log.showSignature=false", "log", "--no-walk=unsorted", "--stdin", "-z", "--format=%H%x00%s", "--"], inputFile: input)
+        let tokens = fields(listing.data)
+        var result: [String] = []
+        for i in stride(from: 0, to: max(0, tokens.count - 1), by: 2) {
+            let subject = tokens[i + 1]
+            if subject.hasPrefix("index on ") || subject.hasPrefix("untracked files on ") { continue }
+            result.append(tokens[i])
+        }
+        return result
     }
     /// Full names retain local/remote identity even when their display names collide.
     public func branchesContaining(commit: String) async throws -> [String] {
@@ -295,7 +462,8 @@ public actor GitRepository {
         return try await run(["for-each-ref", "--contains=" + hash, "--format=%(refname)", "refs/heads", "refs/remotes"]).text.split(separator: "\n").map(String.init)
     }
     public func commitFiles(hash: String) async throws -> [GitCommitFile] {
-        let tokens = fields(try await run(["show", "--format=", "--root", "--first-parent", "--name-status", "-M", "-z", hash, "--"]).data)
+        let revision = try await validatedCommit(hash)
+        let tokens = fields(try await run(["show", "--format=", "--root", "--first-parent", "--name-status", "-M", "-z", revision, "--"]).data)
         var result: [GitCommitFile] = [], i = 0, seen = Set<String>()
         while i + 1 < tokens.count {
             let status = tokens[i]; i += 1
@@ -309,14 +477,21 @@ public actor GitRepository {
         return result
     }
     public func commitLineStats(hash: String) async throws -> GitCommitLineStats {
-        let output = try await run(["show", "--format=", "--root", "--first-parent", "--numstat", "-z", hash, "--"]).text
-        var additions = 0, deletions = 0
-        for record in output.split(separator: "\0") {
+        let revision = try await validatedCommit(hash)
+        let records = fields(try await run(["show", "--format=", "--root", "--first-parent", "--numstat", "--no-ext-diff", "--no-textconv", "-M", "-z", revision, "--"]).data)
+        var additions = 0, deletions = 0, index = 0
+        while index < records.count {
+            let record = records[index]; index += 1
+            if record.isEmpty { continue }
             let fields = record.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count >= 3 else { continue }
-            if let added = Int(fields[0]), let removed = Int(fields[1]) {
-                additions += added; deletions += removed
-            }
+            guard fields.count >= 3, fields[0] == "-" || Int(fields[0]) != nil,
+                  fields[1] == "-" || Int(fields[1]) != nil else { continue }
+            additions += Int(fields[0]) ?? 0
+            deletions += Int(fields[1]) ?? 0
+            // A rename record has an empty path field; the old and new paths
+            // follow as their own records and must not be counted as stats
+            // even when a path itself looks like "1\t2\tname".
+            if fields.count == 3, fields[2].isEmpty { index += 2 }
         }
         return GitCommitLineStats(additions: additions, deletions: deletions)
     }
@@ -331,6 +506,9 @@ public actor GitRepository {
             let originalPath = try await status(paths: [path]).first { $0.path == path && $0.isStaged }?.originalPath
             args += ["--cached", "-M", "--", path] + (originalPath.map { [$0] } ?? [])
         case let .between(from, to, path, originalPath):
+            // Comparing a virtual endpoint with itself is empty; the bare
+            // argument list would otherwise mean index vs working tree.
+            guard from != to else { return "" }
             let paths = Array(Set([path] + (originalPath.map { [$0] } ?? []))).sorted()
             args += ["-M"] + (try await historyDiffArguments(from: from, to: to)) + ["--"] + paths
         case let .commit(hash, path):
@@ -369,11 +547,21 @@ public actor GitRepository {
         let additions = targets.filter { !obstructed.contains($0) }
         if !additions.isEmpty { _ = try await run(["add", "--"] + additions) }
         let removals = obstructed.filter { tracked.contains($0) }.sorted()
-        if !removals.isEmpty { _ = try await run(["update-index", "--force-remove", "--"] + removals) }
+        if !removals.isEmpty {
+            do { _ = try await run(["update-index", "--force-remove", "--"] + removals) }
+            catch {
+                throw GitError("Staging partially completed: additions were staged, but removing replaced paths failed and the index may be partially updated. Refresh and review the staged files. (\(error.localizedDescription))")
+            }
+        }
     }
     public func unstage(paths: [String]) async throws {
         guard !paths.isEmpty else { return }
         let entries = try await status(paths: paths)
+        // Resetting an unmerged path would collapse its three index stages
+        // back to HEAD and silently "resolve" the conflict.
+        guard !entries.contains(where: \.isConflict) else {
+            throw GitError("Resolve unmerged conflicts before unstaging.")
+        }
         let selected = Set(paths)
         let originals = entries.filter { selected.contains($0.path) }.compactMap(\.originalPath)
         let head = try await run(["rev-parse", "--verify", "HEAD"], allowedCodes: [0,128])
@@ -381,7 +569,28 @@ public actor GitRepository {
         if head.code == 0 { _ = try await run(["reset", "--quiet", "HEAD", "--"] + targets) }
         else { _ = try await run(["rm", "--cached", "--quiet", "--ignore-unmatch", "--"] + targets) }
     }
-    public func commit(message: String, amend: Bool = false) async throws { _ = try await run(["commit"] + (amend ? ["--amend"] : []) + (GitRuntimePreferences.shared.commitCleanup == "default" ? [] : ["--cleanup=" + GitRuntimePreferences.shared.commitCleanup]) + ["-m", message]) }
+    public func commit(message: String, amend: Bool = false) async throws {
+        // During rebase/cherry-pick/revert the concluding action is Continue,
+        // not an ordinary commit (which would leave the sequencer state
+        // behind). A merge concludes with an ordinary commit, never an amend
+        // that rewrites the merge base under MERGE_HEAD.
+        if let operation = try await operationState() {
+            if operation.requiresContinue {
+                // An interactive rebase stopped at `edit` is finished by
+                // amending HEAD and then Continue; that amend is part of the
+                // continue flow, not an ordinary commit. Everything else
+                // (ordinary commits, conflict stops, cherry-pick/revert)
+                // must still go through Continue.
+                var editStopAmend = false
+                if operation == .rebase && amend { editStopAmend = try await rebaseStoppedForEdit() }
+                if !editStopAmend {
+                    throw GitError("A \(operation.rawValue) is in progress. Resolve conflicts and use Continue instead of committing.")
+                }
+            }
+            if amend && operation == .merge { throw GitError("Cannot amend while a merge is in progress. Commit the merge instead.") }
+        }
+        _ = try await run(["commit"] + (amend ? ["--amend"] : []) + (GitRuntimePreferences.shared.commitCleanup == "default" ? [] : ["--cleanup=" + GitRuntimePreferences.shared.commitCleanup]) + ["-m", message])
+    }
     public func checkout(branch: String) async throws { _ = try await run(["switch", "--", branch]) }
     /// `switch -c` creates the ref only when checkout succeeds, including on the
     /// retry after an overwrite refusal. Never reset an existing local branch.
@@ -401,7 +610,8 @@ public actor GitRepository {
         _ = try await run(["check-ref-format", "refs/heads/" + name])
     }
     private func validatePath(_ path: String) throws {
-        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !path.split(separator: "/").contains(".."), !path.split(separator: "/").contains(".git") else { throw GitError("Invalid repository path") }
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0"), !path.split(separator: "/").contains(".."),
+              !path.split(separator: "/").contains(where: { $0.lowercased() == ".git" }) else { throw GitError("Invalid repository path") }
         let target = url.appendingPathComponent(path).standardizedFileURL
         guard target.path.hasPrefix(url.path + "/") else { throw GitError("Path is outside repository") }
         // Resolve the parent, preserving a tracked symlink itself as a valid file.
@@ -418,6 +628,10 @@ public actor GitRepository {
             guard tracked.contains(path), let entry = entries[path], (!entry.isConflict || includeConflicts), !entry.isUntracked,
                   entry.isUnstaged || entry.isConflict else { throw GitError("Cannot discard this worktree path: " + path) }
         }
+        // Ordinary files first: an active operation rejects conflict discard
+        // below, but must not block discarding ordinary unstaged changes.
+        let ordinary = Set(paths).filter { entries[$0]?.isConflict != true }.sorted()
+        if !ordinary.isEmpty { _ = try await run(["restore", "--worktree", "--"] + ordinary) }
         let conflicts = Set(paths).filter { entries[$0]?.isConflict == true }.sorted()
         if !conflicts.isEmpty {
             let context = try await resetContext()
@@ -427,8 +641,6 @@ public actor GitRepository {
             if !present.isEmpty { _ = try await run(["restore", "--source=" + context.head, "--staged", "--worktree", "--"] + present) }
             if !deleted.isEmpty { _ = try await run(["rm", "--force", "--"] + deleted) }
         }
-        let ordinary = Set(paths).filter { entries[$0]?.isConflict != true }.sorted()
-        if !ordinary.isEmpty { _ = try await run(["restore", "--worktree", "--"] + ordinary) }
     }
     public func renameBranch(oldName: String, newName: String) async throws {
         guard oldName != newName else { return }
@@ -461,9 +673,28 @@ public actor GitRepository {
             }
             _ = try await run(["worktree", "remove", "--", registration.path])
         }
-        do { _ = try await run(["branch", force ? "-D" : "-d", "--", name]) }
+        if force {
+            // Compare-and-swap: a branch advanced after confirmation must
+            // not be force-deleted at its new tip.
+            guard try await currentBranch() != name else {
+                throw GitError("Cannot delete the current branch: " + name)
+            }
+            let expected = expectedHash ?? hash
+            let result = try await GitProcess.run(at: url, arguments: [
+                "update-ref", "-d", "refs/heads/" + name, expected
+            ], allowedCodes: [0, 1, 128])
+            guard result.code == 0 else {
+                throw GitError("Branch changed since deletion was confirmed. Review it before deleting.")
+            }
+            // `branch -D` also removes branch configuration; mirror that.
+            _ = try? await GitProcess.run(at: url, arguments: [
+                "config", "--local", "--remove-section", "branch." + name
+            ], allowedCodes: [0, 1, 5, 128])
+            return
+        }
+        do { _ = try await run(["branch", "-d", "--", name]) }
         catch let error as GitError {
-            if !force, error.message.contains("is not fully merged") { throw BranchDeletionNeedsForce(name: name, hash: hash) }
+            if error.message.contains("is not fully merged") { throw BranchDeletionNeedsForce(name: name, hash: hash) }
             throw error
         }
     }
@@ -533,11 +764,20 @@ public actor GitRepository {
             throw GitError("Stash selection changed. Refresh and select the stashes again.")
         }
         // Delete oldest selected entries first so lower stash indices stay stable.
+        var deleted: [String] = []
         for target in current.reversed() where references.contains(target.ref) {
             guard try await stashes().contains(where: { $0.ref == target.ref && $0.hash == target.hash }) else {
-                throw GitError("Stash selection changed. Refresh and select the stashes again.")
+                throw GitError("Stash selection changed. Refresh and select the stashes again."
+                    + (deleted.isEmpty ? "" : " Already deleted: " + deleted.joined(separator: ", ") + "."))
             }
-            _ = try await run(["stash", "drop", target.ref])
+            do {
+                _ = try await run(["stash", "drop", target.ref])
+                deleted.append(target.ref)
+            } catch {
+                if deleted.isEmpty { throw error }
+                throw GitError(error.localizedDescription
+                    + " Already deleted: " + deleted.joined(separator: ", ") + ".")
+            }
         }
     }
     public func stashDiff(ref: String) async throws -> String {
@@ -560,12 +800,15 @@ public actor GitRepository {
         // No user pathspecs are passed here, so inherited literal mode is unnecessary.
         _ = try await GitProcess.run(at: url, arguments: ["stash", "push", "--include-untracked", "-m", message], literalPathspecs: false)
     }
-    public func applyStash(ref: String) async throws { _ = try await run(["stash", "apply", ref]) }
+    public func applyStash(ref: String) async throws {
+        try await validateStash(ref)
+        _ = try await run(["stash", "apply", ref])
+    }
     public func applyStash(_ selected: GitStash) async throws {
         guard let current = try await stashes().first(where: { $0.ref == selected.ref && $0.hash == selected.hash }) else {
             throw GitError("Stash selection changed. Refresh and select the stashes again.")
         }
-        try await applyStash(ref: current.hash)
+        try await applyStash(ref: current.ref)
     }
 }
 
@@ -584,22 +827,33 @@ extension GitRepository {
     /// does not launch GPG/SSH verification or describe an unverified signature as valid.
     public func historySignatureStatuses(_ hashes: [String]) async throws -> [String: String] {
         let requested = Set(hashes)
-        let pending = Array(requested.filter { signatureCache[$0] == nil })
+        // One malformed or missing object must not block the whole batch.
+        let pending = requested.filter {
+            signatureCache[$0] == nil && [40, 64].contains($0.count) && $0.allSatisfy(\.isHexDigit)
+        }.sorted()
         guard !pending.isEmpty else { return signatureCache.filter { requested.contains($0.key) } }
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-signatures-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: input) }
-        guard pending.allSatisfy({ [40, 64].contains($0.count) && $0.allSatisfy(\.isHexDigit) }) else { throw GitError("Invalid commit object ID") }
-        let resolved = pending
-        try Data((resolved.joined(separator: "\n") + "\n").utf8).write(to: input)
+        try Data((pending.joined(separator: "\n") + "\n").utf8).write(to: input)
         let data = try await GitProcess.run(at: url, arguments: ["cat-file", "--batch"], inputFile: input).data
         var cursor = data.startIndex
         for hash in pending {
-            guard let newline = data[cursor...].firstIndex(of: 10) else { break }
+            guard cursor < data.endIndex, let newline = data[cursor...].firstIndex(of: 10) else { break }
             let fields = String(decoding: data[cursor..<newline], as: UTF8.self).split(separator: " ")
-            guard fields.count == 3, let size = Int(fields[2]), size <= data.distance(from: data.index(after: newline), to: data.endIndex) else { break }
+            if fields.count == 2, fields[1] == "missing" {
+                signatureCache[hash] = "N"
+                cursor = data.index(after: newline)
+                continue
+            }
+            guard fields.count == 3, let size = Int(fields[2]),
+                  size <= data.distance(from: data.index(after: newline), to: data.endIndex) else { break }
             let start = data.index(after: newline), end = data.index(start, offsetBy: size)
-            let header = String(decoding: data[start..<end], as: UTF8.self).components(separatedBy: "\n\n").first ?? ""
-            signatureCache[hash] = header.split(separator: "\n").contains { $0.hasPrefix("gpgsig ") || $0.hasPrefix("gpgsig-sha256 ") } ? "signed" : "N"
+            if fields[1] == "commit" {
+                let header = String(decoding: data[start..<end], as: UTF8.self).components(separatedBy: "\n\n").first ?? ""
+                signatureCache[hash] = header.split(separator: "\n").contains { $0.hasPrefix("gpgsig ") || $0.hasPrefix("gpgsig-sha256 ") } ? "signed" : "N"
+            } else {
+                signatureCache[hash] = "N"
+            }
             cursor = end < data.endIndex ? data.index(after: end) : end
         }
         try Task.checkCancellation()
@@ -633,24 +887,42 @@ extension GitRepository {
                 if let hash { references[hash, default: []].append(fields[1]) }
             }
             parents = adjacency; refs = references
-            historyProjectionCache = (identity, adjacency, references)
+            if try await historyReferenceState().identity == identity {
+                historyProjectionCache = (identity, adjacency, references)
+            }
         }
         let visible = Set(commits.map(\.hash))
         var memo: [String: [String]] = [:]
+        // Memoize every hidden node, not just search roots, so sparse search
+        // results do not retraverse shared hidden ancestry per visible row.
         func nearest(_ start: String) -> [String] {
             if let cached = memo[start] { return cached }
-            var pending = [start], seen = Set<String>(), found: [String] = []
-            while let hash = pending.popLast() {
-                guard seen.insert(hash).inserted else { continue }
-                if visible.contains(hash) { found.append(hash) }
-                else { pending.append(contentsOf: (parents[hash] ?? []).reversed()) }
+            var stack: [(hash: String, expanded: Bool)] = [(start, false)]
+            var visiting = Set<String>()
+            while let (hash, expanded) = stack.popLast() {
+                if visible.contains(hash) { memo[hash] = [hash]; continue }
+                if memo[hash] != nil { continue }
+                if !expanded {
+                    guard visiting.insert(hash).inserted else { memo[hash] = []; continue }
+                    stack.append((hash, true))
+                    for parent in (parents[hash] ?? []).reversed() { stack.append((parent, false)) }
+                } else {
+                    visiting.remove(hash)
+                    var seen = Set<String>()
+                    memo[hash] = (parents[hash] ?? []).flatMap { memo[$0] ?? [] }
+                        .filter { seen.insert($0).inserted }
+                }
             }
-            memo[start] = found
-            return found
+            return memo[start] ?? []
         }
         var projected: [String: [String]] = [:]
+        let position = Dictionary(commits.enumerated().map { ($0.element.hash, $0.offset) }, uniquingKeysWith: { first, _ in first })
         for (tip, names) in refs where !visible.contains(tip) {
-            for hash in nearest(tip) { projected[hash, default: []] += names.map { $0 + "~" } }
+            // A hidden tip's label belongs on its nearest visible ancestor in
+            // list order only, not repeated on every visible ancestor.
+            if let hash = nearest(tip).min(by: { (position[$0] ?? .max) < (position[$1] ?? .max) }) {
+                projected[hash, default: []] += names.map { $0 + "~" }
+            }
         }
         try Task.checkCancellation()
         return commits.map { commit in

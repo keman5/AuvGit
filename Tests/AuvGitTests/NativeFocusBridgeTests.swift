@@ -159,14 +159,23 @@ final class NativeFocusBridgeTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.makeKeyAndOrderFront(nil)
         defer { DialogAppearance.endActiveSheet(in: window); window.close() }
-        drain(host); model.presented = true; drain(host)
-        let anchor = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
-        let sheet = DialogAppearance.visibleWindow(for: anchor), content = try XCTUnwrap(sheet.contentView)
-        drain(content)
+        drain(host); model.presented = true
+        // Sheet presentation is asynchronous; under full-suite load it can
+        // take longer than a fixed drain. Poll instead of assuming timing.
+        var anchor: NSWindow?
+        for _ in 0..<50 where anchor == nil {
+            drain(host)
+            anchor = DialogAppearance.activeSheet(in: window)
+        }
+        let sheet = DialogAppearance.visibleWindow(for: try XCTUnwrap(anchor)), content = try XCTUnwrap(sheet.contentView)
         func candidates(_ view: NSView) -> [NSView] {
             (view.canBecomeKeyView ? [view] : []) + view.subviews.flatMap(candidates)
         }
-        let reachable = candidates(content)
+        var reachable = candidates(content)
+        for _ in 0..<50 where reachable.count != 2 {
+            drain(content)
+            reachable = candidates(content)
+        }
         XCTAssertEqual(reachable.count, 2, "Only the two enabled actions should participate in the loop")
         XCTAssertFalse(sheet.firstResponder is NSControl, "Opening an alert must wait for Tab")
         XCTAssertFalse(NativeFocusAppearance.isVisible(in: sheet))
@@ -371,50 +380,90 @@ final class NativeFocusBridgeTests: XCTestCase {
         XCTAssertTrue(app.isActive)
         func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
         let previouslyVisible = Set(app.windows.filter(\.isVisible).map(ObjectIdentifier.init))
-        try XCTUnwrap(buttons(host).first { $0.title == "Search" }).performClick(nil)
-        try await Task.sleep(for: .milliseconds(250))
-        let popupHost = try XCTUnwrap(app.windows.filter { $0 !== window && $0.isVisible && !previouslyVisible.contains(ObjectIdentifier($0)) }.compactMap(\.contentView)
-            .first { fields($0).contains { $0.accessibilityLabel() == comparisonSearchText("Find") } })
+        // Popover presentation is asynchronous and is dropped if the anchor
+        // window is not key yet; under full-suite load activation can lag
+        // behind isActive. Ensure key status, poll for the Find field, and
+        // retry the click once if the first presentation was dropped.
+        var foundPopupHost: NSView?
+        for attempt in 0..<2 where foundPopupHost == nil {
+            if attempt > 0 {
+                model.presented = false
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            window.makeKeyAndOrderFront(nil)
+            app.activate(ignoringOtherApps: true)
+            try XCTUnwrap(buttons(host).first { $0.title == "Search" }).performClick(nil)
+            for _ in 0..<60 where foundPopupHost == nil {
+                try await Task.sleep(for: .milliseconds(50))
+                foundPopupHost = app.windows.filter { $0 !== window && $0.isVisible && !previouslyVisible.contains(ObjectIdentifier($0)) }.compactMap(\.contentView)
+                    .first { fields($0).contains { $0.accessibilityLabel() == comparisonSearchText("Find") } }
+            }
+        }
+        let popupHost = try XCTUnwrap(foundPopupHost)
         let popup = try XCTUnwrap(popupHost.window)
         let query = try XCTUnwrap(fields(popupHost).first { $0.accessibilityLabel() == comparisonSearchText("Find") })
         let replacement = try XCTUnwrap(fields(popupHost).first { $0.accessibilityLabel() == comparisonSearchText("Replace with") })
+        // Key-window status can be stolen by other GUI activity while the
+        // suite runs; reassert it and poll for focus instead of assuming a
+        // fixed sleep is enough for AppKit to settle the responder.
+        func waitFocus(_ field: NSTextField) async -> Bool {
+            for _ in 0..<40 {
+                if ownsFocus(field, popup) { return true }
+                popup.makeKey()
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            return ownsFocus(field, popup)
+        }
         XCTAssertFalse(ownsFocus(query, popup))
+        popup.makeKey()
         app.sendEvent(tabEvent(in: popup))
-        XCTAssertTrue(ownsFocus(query, popup), "key=\(popup.isKeyWindow) visible=\(popup.isVisible) responder=\(String(describing: popup.firstResponder)) fieldWindowMatches=\(query.window === popup)")
+        let tabFocused = await waitFocus(query)
+        XCTAssertTrue(tabFocused, "key=\(popup.isKeyWindow) visible=\(popup.isVisible) responder=\(String(describing: popup.firstResponder)) fieldWindowMatches=\(query.window === popup)")
         XCTAssertEqual(query.currentEditor()?.selectedRange, NSRange(location: 0, length: model.options.query.utf16.count))
         popup.makeFirstResponder(popup)
         NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: popup)
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertFalse(ownsFocus(query, popup), "An update must not refocus a control automatically")
+        popup.makeKey()
         app.sendEvent(tabEvent(in: popup))
-        XCTAssertTrue(ownsFocus(query, popup))
+        let refocused = await waitFocus(query)
+        XCTAssertTrue(refocused)
+        popup.makeKey()
         popup.makeFirstResponder(replacement)
         NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: popup)
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertTrue(ownsFocus(replacement, popup), "Ordinary updates must preserve the user's chosen input field")
+        let preserved = await waitFocus(replacement)
+        XCTAssertTrue(preserved, "Ordinary updates must preserve the user's chosen input field")
         for field in [query, replacement] {
+            popup.makeKey()
             popup.makeFirstResponder(field)
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: popup.windowNumber, context: nil, characters: "f", charactersIgnoringModifiers: "f", isARepeat: false, keyCode: 3))
             NSApplication.shared.sendEvent(event)
             drain(host)
-            try await Task.sleep(for: .milliseconds(30))
-            XCTAssertTrue(ownsFocus(query, popup))
+            let ctrlFFocused = await waitFocus(query)
+            XCTAssertTrue(ctrlFFocused)
             XCTAssertEqual(query.currentEditor()?.selectedRange, NSRange(location: 0, length: query.stringValue.utf16.count))
         }
         let editor = try XCTUnwrap(query.currentEditor() as? NSTextView)
         editor.insertText("new", replacementRange: editor.selectedRange())
         XCTAssertEqual(query.stringValue, "new")
         XCTAssertEqual(model.options.query, "🙂existing", "Native input must not synchronously rebuild comparison highlights")
-        try await Task.sleep(for: .milliseconds(250))
+        for _ in 0..<40 where model.options.query != "new" {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         XCTAssertEqual(model.options.query, "new")
-        XCTAssertTrue(ownsFocus(query, popup))
+        let queryKeptFocus = await waitFocus(query)
+        XCTAssertTrue(queryKeptFocus)
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 0))
+        popup.makeKey()
         popup.makeFirstResponder(replacement)
+        let replacementFocused = await waitFocus(replacement)
+        XCTAssertTrue(replacementFocused)
         let replacementEditor = try XCTUnwrap(replacement.currentEditor() as? NSTextView)
         replacementEditor.selectAll(nil)
         replacementEditor.insertText("updated", replacementRange: replacementEditor.selectedRange())
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertTrue(ownsFocus(replacement, popup))
+        let replacementKeptFocus = await waitFocus(replacement)
+        XCTAssertTrue(replacementKeptFocus)
         XCTAssertEqual(replacementEditor.selectedRange(), NSRange(location: 7, length: 0))
     }
     private struct SearchFixture: View {

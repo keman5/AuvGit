@@ -21,7 +21,7 @@ final class HistoryReferenceTests: XCTestCase {
     }
     func testAmbiguousShortBranchNamesDoNotChooseLocalOrRemoteArbitrarily() {
         let collision = branches + [GitBranch(name: "origin/main", isCurrent: false, isRemote: false)]
-        XCTAssertEqual(HistoryReference.canonical("origin/main", branches: collision), "origin/main")
+        XCTAssertNil(HistoryReference.canonical("origin/main", branches: collision))
         XCTAssertEqual(HistoryReference.canonical("refs/remotes/origin/main", branches: collision), "refs/remotes/origin/main")
         XCTAssertEqual(HistoryReference.canonical("refs/heads/origin/main", branches: collision), "refs/heads/origin/main")
     }

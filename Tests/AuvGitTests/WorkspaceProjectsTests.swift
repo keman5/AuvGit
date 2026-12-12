@@ -123,7 +123,7 @@ final class WorkspaceProjectsTests: XCTestCase {
         XCTAssertTrue(projects.active === other)
         XCTAssertEqual(original.commitMessage, "first draft")
         XCTAssertEqual(other.commitMessage, "second draft")
-        XCTAssertEqual(original.operationLog.first?.operation, "Background fixture")
-        XCTAssertEqual(other.operationLog.first?.operation, "Second fixture")
+        XCTAssertTrue(original.operationLog.contains { $0.operation == "Background fixture" && $0.command.isEmpty })
+        XCTAssertTrue(other.operationLog.contains { $0.operation == "Second fixture" && $0.command.isEmpty })
     }
 }

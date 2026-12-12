@@ -5,8 +5,15 @@ public struct ComparisonAlignment: Sendable {
     public let bands: [[Range<Int>]]
     public init(texts: [String], baseline: Int = 0, conflictBlocks: [ConflictDraft.Block] = [], diffs cachedDiffs: [TextLineDiff]? = nil, rules: ComparisonRules = .init(), endings: [ComparisonLineEnding] = []) {
         guard texts.indices.contains(baseline) else { bands = []; return }
-        let counts = texts.map { $0.components(separatedBy: "\n").count }
-        let diffs = cachedDiffs.flatMap { $0.count == texts.count ? $0 : nil } ?? texts.indices.map { index in TextLineDiff(source: rules.textKey(texts[baseline], ending: endings.indices.contains(baseline) ? endings[baseline] : .lf), target: rules.textKey(texts[index], ending: endings.indices.contains(index) ? endings[index] : .lf), rules: rules) }
+        let counts = texts.map { TextLineDiff.lineCount(of: $0) }
+        // The baseline slot is the text diffed against itself under every
+        // rule/ending combination; never pay a full split-and-compare for it,
+        // whether the caller supplied cached diffs or not.
+        let supplied = cachedDiffs.flatMap { $0.count == texts.count ? $0 : nil }
+        let diffs = texts.indices.map { index in
+            index == baseline ? TextLineDiff.identity(lineCount: counts[baseline])
+                : supplied?[index] ?? TextLineDiff(source: rules.textKey(texts[baseline], ending: endings.indices.contains(baseline) ? endings[baseline] : .lf), target: rules.textKey(texts[index], ending: endings.indices.contains(index) ? endings[index] : .lf), rules: rules)
+        }
         if conflictBlocks.isEmpty {
             bands = Self.normalBands(texts: texts, baseline: baseline, diffs: diffs)
             return
@@ -44,8 +51,16 @@ public struct ComparisonAlignment: Sendable {
     }
 
     private static func normalBands(texts: [String], baseline: Int, diffs: [TextLineDiff]) -> [[Range<Int>]] {
-        let lines = texts.map { $0.components(separatedBy: "\n") }
-        let count = lines[baseline].count
+        // Line contents are only consulted to pair replacements inside changed
+        // blocks; split lazily so unchanged panes are never copied apart.
+        var splitLines: [Int: [String]] = [:]
+        func lines(_ pane: Int) -> [String] {
+            if let cached = splitLines[pane] { return cached }
+            let value = texts[pane].components(separatedBy: "\n")
+            splitLines[pane] = value
+            return value
+        }
+        let count = TextLineDiff.lineCount(of: texts[baseline])
         var matches = Array(repeating: [Int: Int](), count: texts.count)
         var insertions = Array(repeating: [Int: [Int]](), count: texts.count)
         for pane in texts.indices {
@@ -56,7 +71,7 @@ public struct ComparisonAlignment: Sendable {
                 let a = Array(block.sourceLines), b = Array(block.targetLines)
                 // A monotone edit path retains similar replacements alongside exact anchors,
                 // so one pane's added lines cannot displace another pane's unchanged rows.
-                let pairs = replacementPairs(a.map { lines[baseline][$0] }, b.map { lines[pane][$0] })
+                let pairs = replacementPairs(a.map { lines(baseline)[$0] }, b.map { lines(pane)[$0] })
                 var sourcePosition = block.sourceLines.lowerBound
                 for (source, target) in pairs {
                     if let source {

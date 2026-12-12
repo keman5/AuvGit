@@ -40,14 +40,19 @@ final class UserOperationRetentionTests: XCTestCase {
         await store.refresh()
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(store.status, status)
-        XCTAssertEqual(store.operationLog.first?.operation, "Pull")
-        XCTAssertTrue(store.operationLog.contains { $0.userInitiated && !$0.command.isEmpty })
-        let summary = try XCTUnwrap(store.operationLog.first)
+        // Global time order: routine reads after the operation sort ahead
+        // of its summary. The summary survives the read churn; its child
+        // commands are not repeated as rows, only reachable by expanding it.
+        let summary = try XCTUnwrap(store.operationLog.first { $0.operation == "Pull" && $0.command.isEmpty })
+        XCTAssertFalse(store.operationLog.contains {
+            $0.userInitiated && !$0.command.isEmpty && $0.operationID == summary.operationID
+        })
         XCTAssertEqual(store.commands(for: summary).count, 1)
         XCTAssertTrue(store.commands(for: summary)[0].command.contains("status"))
         store.beginUserOperation("Push")
         store.completeNetworkOperation("Push", repository: repository)
-        XCTAssertTrue(store.commands(for: store.operationLog.first!).isEmpty)
+        let push = try XCTUnwrap(store.operationLog.first { $0.operation == "Push" && $0.command.isEmpty })
+        XCTAssertTrue(store.commands(for: push).isEmpty)
     }
     func testAssociatedCommandDetailsRedactSecretsAndStayIsolated() async throws {
         let store = RepositoryStore(persistsSession: false)

@@ -27,6 +27,15 @@ struct HistoryComparisonControls: View {
     }
 }
 
+/// A deleted auxiliary branch must not keep breaking history loads: it is
+/// dropped as soon as the branch list no longer contains it.
+enum HistoryAuxiliaryBranch {
+    static func validated(_ reference: String?, branches: [GitBranch]) -> String? {
+        guard let reference, !branches.isEmpty else { return reference }
+        return branches.contains { HistoryBranchScope.branchRef($0) == reference } ? reference : nil
+    }
+}
+
 struct HistoryAuxiliaryBranchMenu: View {
     @ObservedObject var store: RepositoryStore
     var body: some View {
@@ -37,8 +46,9 @@ struct HistoryAuxiliaryBranchMenu: View {
                 Button {
                     store.setAuxiliaryHistoryBranch(reference)
                 } label: {
-                    if store.auxiliaryHistoryBranch == reference { Label(branch.name, systemImage: "checkmark") }
-                    else { Text(branch.name) }
+                    let title = branch.name + " · " + historyComparisonText(branch.isRemote ? "remoteBranch" : "localBranch")
+                    if store.auxiliaryHistoryBranch == reference { Label(title, systemImage: "checkmark") }
+                    else { Text(title) }
                 }
             }
         } label: { Image(systemName: "arrow.triangle.branch") }

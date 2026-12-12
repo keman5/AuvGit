@@ -350,6 +350,14 @@ struct ComparisonEditor: NSViewRepresentable {
                 pane.wrap(value.wrapLines)
                 let font = EditorPreferences.font(name: value.fontName, size: value.fontSize)
                 if pane.text.font != font { pane.text.font = font }
+                // Install the paragraph style before replacing the text so the
+                // new storage inherits it from the typing attributes and the
+                // whole-document attribute pass below can be skipped.
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.tabStops = []
+                paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(min(16, max(1, value.tabWidth)))
+                pane.text.defaultParagraphStyle = paragraph
+                pane.text.typingAttributes[.paragraphStyle] = paragraph
                 if !FileText.matches(pane.text.string, column.text) {
                     pane.invalidateDocumentSize()
                     let selected = pane.text.selectedRange()
@@ -363,14 +371,11 @@ struct ComparisonEditor: NSViewRepresentable {
                 }
                 pane.hasLoadedContent = true
                 pane.gutter.isHidden = false
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.tabStops = []
-                paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(min(16, max(1, value.tabWidth)))
-                pane.text.defaultParagraphStyle = paragraph
-                pane.text.typingAttributes[.paragraphStyle] = paragraph
                 if preferencesChanged || rebuild {
                     pane.invalidateDocumentSize()
-                    pane.text.textStorage?.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: pane.text.string.utf16.count))
+                    if let storage = pane.text.textStorage, !storageHasParagraphStyle(paragraph, in: storage) {
+                        storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+                    }
                 }
                 pane.text.layoutManager?.showsInvisibleCharacters = value.showWhitespace
                 pane.text.highlightCurrentLine = value.highlightCurrentLine
@@ -665,6 +670,25 @@ struct ComparisonEditor: NSViewRepresentable {
                 self.alignDisplay()
             }
         }
+        /// The unpadded paragraph style alignment measurement assumes.
+        private func unpaddedParagraphStyle(for pane: Pane) -> NSMutableParagraphStyle {
+            let paragraph = (pane.text.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            paragraph.paragraphSpacing = 0; paragraph.paragraphSpacingBefore = 0
+            return paragraph
+        }
+        /// Re-applying an identical paragraph style over the whole document
+        /// still invalidates TextKit layout, forcing a full re-layout of a
+        /// large file. Skip the attribute write when storage already carries
+        /// exactly the desired style in every run (the cold-open case, where
+        /// no alignment padding has ever been applied).
+        private func storageHasParagraphStyle(_ desired: NSParagraphStyle, in storage: NSTextStorage) -> Bool {
+            guard storage.length > 0 else { return true }
+            var matches = true
+            storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length), options: []) { value, _, stop in
+                if (value as? NSParagraphStyle) != desired { matches = false; stop.pointee = true }
+            }
+            return matches
+        }
         private func conflictBlocks(in text: String) -> [ConflictDraft.Block] {
             var text = text
             text.makeContiguousUTF8()
@@ -691,10 +715,24 @@ struct ComparisonEditor: NSViewRepresentable {
         private func currentAlignment(_ texts: [String], baseline: Int) -> ComparisonAlignment {
             if cachedAlignment == nil || !FileText.matches(texts, cachedAlignmentTexts) || baseline != cachedAlignmentBaseline || cachedConflictMode != (model.resolver != nil) {
                 cachedAlignmentTexts = texts; cachedAlignmentBaseline = baseline; cachedConflictMode = model.resolver != nil
-                cachedAlignment = ComparisonAlignment(texts: texts, baseline: baseline, conflictBlocks: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], rules: model.comparisonRules, endings: model.columns.map(\.lineEnding))
+                // Reuse the coordinator's diff cache instead of letting the
+                // alignment recompute every baseline diff (including the
+                // baseline against itself) from scratch. Callers always pass
+                // paneTexts(), so indices line up with panes/columns; fall
+                // back to the self-contained initializer if they ever don't.
+                let diffs: [TextLineDiff]? = texts.count == panes.count && texts.indices.contains(baseline)
+                    ? texts.indices.map { index in
+                        index == baseline ? TextLineDiff.identity(lineCount: paneLineCount(index))
+                            : difference(sourceIndex: baseline, targetIndex: index, texts: texts)
+                      }
+                    : nil
+                cachedAlignment = ComparisonAlignment(texts: texts, baseline: baseline, conflictBlocks: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], diffs: diffs, rules: model.comparisonRules, endings: model.columns.map(\.lineEnding))
                 alignmentBuildCount += 1
             }
             return cachedAlignment!
+        }
+        private func paneLineCount(_ index: Int) -> Int {
+            panes.indices.contains(index) ? panes[index].gutter.starts.count : 1
         }
         private func comparisonText(_ pane: Pane) -> String {
             model.comparisonRules.textKey(pane.text.string, ending: model.columns.first(where: { $0.id == pane.id })?.lineEnding ?? .lf)
@@ -713,6 +751,20 @@ struct ComparisonEditor: NSViewRepresentable {
             let key = source.id + "→" + target.id
             if let cached = cachedDiffs[key] { return cached }
             let diff = TextLineDiff(source: comparisonText(source), target: comparisonText(target), rules: model.comparisonRules)
+            cachedDiffs[key] = diff; return diff
+        }
+        /// Same cache as `difference(_:_:)`, for callers that already hold the
+        /// pane texts: avoids re-copying every pane out of TextKit (and
+        /// re-comparing the copies) once per diff on the cold path.
+        private func difference(sourceIndex: Int, targetIndex: Int, texts: [String]) -> TextLineDiff {
+            if !FileText.matches(diffTexts, texts) { diffTexts = texts; cachedDiffs = [:] }
+            let key = panes[sourceIndex].id + "→" + panes[targetIndex].id
+            if let cached = cachedDiffs[key] { return cached }
+            let endings = model.columns.map(\.lineEnding)
+            let diff = TextLineDiff(
+                source: model.comparisonRules.textKey(texts[sourceIndex], ending: endings.indices.contains(sourceIndex) ? endings[sourceIndex] : .lf),
+                target: model.comparisonRules.textKey(texts[targetIndex], ending: endings.indices.contains(targetIndex) ? endings[targetIndex] : .lf),
+                rules: model.comparisonRules)
             cachedDiffs[key] = diff; return diff
         }
         func geometrySignature() -> String {
@@ -754,16 +806,23 @@ struct ComparisonEditor: NSViewRepresentable {
                     // natural-layout pass is needed before applying alignment spacers.
                     measured = Array(repeating: fallback, count: pane.gutter.starts.count)
                 } else if let storage = pane.text.textStorage, let layout = pane.text.layoutManager, let container = pane.text.textContainer {
-                    let paragraph = (pane.text.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                    paragraph.paragraphSpacing = 0; paragraph.paragraphSpacingBefore = 0
-                    storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+                    // Only rewrite the paragraph style when alignment padding
+                    // (or anything else) actually changed it. On cold open the
+                    // storage already carries the unpadded style and TextKit
+                    // has laid the document out for sizing, so ensureLayout
+                    // below is a no-op instead of a second full layout.
+                    let paragraph = unpaddedParagraphStyle(for: pane)
+                    if !storageHasParagraphStyle(paragraph, in: storage) {
+                        storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+                    }
                     pane.text.textContainerInset.height = ComparisonEditorMetrics.textInset.height
                     layout.ensureLayout(for: container)
                     naturalLayoutsMeasured.insert(pane.id)
-                    measured = pane.gutter.starts.indices.map { line in
-                        let top = pane.y(forLine: line)
-                        let bottom = line + 1 < pane.gutter.starts.count ? pane.y(forLine: line + 1) : layout.usedRect(for: container).maxY + ComparisonEditorMetrics.textInset.height
-                        return max(fallback, Double(bottom - top))
+                    let tops = pane.gutter.starts.indices.map { pane.y(forLine: $0) }
+                    let documentBottom = layout.usedRect(for: container).maxY + ComparisonEditorMetrics.textInset.height
+                    measured = tops.indices.map { line in
+                        let bottom = line + 1 < tops.count ? tops[line + 1] : documentBottom
+                        return max(fallback, Double(bottom - tops[line]))
                     }
                 } else { measured = Array(repeating: fallback, count: pane.gutter.starts.count) }
                 naturalLayoutBuildCount += 1
@@ -785,23 +844,30 @@ struct ComparisonEditor: NSViewRepresentable {
                     pane.alignedHeight = sharedHeight; pane.fitDocument(); continue
                 }
                 pane.invalidateDocumentSize()
-                storage.beginEditing()
-                if !naturalLayoutsMeasured.contains(pane.id) {
-                    let paragraph = (pane.text.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                    paragraph.paragraphSpacing = 0; paragraph.paragraphSpacingBefore = 0
-                    storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+                let hasPadding = padding.after[index].contains(where: { $0 > 0 })
+                // Resetting to the unpadded style is only needed when storage
+                // does not already carry it (previous padding, stale edits).
+                // When neither that nor new padding applies, leave storage and
+                // its valid layout untouched.
+                let paragraph = unpaddedParagraphStyle(for: pane)
+                let needsReset = !naturalLayoutsMeasured.contains(pane.id) && !storageHasParagraphStyle(paragraph, in: storage)
+                if needsReset || hasPadding {
+                    storage.beginEditing()
+                    if needsReset {
+                        storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: storage.length))
+                    }
+                    for line in pane.gutter.starts.indices where padding.after[index][line] > 0 {
+                        let start = pane.gutter.starts[line]
+                        let end = line + 1 < pane.gutter.starts.count ? pane.gutter.starts[line + 1] : storage.length
+                        guard end > start else { continue }
+                        let padded = (pane.text.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                        padded.paragraphSpacing = padding.after[index][line]
+                        storage.addAttribute(.paragraphStyle, value: padded, range: NSRange(location: start, length: end - start))
+                    }
+                    storage.endEditing()
                 }
-                for line in pane.gutter.starts.indices where padding.after[index][line] > 0 {
-                    let start = pane.gutter.starts[line]
-                    let end = line + 1 < pane.gutter.starts.count ? pane.gutter.starts[line + 1] : storage.length
-                    guard end > start else { continue }
-                    let paragraph = (pane.text.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-                    paragraph.paragraphSpacing = padding.after[index][line]
-                    storage.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: start, length: end - start))
-                }
-                storage.endEditing()
                 pane.text.textContainerInset.height = ComparisonEditorMetrics.textInset.height + padding.before[index]
-                if !naturalLayoutsMeasured.contains(pane.id) || padding.after[index].contains(where: { $0 > 0 }) {
+                if needsReset || hasPadding {
                     if let container = pane.text.textContainer { pane.text.layoutManager?.ensureLayout(for: container) }
                 }
                 appliedPadding[pane.id] = (texts[index], geometry, padding.before[index], padding.after[index])
@@ -831,7 +897,7 @@ struct ComparisonEditor: NSViewRepresentable {
             didScrollToInitialChange = true
             let candidates = panes.filter { !$0.scroll.isHidden }.compactMap { pane -> (Pane, NSRange, CGFloat)? in
                 guard let range = changedRanges[pane.id]?.min(by: { $0.location < $1.location }) else { return nil }
-                let line = pane.gutter.starts.lastIndex(where: { $0 <= range.location }) ?? 0
+                let line = pane.line(atUTF16: range.location)
                 return (pane, range, pane.y(forLine: line))
             }
             guard let first = candidates.min(by: { $0.2 < $1.2 }) else { return }
@@ -955,8 +1021,9 @@ struct ComparisonEditor: NSViewRepresentable {
                     for line in block.targetLines { lineColors[target.id, default: [:]][line] = targetColor }
                 }
             }
-            for pane in panes.dropFirst() {
-                let diff = difference(baseline, pane)
+            let texts = paneTexts()
+            for (index, pane) in panes.enumerated().dropFirst() {
+                let diff = difference(sourceIndex: 0, targetIndex: index, texts: texts)
                 lineDiffs[pane.id] = diff
                 lineChanges[baseline.id, default: []].formUnion(diff.sourceChangedLines)
                 lineChanges[pane.id] = diff.targetChangedLines
@@ -968,16 +1035,17 @@ struct ComparisonEditor: NSViewRepresentable {
                     signs[pane.id, default: [:]][line] = pane !== baseline
                 }
             }
-            for (source, target) in zip(panes, panes.dropFirst()) {
-                let diff = difference(source, target)
+            for index in panes.indices.dropFirst() {
+                let source = panes[index - 1], target = panes[index]
+                let diff = difference(sourceIndex: index - 1, targetIndex: index, texts: texts)
                 recordColors(diff, source: source, target: target)
                 for line in diff.sourceChangedLines { signs[source.id, default: [:]][line] = false }
                 for line in diff.targetChangedLines { signs[target.id, default: [:]][line] = true }
             }
             if model.resolver != nil, let resultIndex = panes.firstIndex(where: { $0.id == "worktree" }) {
                 let result = panes[resultIndex]
-                let blocks = conflictBlocks(in: result.text.string)
-                let alignment = currentAlignment(paneTexts(), baseline: resultIndex)
+                let blocks = conflictBlocks(in: texts[resultIndex])
+                let alignment = currentAlignment(texts, baseline: resultIndex)
                 for band in alignment.bands where blocks.contains(where: { (($0.startLine - 1)..<$0.endLine).overlaps(band[resultIndex]) }) {
                     for (index, pane) in panes.enumerated() {
                         if pane.id == "ours" || pane.id == "theirs" {
@@ -996,7 +1064,15 @@ struct ComparisonEditor: NSViewRepresentable {
                     }
                 }
             }
-            for pane in panes {
+            // Logical line text from the gutter's line starts, without
+            // splitting a whole large document for a few changed lines.
+            func lineText(_ pane: Pane, _ line: Int) -> String {
+                let content = pane.text.string as NSString
+                let start = pane.gutter.starts[min(max(0, line), pane.gutter.starts.count - 1)]
+                let end = line + 1 < pane.gutter.starts.count ? pane.gutter.starts[line + 1] - 1 : content.length
+                return content.substring(with: NSRange(location: start, length: max(0, min(end, content.length) - start)))
+            }
+            for (paneIndex, pane) in panes.enumerated() {
                 pane.gutter.lineSigns = signs[pane.id] ?? [:]
                 guard let layout = pane.text.layoutManager else { continue }
                 let content = pane.text.string as NSString
@@ -1013,20 +1089,20 @@ struct ComparisonEditor: NSViewRepresentable {
                     switch token.kind { case .keyword: color = .systemPurple; case .string: color = .systemRed; case .comment: color = .secondaryLabelColor; case .number: color = .systemBlue }
                     layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: token.range)
                 }
-                let conflictBlocks = pane.id == "worktree" ? conflictBlocks(in: pane.text.string) : []
+                let conflictBlocks = pane.id == "worktree" ? conflictBlocks(in: texts[paneIndex]) : []
                 let conflictLines = Set(conflictBlocks.flatMap { ($0.startLine - 1)..<$0.endLine })
                 let conflictColor = EditorPreferences.color(model.deletionColor, fallback: .systemRed)
                 let changedLines = (lineChanges[pane.id] ?? []).union(conflictLines).union(pane.gutter.lineSigns.keys)
                 pane.gutter.lineBackgrounds = [:]
                 pane.gutter.changedLines = changedLines
                 pane.gutter.needsDisplay = true
-                var offset = 0
                 var changes: [NSRange] = []
                 var backgrounds: [Int: NSColor] = [:]
-                let lines = pane.text.string.components(separatedBy: "\n")
-                for (index, line) in lines.enumerated() {
-                    let length = (line as NSString).length
-                    let displayedLength = min(length + 1, content.length - offset)
+                // Same offsets/lengths as splitting on "\n": each line spans
+                // to the next line start (including its newline), the last
+                // line to the end of the document.
+                for (index, offset) in pane.gutter.starts.enumerated() {
+                    let displayedLength = (index + 1 < pane.gutter.starts.count ? pane.gutter.starts[index + 1] : content.length) - offset
                     if changedLines.contains(index) {
                         if let last = changes.last, NSMaxRange(last) == offset {
                             changes[changes.count - 1].length += displayedLength
@@ -1040,7 +1116,6 @@ struct ComparisonEditor: NSViewRepresentable {
                             backgrounds[offset] = DiffVisualStyle.lineBackground(color, dark: dark)
                         }
                     }
-                    offset += length + 1
                 }
                 pane.text.lineBackgrounds = backgrounds
                 if let diff = lineDiffs[pane.id] {
@@ -1053,10 +1128,9 @@ struct ComparisonEditor: NSViewRepresentable {
                     }
                 }
                 if model.characterDiff, let diff = lineDiffs[pane.id] {
-                    let sourceLines = baseline.text.string.components(separatedBy: "\n")
                     for block in diff.blocks() {
                         for (a, b) in zip(block.sourceLines, block.targetLines) {
-                            let chars = characterCache[pane.id]?[b] ?? CharacterDiff(source: sourceLines[a], target: lines[b])
+                            let chars = characterCache[pane.id]?[b] ?? CharacterDiff(source: lineText(baseline, a), target: lineText(pane, b))
                             for range in chars.target where range.length > 0 {
                                 let characterRange = NSRange(location: pane.gutter.starts[b] + range.location, length: range.length)
                                 var color = EditorPreferences.color(model.modificationColor, fallback: .systemOrange)
@@ -1110,13 +1184,21 @@ struct ComparisonEditor: NSViewRepresentable {
             pane.text.window?.makeFirstResponder(pane.text); active = pane.text
             reportCursor(in: pane)
         }
+        /// Baseline diffs for change navigation, from the same cache the
+        /// alignment uses, so navigation never recomputes them.
+        private func navigationDiffs(texts: [String], baseline: Int) -> [Int: TextLineDiff] {
+            guard texts.count == panes.count, texts.indices.contains(baseline) else { return [:] }
+            return Dictionary(uniqueKeysWithValues: texts.indices.filter { $0 != baseline }.map {
+                ($0, difference(sourceIndex: baseline, targetIndex: $0, texts: texts))
+            })
+        }
         private func refreshOverviews() {
             guard !panes.isEmpty else { return }
             let texts = paneTexts()
             let baseline = model.resolver != nil ? panes.firstIndex(where: { $0.id == "worktree" }) ?? 0 : 0
             if !FileText.matches(texts, navigationTexts) || baseline != navigationBaseline {
                 navigationTexts = texts; navigationBaseline = baseline
-                navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
+                navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), diffs: navigationDiffs(texts: texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
                 changeBandIndex = nil
             }
             scheduleChangeNavigationState()
@@ -1174,7 +1256,7 @@ struct ComparisonEditor: NSViewRepresentable {
             if !FileText.matches(texts, navigationTexts) || baseline != navigationBaseline {
                 navigationBaseline = baseline
                 navigationTexts = texts
-                navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
+                navigationBands = ComparisonChangeNavigation(texts: texts, baseline: baseline, conflicts: model.resolver != nil ? conflictBlocks(in: texts[baseline]) : [], cachedAlignment: currentAlignment(texts, baseline: baseline), diffs: navigationDiffs(texts: texts, baseline: baseline), rules: model.comparisonRules, endings: model.columns.map(\.lineEnding)).bands
                 changeBandIndex = nil
             }
             let focus = panes.firstIndex(where: { $0.text === focusedText || $0.text === active }) ?? baseline
@@ -1592,7 +1674,15 @@ private final class Pane: NSView {
         let width = gutter.preferredWidth
         if gutterWidth.constant != width { gutterWidth.constant = width; needsLayout = true }
     }
-    func line(atUTF16 location: Int) -> Int { max(0, (gutter.starts.lastIndex(where: { $0 <= location }) ?? 0)) }
+    func line(atUTF16 location: Int) -> Int {
+        var lower = 0
+        var upper = gutter.starts.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if gutter.starts[middle] <= location { lower = middle + 1 } else { upper = middle }
+        }
+        return max(lower - 1, 0)
+    }
     func line(atY y: CGFloat) -> Int {
         guard let layout = text.layoutManager, let container = text.textContainer, layout.numberOfGlyphs > 0 else { return 0 }
         let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: max(0, y - text.textContainerInset.height)), in: container)
@@ -1608,7 +1698,7 @@ private final class Pane: NSView {
     func y(forLine line: Int) -> CGFloat {
         guard let layout = text.layoutManager else { return 0 }
         let character = gutter.starts[min(max(0, line), gutter.starts.count - 1)]
-        if character >= (text.string as NSString).length { return layout.extraLineFragmentRect.minY + text.textContainerInset.height }
+        if character >= gutter.contentLength { return layout.extraLineFragmentRect.minY + text.textContainerInset.height }
         let glyph = layout.glyphIndexForCharacter(at: character)
         return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY + text.textContainerInset.height
     }
@@ -1680,6 +1770,7 @@ private final class LineGutter: NSView {
     weak var scroll: NSScrollView?
     private var content = ""
     fileprivate var starts = [0]
+    fileprivate var contentLength = 0
     var lineBackgrounds: [Int: NSColor] = [:]
     var searchLines = Set<Int>()
     var changedLines = Set<Int>()
@@ -1699,7 +1790,11 @@ private final class LineGutter: NSView {
         guard !FileText.matches(content, value) else { return }
         content = value
         starts = [0]
-        for (index, unit) in value.utf16.enumerated() where unit == 10 { starts.append(index + 1) }
+        contentLength = 0
+        for (index, unit) in value.utf16.enumerated() {
+            contentLength = index + 1
+            if unit == 10 { starts.append(index + 1) }
+        }
     }
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
@@ -1756,6 +1851,20 @@ private final class LineGutter: NSView {
             }
             return
         }
+        // Selection lines are fixed for the whole draw; resolving them per
+        // visible fragment would rescan every line start each time.
+        func lineIndex(atUTF16 location: Int) -> Int {
+            var lower = 0
+            var upper = starts.count
+            while lower < upper {
+                let middle = (lower + upper) / 2
+                if starts[middle] <= location { lower = middle + 1 } else { upper = middle }
+            }
+            return max(lower - 1, 0)
+        }
+        let selectedLine = lineIndex(atUTF16: text.selectedRange().location)
+        let selectionEnd = text.selectedRange().length > 0 ? NSMaxRange(text.selectedRange()) - 1 : text.selectedRange().location
+        let lastSelectedLine = lineIndex(atUTF16: selectionEnd)
         layout.enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, glyphRange, _ in
             let character = layout.characterIndexForGlyph(at: glyphRange.location)
             var lower = 0
@@ -1774,9 +1883,6 @@ private final class LineGutter: NSView {
                 NSColor.systemYellow.withAlphaComponent(0.45).setFill()
                 NSRect(x: 0, y: y, width: self.bounds.width, height: used.height).intersection(self.bounds).fill()
             }
-            let selectedLine = self.starts.lastIndex(where: { $0 <= text.selectedRange().location }) ?? 0
-            let selectionEnd = text.selectedRange().length > 0 ? NSMaxRange(text.selectedRange()) - 1 : text.selectedRange().location
-            let lastSelectedLine = self.starts.lastIndex(where: { $0 <= selectionEnd }) ?? selectedLine
             let current = (selectedLine...lastSelectedLine).contains(line) && (text as? ComparisonTextView)?.highlightCurrentLine == true
             let focused = (text as? ComparisonTextView)?.currentLineFocused == true
             if current {

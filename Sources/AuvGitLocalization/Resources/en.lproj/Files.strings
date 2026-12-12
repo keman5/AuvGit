@@ -30,3 +30,4 @@
 "type" = "Type Changed";
 
 "stagedStatus" = "Staged";
+"discardAll" = "Discard All Changes…";

@@ -52,7 +52,12 @@ final class RevisionCopyEditingTests: XCTestCase {
         XCTAssertEqual(historical.worktree.text, "historical\n")
     }
 
-    func testHeadAndIndexCopiesNeverWriteToIndexAndPreserveUnsavedWorkingCopy() async throws {
+    /// Saving the active index copy writes only the index (the parity
+    /// feature's "Save Index Draft to Index"); "Save Active Copy to Working
+    /// Tree" writes only the worktree. A HEAD copy save also lands in the
+    /// worktree and never touches the index. Every route preserves an
+    /// unsaved working-copy draft.
+    func testIndexAndHeadCopySavesWriteOnlyTheirChosenDestination() async throws {
         let (root, repo, _) = try await fixture(); defer { try? FileManager.default.removeItem(at: root) }
         let session = FileCompareSession(repository: repo, path: "file.txt")
         await session.reload()
@@ -60,12 +65,23 @@ final class RevisionCopyEditingTests: XCTestCase {
         session.edit("index", text: "index copy\n")
         let saved = await session.save(); XCTAssertTrue(saved, session.error ?? "save failed")
         XCTAssertEqual(session.draft, "pending worktree\n"); XCTAssertTrue(session.isDirty("worktree"))
+        XCTAssertFalse(session.isDirty("index"))
         let after = try await repo.fileComparison(path: "file.txt")
-        XCTAssertEqual(after.index.text, "current\n"); XCTAssertEqual(after.worktree.text, "index copy\n")
-        session.edit("worktree", text: "current\n")
+        XCTAssertEqual(after.index.text, "index copy\n"); XCTAssertEqual(after.worktree.text, "current\n")
+        XCTAssertEqual(after.head.text, "current\n")
+        session.edit("index", text: "index to worktree\n")
+        let savedToWorktree = await session.saveToWorktree(); XCTAssertTrue(savedToWorktree, session.error ?? "save failed")
+        XCTAssertEqual(session.draft, "pending worktree\n"); XCTAssertTrue(session.isDirty("worktree"))
+        let afterWorktree = try await repo.fileComparison(path: "file.txt")
+        XCTAssertEqual(afterWorktree.worktree.text, "index to worktree\n")
+        XCTAssertEqual(afterWorktree.index.text, "index copy\n")
+        await session.reload()
         session.edit("head", text: "head copy\n")
         let savedHead = await session.save(); XCTAssertTrue(savedHead, session.error ?? "save failed")
         XCTAssertEqual(session.draft, "head copy\n"); XCTAssertFalse(session.isDirty)
+        let afterHead = try await repo.fileComparison(path: "file.txt")
+        XCTAssertEqual(afterHead.worktree.text, "head copy\n")
+        XCTAssertEqual(afterHead.index.text, "index copy\n"); XCTAssertEqual(afterHead.head.text, "current\n")
     }
 
     func testStashTrackedAndUntrackedCopiesDoNotChangeStashOrIndex() async throws {
@@ -155,23 +171,29 @@ final class RevisionCopyEditingTests: XCTestCase {
         let left = try XCTUnwrap(editors(split).first(where: { $0.string == values["head"] }))
         coordinator.active = left
         coordinator.navigate(forward: true)
+        // Search matches are computed asynchronously; navigate before they
+        // land registers a pending navigation that fires on completion, so
+        // wait for the selection instead of assuming it is synchronous.
+        for _ in 0..<500 where left.selectedRange() != NSRange(location: 0, length: 4) {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertEqual(left.selectedRange(), NSRange(location: 0, length: 4))
         XCTAssertNil(commands.replaceSearch(options: ComparisonSearchOptions(query: "left"), replacement: "changed", all: true))
         XCTAssertEqual(values["head"], "changed changed\n"); XCTAssertEqual(values["worktree"], "right\n")
         coordinator.update(model(["head", "index", "worktree"])); split.resetDistribution(); coordinator.alignDisplay()
         XCTAssertTrue(editors(split).contains(where: { $0 === left }))
         coordinator.active = left
-        for _ in 0..<5 { try await Task.sleep(nanoseconds: 1_000_000) }
+        for _ in 0..<500 where !commands.canUndo { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(commands.canUndo)
         commands.undo(); XCTAssertEqual(values["head"], "left left\n")
-        for _ in 0..<5 { try await Task.sleep(nanoseconds: 1_000_000) }
+        for _ in 0..<500 where !commands.canRedo { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(commands.canRedo)
         commands.redo(); XCTAssertEqual(values["head"], "changed changed\n")
         let right = try XCTUnwrap(editors(split).first(where: { $0.string == "right\n" }))
         window.makeFirstResponder(right); coordinator.active = right
         right.insertText(" typed", replacementRange: NSRange(location: 5, length: 0))
         XCTAssertEqual(values["worktree"], "right typed\n")
-        for _ in 0..<5 { try await Task.sleep(nanoseconds: 1_000_000) }
+        for _ in 0..<500 where !commands.canUndo { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(commands.canUndo)
         commands.undo(); XCTAssertEqual(values["worktree"], "right\n")
         XCTAssertEqual(values["head"], "changed changed\n")

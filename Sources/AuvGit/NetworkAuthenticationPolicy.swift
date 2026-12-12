@@ -17,6 +17,18 @@ enum NetworkAuthenticationPolicy {
             || message.contains("http basic: access denied")
     }
 
+    static func isHostKeyFailure(_ error: Error) -> Bool {
+        let message = error.localizedDescription.lowercased()
+        return message.contains("host key verification failed")
+            || message.contains("remote host identification has changed")
+    }
+
+    /// A changed host key is never offered for one-click trust.
+    static func isChangedHostKey(_ error: Error) -> Bool {
+        error.localizedDescription.lowercased()
+            .contains("remote host identification has changed")
+    }
+
     static func prompt(for error: Error, endpoint: RemoteEndpoint) -> RemoteEndpoint.Transport? {
         switch GitFailureSummary.key(for: error.localizedDescription) {
         case "Authentication required" where endpoint.transport == .https: return .https

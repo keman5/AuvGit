@@ -30,3 +30,4 @@
 "type" = "種類変更";
 
 "stagedStatus" = "ステージ済み";
+"discardAll" = "すべての変更を破棄…";

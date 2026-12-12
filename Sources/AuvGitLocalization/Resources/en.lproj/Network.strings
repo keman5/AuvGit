@@ -67,3 +67,9 @@
 "fetchChooseTracking" = "Choose a tracking branch";
 "fetchTrackingOnly" = "This only changes the upstream setting. It does not pull, push, rebase, or change local files.";
 "authenticationTargetChanged" = "The remote configuration changed. Close this dialog and start the operation again.";
+"hostKeyVerificationFailed" = "SSH host key verification failed. Verify the server fingerprint through a trusted channel, trust it in Terminal with ssh once, then retry.";
+"hostKeyChanged" = "The remote host identification has changed. This can indicate a man-in-the-middle attack. Verify the new fingerprint through a trusted channel before connecting; AuvGit will not trust it automatically.";
+"hostKeyTrustPrompt" = "This SSH server is not trusted yet. Compare the fingerprint below with one from a trusted channel. Trusting saves it only in AuvGit's own known-hosts file, not in ~/.ssh/known_hosts.";
+"trustHostKeyAndRetry" = "Trust Host Key and Retry";
+"pullPartiallyRestored" = "Saved changes were partially restored into the workspace and the stash was retained. Do not apply the stash again directly; resolve conflicts and restore only what is still missing.";
+"pullCancelledSaved" = "Pull was cancelled after local changes were saved.";

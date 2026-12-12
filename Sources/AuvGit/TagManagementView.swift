@@ -25,6 +25,8 @@ struct TagManagementView: View {
     @State private var pending: TagRequest?
     @State private var reloadID = UUID()
     @State private var loading = true
+    @StateObject private var authentication = RemoteAuthenticationCoordinator()
+    @State private var task: Task<Void, Never>?
     struct TagRequest: Identifiable {
         let id = UUID()
         let repo: GitRepository
@@ -120,11 +122,24 @@ struct TagManagementView: View {
             Divider()
             HStack {
                 if store.isBusy { ProgressView().controlSize(.small) }
+                if task != nil {
+                    DialogButton(networkText("cancel"), role: .cancel) { task?.cancel() }
+                }
                 DialogButton(workflowText("Close"), prominent: true, role: .cancel) { dismiss() }
+                    .disabled(store.isBusy)
             }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 14)
-        }.tint(.blue).background(Color(nsColor: .windowBackgroundColor)).disabled(store.isBusy).interactiveDismissDisabled(store.isBusy).frame(width: 1020, height: 700)
+        }.tint(.blue).background(Color(nsColor: .windowBackgroundColor)).disabled(store.isBusy && task == nil).interactiveDismissDisabled(store.isBusy).frame(width: 1020, height: 700)
         // Rehosting a sheet cancels SwiftUI .task; keep these finite reads alive.
         .onAppear { Task { await reload() } }
+        .onChange(of: store.repositoryURL) { _, _ in authentication.cancel() }
+        .onDisappear { authentication.cancel() }
+        .auvGitSheet(item: $authentication.request) { request in
+            RemoteAuthenticationSheet(request: request, error: authentication.submissionError, isSubmitting: authentication.isSubmitting, submit: { submission in
+                Task { await authentication.submit(submission, requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+            }, cancel: { authentication.cancel() }, trustHostKey: {
+                Task { await authentication.trustHostKey(requestID: request.id, isCurrent: { store.canPresentAuthentication(for: request.repository) }) }
+            })
+        }
         .auvGitSheet(isPresented: $showCreate) { createSheet }
         .auvGitAlert(item: $pending) { request in
             AuvGitAlert(title: workflowText("Confirm repository change"), message: request.name + "\n" + request.remote + "\n" + output, buttons: [
@@ -186,31 +201,119 @@ struct TagManagementView: View {
         }
         dismiss()
     }
-    private func fetch() {
-        guard store.repository != nil, !store.isBusy else { return }; let target = remote
-        store.operation("Fetch") { active in _ = try await active.fetchTags(remote: target) }
-        dismiss()
-    }
-    private func preview(delete: Bool) {
-        guard let repo = store.repository, let selected = singleSelection, !store.isBusy else { return }
+    private func fetch(credential supplied: NetworkCredential? = nil,
+                       credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
+        guard let repo = store.repository, !store.isBusy, task == nil else { return }
         let target = remote
         store.isBusy = true
-        Task {
+        task = Task { @MainActor in
             await store.cancelBackgroundRepositorySync()
+            let credential = await authentication.credential(for: repo, operation: .fetch,
+                                                             remoteName: target, preferring: supplied)
             do {
-                let preview = try await repo.prepareTagSynchronization(name: selected, remote: target, delete: delete)
-                guard store.repositoryURL == repo.url else { store.isBusy = false; return }
+                _ = try await authentication.perform(with: credential) {
+                    try await repo.fetchTags(remote: target, credential: credential)
+                }
+                if let credentialSaveTarget, let credential {
+                    try? await authentication.save(credential, for: repo, operation: .fetch,
+                                                   remoteName: target, expected: credentialSaveTarget)
+                }
+                store.isBusy = false; task = nil
+                await reload()
+                store.notifyRepositoryChange(repo)
+            } catch is CancellationError {
+                output = networkText("cancelled")
+                store.isBusy = false; task = nil
+            } catch {
+                output = OperationFailure.message(error, repository: store.repositoryURL)
+                store.isBusy = false; task = nil
+                _ = await authentication.presentIfNeeded(error: error, repository: repo, operation: .fetch,
+                    remoteName: target, isCurrent: { store.canPresentAuthentication(for: repo) }) { retry in
+                    guard store.repository === repo else { return }
+                    fetch(credential: retry.credential, credentialSaveTarget: retry.credentialSaveTarget)
+                }
+            }
+        }
+    }
+    private func preview(delete: Bool, credential supplied: NetworkCredential? = nil,
+                         credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
+        guard let repo = store.repository, let selected = singleSelection, !store.isBusy, task == nil else { return }
+        let target = remote
+        store.isBusy = true
+        task = Task { @MainActor in
+            await store.cancelBackgroundRepositorySync()
+            let credential = await authentication.credential(for: repo, operation: .push,
+                                                             remoteName: target, preferring: supplied)
+            do {
+                let preview = try await authentication.perform(with: credential) {
+                    try await repo.prepareTagSynchronization(name: selected, remote: target, delete: delete,
+                                                             credential: credential)
+                }
+                if let credentialSaveTarget, let credential {
+                    try? await authentication.save(credential, for: repo, operation: .push,
+                                                   remoteName: target, expected: credentialSaveTarget)
+                }
+                guard store.repositoryURL == repo.url else { store.isBusy = false; task = nil; return }
                 output = preview.output
                 pending = TagRequest(repo: repo, name: selected, remote: target, delete: delete, local: false, objectHash: nil, synchronization: preview)
-            } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }; store.isBusy = false }
-    }
-    private func publish(_ request: TagRequest) {
-        guard store.repositoryURL == request.repo.url, !store.isBusy else { return }
-        pending = nil
-        store.operation(request.delete ? "Delete tag" : "Push") { active in
-            if let hash = request.objectHash { try await active.deleteManagedTag(name: request.name, expectedObjectHash: hash) }
-            else if let preview = request.synchronization { _ = try await active.synchronizeTag(preview) }
+                store.isBusy = false; task = nil
+            } catch is CancellationError {
+                output = networkText("cancelled")
+                store.isBusy = false; task = nil
+            } catch {
+                output = OperationFailure.message(error, repository: store.repositoryURL)
+                store.isBusy = false; task = nil
+                _ = await authentication.presentIfNeeded(error: error, repository: repo, operation: .push,
+                    remoteName: target, isCurrent: { store.canPresentAuthentication(for: repo) }) { retry in
+                    guard store.repository === repo else { return }
+                    preview(delete: delete, credential: retry.credential,
+                            credentialSaveTarget: retry.credentialSaveTarget)
+                }
+            }
         }
-        dismiss()
+    }
+    private func publish(_ request: TagRequest, credential supplied: NetworkCredential? = nil,
+                         credentialSaveTarget: RemoteAuthenticationTarget? = nil) {
+        guard store.repositoryURL == request.repo.url, !store.isBusy, task == nil else { return }
+        pending = nil
+        let repo = request.repo
+        store.isBusy = true
+        task = Task { @MainActor in
+            await store.cancelBackgroundRepositorySync()
+            let credential = request.synchronization == nil ? nil
+                : await authentication.credential(for: repo, operation: .push,
+                                                  remoteName: request.remote, preferring: supplied)
+            do {
+                if let hash = request.objectHash {
+                    try await repo.deleteManagedTag(name: request.name, expectedObjectHash: hash)
+                } else if let preview = request.synchronization {
+                    _ = try await authentication.perform(with: credential) {
+                        try await repo.synchronizeTag(preview, credential: credential)
+                    }
+                    if let credentialSaveTarget, let credential {
+                        try? await authentication.save(credential, for: repo, operation: .push,
+                                                       remoteName: request.remote, expected: credentialSaveTarget)
+                    }
+                }
+                store.isBusy = false; task = nil
+                await reload()
+                store.notifyRepositoryChange(repo)
+                dismiss()
+            } catch is CancellationError {
+                output = networkText("cancelled")
+                store.isBusy = false; task = nil
+            } catch {
+                output = OperationFailure.message(error, repository: store.repositoryURL)
+                store.isBusy = false; task = nil
+                if request.synchronization != nil {
+                    _ = await authentication.presentIfNeeded(error: error, repository: repo, operation: .push,
+                        remoteName: request.remote, isCurrent: { store.canPresentAuthentication(for: repo) }) { retry in
+                        guard store.repository === repo else { return }
+                        publish(request, credential: retry.credential,
+                                credentialSaveTarget: retry.credentialSaveTarget)
+                    }
+                }
+            }
+        }
     }
 }

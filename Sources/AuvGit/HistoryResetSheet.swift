@@ -7,6 +7,9 @@ struct HistoryResetRequest: Identifiable {
     let commit: GitCommit
     let repositoryURL: URL
     let advanced: Bool
+    /// True when no commit was selected and the target fell back to HEAD;
+    /// the sheet must say so instead of implying a selected commit.
+    var targetsHeadWithoutSelection = false
 }
 
 @MainActor
@@ -15,6 +18,7 @@ extension RepositoryStore {
         guard let repository, !isBusy else { return nil }
         // Menu and toolbar clicks can move focus without changing the selected commit.
         let commit: GitCommit?
+        var targetsHeadWithoutSelection = false
         if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }) {
             if let selected = commits.first(where: { $0.hash == selectedCommit }) {
                 commit = selected
@@ -22,10 +26,12 @@ extension RepositoryStore {
                 commit = try await repository.log(limit: 1, ref: selectedCommit).first
             }
         } else {
+            targetsHeadWithoutSelection = true
             commit = try await repository.log(limit: 1, ref: "HEAD").first
         }
         guard let commit, self.repository === repository, !isBusy else { return nil }
-        return HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: advanced)
+        return HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: advanced,
+                                   targetsHeadWithoutSelection: targetsHeadWithoutSelection)
     }
 
     func startHistoryReset(_ request: HistoryResetRequest, mode: GitResetMode, context: GitResetContext,
@@ -55,6 +61,10 @@ struct HistoryResetSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(historyActionText(request.advanced ? "resetAdvanced" : "reset")).font(.title3.weight(.semibold))
+            if request.targetsHeadWithoutSelection {
+                Label(text("headFallback"), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            }
             Text(request.commit.subject).lineLimit(3)
             Text(request.commit.hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
             if let context {

@@ -3,6 +3,14 @@ import SwiftUI
 import GitCore
 import AuvGitLocalization
 
+/// Arrays sharing a buffer cannot have diverged: the retained copy forces
+/// copy-on-write before any mutation elsewhere. Lets table coordinators
+/// skip an O(n) equality scan on every SwiftUI body pass.
+func sameArrayBuffer<T>(_ lhs: [T], _ rhs: [T]) -> Bool {
+    lhs.count == rhs.count
+        && (lhs.isEmpty || lhs.withUnsafeBufferPointer { $0.baseAddress } == rhs.withUnsafeBufferPointer { $0.baseAddress })
+}
+
 /// Native row reuse avoids SwiftUI building an identity graph for every workspace file.
 struct WorkspaceNativeFilesTable: NSViewRepresentable {
     let rows: [WorkspaceFileRow]
@@ -230,8 +238,12 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
         }
         func update(_ value: WorkspaceNativeFilesTable, restoresPresentation: Bool = false) {
             guard let table else { return }
-            let sourceFilesChanged = parent.files != value.files
-            let changed = parent.repository?.url != value.repository?.url || !rows.elementsEqual(value.rows, by: { $0.path == $1.path && $0.file == $1.file })
+            let sourceFilesChanged = !sameArrayBuffer(parent.files, value.files) && parent.files != value.files
+            // A repository switch retains the previous rows until the new
+            // preparation lands; identical rows need no index rebuild or
+            // reload, only a new mouse-tracking generation.
+            let rowsChanged = !sameArrayBuffer(rows, value.rows) && !rows.elementsEqual(value.rows, by: { $0.path == $1.path && $0.file == $1.file })
+            let changed = parent.repository?.url != value.repository?.url || rowsChanged
             let languageChanged = columnLanguage != L10n.language
             columnLanguage = L10n.language
             parent = value
@@ -243,12 +255,12 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
             table.fileToolTipsEnabled = value.isEnabled && value.isReady && !value.isBusy
             updating = true
             defer { updating = false }
-            if changed {
-                generation = UUID()
+            if changed { generation = UUID() }
+            if rowsChanged {
                 rows = value.rows
                 pathIndices = Dictionary(rows.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { first, _ in first })
             }
-            if changed || restoresPresentation || table.numberOfRows != rows.count {
+            if rowsChanged || restoresPresentation || table.numberOfRows != rows.count {
                 table.reloadData()
             }
             for column in table.tableColumns {
@@ -273,9 +285,14 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
             }
             if table.sortDescriptors != descriptors { table.sortDescriptors = descriptors }
             if languageChanged || (sourceFilesChanged && !changed) { table.refreshFileToolTips() }
-            let indices = IndexSet(value.selection.compactMap { pathIndices[$0] }.sorted())
-            // Focus invalidation can reach SwiftUI while AppKit is still tracking the click.
-            if (!table.isTrackingMouse || changed), table.selectedRowIndexes != indices { table.selectRowIndexes(indices, byExtendingSelection: false) }
+            // While retained rows from the previous repository are showing,
+            // the new selection cannot map onto them; syncing would only
+            // deselect everything and redo the work when the rows land.
+            if value.isReady || restoresPresentation {
+                let indices = IndexSet(value.selection.compactMap { pathIndices[$0] }.sorted())
+                // Focus invalidation can reach SwiftUI while AppKit is still tracking the click.
+                if (!table.isTrackingMouse || changed), table.selectedRowIndexes != indices { table.selectRowIndexes(indices, byExtendingSelection: false) }
+            }
             if restoresPresentation, let scroll = table.enclosingScrollView {
                 scroll.tile()
                 let clip = scroll.contentView

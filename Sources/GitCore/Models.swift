@@ -56,7 +56,9 @@ public struct GitFile: Identifiable, Hashable, Sendable, Codable {
     }
 }
 public struct GitBranch: Identifiable, Hashable, Sendable, Codable {
-    public var id: String { name }
+    /// Full ref name: a local `origin/main` and the remote `origin/main`
+    /// must not collide in identity-driven lists.
+    public var id: String { (isRemote ? "refs/remotes/" : "refs/heads/") + name }
     public let name: String
     public let isCurrent: Bool
     public let isRemote: Bool
@@ -150,6 +152,10 @@ public struct GitCommitFile: Identifiable, Hashable, Sendable, Codable {
     public let path: String
     public let status: String
     public let originalPath: String?
+    /// True when the path contains U+FFFD, which is how a non-UTF-8 path
+    /// survives lossy decoding; such a path will not match the real tree
+    /// entry in follow-up diff/blame calls and should be flagged, not used.
+    public var hasLossyEncoding: Bool { path.contains("\u{FFFD}") || (originalPath?.contains("\u{FFFD}") ?? false) }
     public init(path: String, status: String, originalPath: String? = nil) { self.path = path; self.status = status; self.originalPath = originalPath }
 }
 public struct GitCommitLineStats: Hashable, Sendable {
@@ -158,7 +164,8 @@ public struct GitCommitLineStats: Hashable, Sendable {
     public init(additions: Int, deletions: Int) { self.additions = additions; self.deletions = deletions }
 }
 public struct GitStash: Identifiable, Hashable, Sendable, Codable {
-    public var id: String { ref }
+    /// Hash identity survives index shifts when another stash is dropped.
+    public var id: String { hash.isEmpty ? ref : hash }
     public let ref: String
     public let subject: String
     public let hash: String
