@@ -156,6 +156,77 @@ final class AuditFix4WorkspaceTests: XCTestCase {
         XCTAssertTrue(status.contains { $0.path == "new.txt" && $0.isUntracked })
     }
 
+    func testConfirmationReopensWhenAnotherTrackedFileChanges() async throws {
+        let (root, repo) = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write(root, "first.txt", "base")
+        try write(root, "second.txt", "base")
+        try await repo.stage(paths: ["first.txt", "second.txt"])
+        try await repo.commit(message: "Base")
+        let head = try await repo.workflowRevision("HEAD")
+        try write(root, "first.txt", "changed")
+        try write(root, "new.txt", "untracked")
+        let store = makeStore(repo)
+        defer { store.closeTransientSession() }
+        store.files = try await repo.status()
+        store.commitMessage = "Commit all"
+        store.commit()
+        try await waitIdle(store)
+        let request = try XCTUnwrap(store.workspaceCommitRequest)
+        try write(root, "second.txt", "changed after confirmation")
+        store.confirmWorkspaceCommit(request, includeUntracked: true)
+        try await waitIdle(store)
+        let replacement = try XCTUnwrap(store.workspaceCommitRequest)
+        XCTAssertNotEqual(replacement.id, request.id)
+        XCTAssertEqual(replacement.summary.totalCount, 3)
+        let unchanged = try await repo.workflowRevision("HEAD")
+        XCTAssertEqual(unchanged, head)
+        let index = try await repo.workflowRead(["diff", "--cached", "--name-only"])
+        XCTAssertTrue(index.isEmpty)
+        store.confirmWorkspaceCommit(replacement, includeUntracked: false)
+        try await waitIdle(store)
+        XCTAssertNil(store.error)
+        let content = try await repo.workflowRead(["show", "HEAD:second.txt"])
+        XCTAssertEqual(content, "changed after confirmation")
+    }
+
+    func testRebaseEditStopAmendWorksThroughStore() async throws {
+        let (root, repo) = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write(root, "file.txt", "base")
+        try await repo.stage(paths: ["file.txt"])
+        try await repo.commit(message: "Base")
+        let head = try await repo.workflowRevision("HEAD")
+        let rebase = root.appendingPathComponent(".git/rebase-merge")
+        try FileManager.default.createDirectory(at: rebase, withIntermediateDirectories: true)
+        let store = makeStore(repo)
+        defer { store.closeTransientSession() }
+        store.repositoryOperation = .rebase
+        store.amend = true
+        store.commitMessage = "Edited"
+        XCTAssertFalse(store.canCommit, "Conflict and break stops cannot amend")
+        try Data(head.utf8).write(to: rebase.appendingPathComponent("amend"))
+        let state = try await repo.changeState(files: [])
+        XCTAssertEqual(state.rebaseEditStop, true)
+        store.rebaseEditStop = state.rebaseEditStop == true
+        XCTAssertTrue(store.canCommit)
+        store.amend = false
+        XCTAssertFalse(store.canCommit, "Ordinary commits remain blocked")
+        store.amend = true
+        store.commit()
+        try await waitIdle(store)
+        XCTAssertNil(store.error)
+        let subject = try await repo.workflowRead(["show", "-s", "--format=%s", "HEAD"])
+        XCTAssertEqual(subject.trimmingCharacters(in: .newlines), "Edited")
+        // Cached eligibility must be checked against live Git state again.
+        try FileManager.default.removeItem(at: rebase.appendingPathComponent("amend"))
+        store.amend = true
+        store.commitMessage = "Stale edit state"
+        store.commit()
+        try await waitIdle(store)
+        XCTAssertNotNil(store.error)
+    }
+
     // M6
     func testGenerationStopsAfterBoundedRetriesWhenInputKeepsChanging() async throws {
         let (root, repo) = try await makeRepo()

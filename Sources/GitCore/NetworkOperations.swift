@@ -350,80 +350,75 @@ extension GitRepository {
                         }
                         sshCommand = executable + " -oBatchMode=yes" + ssh.dropFirst(executable.count) + SSHHostKeyTrust.sshOptions
                     }
-                    let advertised = try await GitProcess.run(at: url, arguments: prefix + ["ls-remote", "--heads", "--", remote],
-                        timeout: 10, environmentOverrides: environment, noninteractive: credential == nil, sshCommand: sshCommand).text
-                    let tracking = try await GitProcess.run(at: url, arguments: ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/" + remote + "/"], timeout: 10).text
-                    let trackingLines = tracking.split(separator: "\n").map(String.init)
-                        .filter { !$0.hasSuffix(" refs/remotes/" + remote + "/HEAD") }
-                    let localHeads = Set(trackingLines.map { line in
-                        line.replacingOccurrences(of: " refs/remotes/" + remote + "/", with: " refs/heads/")
-                    })
-                    let advertisedHeads = Set(advertised.split(separator: "\n").compactMap { line -> String? in
-                        let fields = line.split(whereSeparator: { $0.isWhitespace })
-                        return fields.count == 2 ? String(fields[0]) + " " + String(fields[1]) : nil
-                    })
                     let specs = try await GitProcess.run(at: url, arguments: [
                         "config", "--get-all", "remote." + remote + ".fetch"
                     ], allowedCodes: [0, 1], timeout: 10).text.split(separator: "\n").map(String.init)
-                    let wildcard = "+refs/heads/*:refs/remotes/" + remote + "/*"
-                    // Only heads the configured mapping would fetch count as
-                    // changes; excluded branches must not trigger a fetch.
-                    let relevantHeads: Set<String>
-                    if specs == [wildcard] || specs.isEmpty {
-                        relevantHeads = advertisedHeads
-                    } else {
-                        func matches(_ pattern: String, _ ref: String) -> Bool {
-                            if let star = pattern.firstIndex(of: "*") {
-                                return ref.hasPrefix(pattern[..<star])
-                                    && ref.hasSuffix(pattern[pattern.index(after: star)...])
+                    let trackingPrefix = "refs/remotes/" + remote + "/"
+                    let negative = specs.filter { $0.hasPrefix("^") }.map { String($0.dropFirst()) }
+                    let positive = specs.filter { !$0.hasPrefix("^") }.map {
+                        $0.drop(while: { $0 == "+" }).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                    }
+                    // Automatic fetches may update only this remote's tracking
+                    // namespace. Freeze the validated refspecs for execution too.
+                    guard !positive.isEmpty, positive.allSatisfy({
+                        $0.count == 2 && $0[0].hasPrefix("refs/heads/")
+                            && $0[1].hasPrefix(trackingPrefix)
+                            && !$0[1].split(separator: "/").contains("..")
+                    }) else {
+                        throw GitError("Background refresh requires fetch mappings into " + trackingPrefix + ". Fetch manually to use this mapping.")
+                    }
+                    func mapped(_ value: String, from pattern: String, to destination: String) -> String? {
+                        guard let star = pattern.firstIndex(of: "*") else {
+                            return value == pattern ? destination : nil
+                        }
+                        let prefix = pattern[..<star], suffix = pattern[pattern.index(after: star)...]
+                        guard value.count >= prefix.count + suffix.count,
+                              value.hasPrefix(prefix), value.hasSuffix(suffix) else { return nil }
+                        let middle = value.dropFirst(prefix.count).dropLast(suffix.count)
+                        return destination.replacingOccurrences(of: "*", with: String(middle))
+                    }
+                    func excluded(_ ref: String) -> Bool {
+                        negative.contains { mapped(ref, from: $0, to: "") != nil }
+                    }
+                    let advertised = try await GitProcess.run(at: url, arguments: prefix + ["ls-remote", "--heads", "--", remote],
+                        timeout: 10, environmentOverrides: environment, noninteractive: credential == nil, sshCommand: sshCommand).text
+                    let tracking = try await GitProcess.run(at: url, arguments: ["for-each-ref", "--format=%(objectname) %(refname) %(symref)", trackingPrefix], timeout: 10).text
+                    let local = Dictionary(tracking.split(separator: "\n").compactMap { line -> (String, String)? in
+                        let fields = line.split(separator: " ")
+                        guard fields.count == 2 else { return nil }
+                        return (String(fields[1]), String(fields[0]))
+                    }, uniquingKeysWith: { first, _ in first })
+                    var expected: [String: String] = [:]
+                    for line in advertised.split(separator: "\n") {
+                        let fields = line.split(whereSeparator: { $0.isWhitespace })
+                        guard fields.count == 2 else { continue }
+                        let source = String(fields[1])
+                        guard !excluded(source) else { continue }
+                        for spec in positive {
+                            if let target = mapped(source, from: spec[0], to: spec[1]) {
+                                expected[target] = String(fields[0])
                             }
-                            return pattern == ref
-                        }
-                        let positive = specs.filter { !$0.hasPrefix("^") }.map {
-                            String($0.trimmingCharacters(in: CharacterSet(charactersIn: "+"))
-                                .split(separator: ":", maxSplits: 1).first ?? "")
-                        }
-                        let negative = specs.filter { $0.hasPrefix("^") }.map { String($0.dropFirst()) }
-                        relevantHeads = advertisedHeads.filter { head in
-                            guard let ref = head.split(separator: " ").last.map(String.init) else { return false }
-                            return positive.contains { matches($0, ref) }
-                                && !negative.contains { matches($0, ref) }
                         }
                     }
-                    let advertisedNames = Set(relevantHeads.compactMap { $0.split(separator: " ").last.map(String.init) })
-                    let localNames = Set(localHeads.compactMap { $0.split(separator: " ").last.map(String.init) })
-                    // A deleted remote branch is also a change, so pruning
-                    // (when the preference allows it) can remove its record.
-                    // For a custom mapping only tracking refs that mapping
-                    // owns can be stale.
-                    let ownedLocalNames = specs == [wildcard] ? localNames : localNames.filter { name in
-                        specs.contains {
-                            $0.hasSuffix(":refs/remotes/" + remote + "/"
-                                + name.dropFirst("refs/heads/".count))
-                                || $0.hasSuffix(":refs/remotes/" + remote + "/*")
+                    let stale = local.keys.contains { target in
+                        expected[target] == nil && positive.contains { spec in
+                            guard let source = mapped(target, from: spec[1], to: spec[0]) else { return false }
+                            return !excluded(source)
                         }
                     }
-                    let changed = !relevantHeads.isSubset(of: localHeads)
-                        || !ownedLocalNames.isSubset(of: advertisedNames)
+                    let pruneEnabled = GitRuntimePreferences.shared.fetchPrune
+                    let changed = expected.contains { local[$0.key] != $0.value } || (pruneEnabled && stale)
                     guard changed else { return }
                     let current = try? await effectiveRemoteURL(remote, timeout: 30)
                     try Task.checkCancellation()
                     guard current == endpoint else {
                         throw GitError("The remote changed during background refresh. Fetch again to check the updated remote.")
                     }
-                    // Respect the configured fetch mapping (single-branch
-                    // clones, negative refspecs); only the standard wildcard
-                    // mapping uses the explicit fast-path refspec.
-                    let prune = GitRuntimePreferences.shared.fetchPrune ? "--prune" : "--no-prune"
-                    var fetchArguments = prefix + [
+                    let prune = pruneEnabled ? "--prune" : "--no-prune"
+                    let fetchArguments = prefix + [
                         "fetch", "--quiet", prune, "--no-prune-tags", "--no-tags", "--no-recurse-submodules",
-                        "--no-write-fetch-head", "--no-auto-maintenance"
-                    ]
-                    if specs == [wildcard] {
-                        fetchArguments += ["--refmap=", "--", remote, wildcard]
-                    } else {
-                        fetchArguments += ["--", remote]
-                    }
+                        "--no-write-fetch-head", "--no-auto-maintenance", "--refmap=", "--", remote
+                    ] + specs
                     _ = try await GitProcess.run(at: url, arguments: fetchArguments,
                         timeout: 30, environmentOverrides: environment,
                         noninteractive: credential == nil, sshCommand: sshCommand,

@@ -116,6 +116,100 @@ final class AuditFix5BranchRemoteTests: XCTestCase {
         XCTAssertEqual(pruned.code, 128, "Deleted remote branch tracking record must be pruned")
     }
 
+    func testBackgroundFetchRejectsLocalBranchDestination() async throws {
+        let f = try await remoteFixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let before = try await f.clone.workflowRevision("HEAD")
+        _ = try await f.clone.workflowRead(["branch", "precious", before])
+        _ = try await f.producer.workflowRead(["commit", "--allow-empty", "-m", "next"])
+        _ = try await f.producer.workflowRead(["push", "origin", "main"])
+        _ = try await f.clone.workflowRead(["config", "remote.origin.fetch", "+refs/heads/main:refs/heads/precious"])
+        do {
+            try await f.clone.backgroundFetch()
+            XCTFail("Automatic fetch must reject writes to local branches")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("fetch mappings"), "\(error)")
+        }
+        let after = try await f.clone.workflowRevision("refs/heads/precious")
+        XCTAssertEqual(after, before)
+    }
+
+    func testBackgroundFetchMapsRenamedTrackingRefsAndHonorsDisabledPruning() async throws {
+        let preference = "auvgit.network.fetchPrune"
+        let previous = UserDefaults.standard.object(forKey: preference)
+        UserDefaults.standard.set(false, forKey: preference)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: preference) }
+            else { UserDefaults.standard.removeObject(forKey: preference) }
+        }
+        let f = try await remoteFixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        _ = try await f.clone.workflowRead(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/mapped/*"])
+        _ = try await f.producer.workflowRead(["push", "origin", "HEAD:refs/heads/dev"])
+        let count = f.root.appendingPathComponent("fetch-count")
+        let git = try wrapper(in: f.root, script: """
+        #!/bin/sh
+        for arg in "$@"; do
+          if [ "$arg" = "fetch" ]; then echo fetch >> "\(count.path)"; fi
+        done
+        exec /usr/bin/git "$@"
+        """)
+        let oldExecutable = UserDefaults.standard.string(forKey: "auvgit.git.executablePath")
+        setExecutable(git.path)
+        defer { setExecutable(oldExecutable) }
+        try await f.clone.backgroundFetch()
+        let mapped = try await f.clone.workflowRevision("refs/remotes/origin/mapped/main")
+        let main = try await f.producer.workflowRevision("main")
+        XCTAssertEqual(mapped, main)
+        _ = try await f.producer.workflowRead(["push", "origin", ":refs/heads/dev"])
+        try await f.clone.backgroundFetch()
+        try await f.clone.backgroundFetch()
+        let calls = try String(contentsOf: count, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(calls.count, 1, "Deleted branches and renamed tracking refs must not cause repeated fetches")
+        let retained = try await f.clone.workflowRevision("refs/remotes/origin/mapped/dev")
+        XCTAssertEqual(retained, main)
+        UserDefaults.standard.set(true, forKey: preference)
+        try await f.clone.backgroundFetch()
+        let deleted = try await GitProcess.run(at: f.clone.url, arguments: ["rev-parse", "--verify", "refs/remotes/origin/mapped/dev"], allowedCodes: [0, 128])
+        XCTAssertEqual(deleted.code, 128)
+    }
+
+    func testForceDeletePreservesBranchesReservedByRebaseAndBisect() async throws {
+        let f = try await remoteFixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        _ = try await f.clone.workflowRead(["checkout", "-b", "review"])
+        _ = try await f.clone.workflowRead(["commit", "--allow-empty", "-m", "second"])
+        _ = try await f.clone.workflowRead(["commit", "--allow-empty", "-m", "third"])
+        let tip = try await f.clone.workflowRevision("review")
+        _ = try await GitProcess.run(at: f.clone.url, arguments: ["rebase", "-i", "main"],
+            environmentOverrides: ["GIT_SEQUENCE_EDITOR": "sed -i '' 's/^pick/edit/'"])
+        // Captured confirmation predates the rebase; HEAD is now detached.
+        do {
+            try await f.clone.deleteBranch(name: "review", force: true, expectedHash: tip)
+            XCTFail("A branch reserved by rebase must survive")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("in-progress operation"), "\(error)")
+        }
+        let stillPresent = try await f.clone.workflowRevision("review")
+        XCTAssertEqual(stillPresent, tip)
+        _ = try await f.clone.workflowRead(["rebase", "--abort"])
+        _ = try await f.clone.workflowRead(["checkout", "main"])
+        let linked = f.root.appendingPathComponent("linked")
+        _ = try await f.clone.workflowRead(["worktree", "add", linked.path, "review"])
+        _ = try await GitProcess.run(at: linked, arguments: ["bisect", "start", "review", "main"])
+        do {
+            try await f.clone.deleteBranch(name: "review", force: true, expectedHash: tip)
+            XCTFail("A branch reserved by bisect in another worktree must survive")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("in-progress operation"), "\(error)")
+        }
+        _ = try await GitProcess.run(at: linked, arguments: ["bisect", "reset"])
+        _ = try await GitProcess.run(at: linked, arguments: ["switch", "--detach"])
+        try await f.clone.deleteBranch(name: "review", force: true, expectedHash: tip)
+        let deleted = try await GitProcess.run(at: f.clone.url, arguments: ["rev-parse", "--verify", "refs/heads/review"], allowedCodes: [0, 128])
+        XCTAssertEqual(deleted.code, 128)
+    }
+
     // M2
     func testTagPushUsesStoredCredential() async throws {
         let root = try tempRoot(); defer { try? FileManager.default.removeItem(at: root) }

@@ -93,7 +93,7 @@ final class RepositoryStore: ObservableObject {
     @Published var repository: GitRepository? {
         didSet {
             if oldValue !== repository {
-                repositoryOperation = nil; recreatableConflicts = []
+                repositoryOperation = nil; rebaseEditStop = false; recreatableConflicts = []
                 historySelectionTask?.cancel(); historySelectionVersion = UUID()
                 selectedHistoryIDs = []; historyComparisonRange = nil; displaysHistorySelection = false; graphHeadCommitID = nil
                 detailTask?.cancel(); diffTask?.cancel()
@@ -104,6 +104,7 @@ final class RepositoryStore: ObservableObject {
     }
     @Published var recreatableConflicts: Set<String> = []
     @Published var repositoryOperation: RepositoryOperationState?
+    @Published var rebaseEditStop = false
     @Published var repositoryURL: URL?
     @Published var openRepositories: [String] = []
     private let persistsSession: Bool
@@ -1363,6 +1364,7 @@ final class RepositoryStore: ObservableObject {
             let observedState = try await stateRead
             guard isCurrent() else { return }
             repositoryOperation = observedState.operation
+            rebaseEditStop = observedState.rebaseEditStop == true
             recreatableConflicts = observedState.recreatableConflicts ?? []
             if followsCurrentBranch, !reuseMetadata {
                 let head = result.2 + "|" + ((try? await repository.workflowRevision("HEAD")) ?? "")
@@ -1508,6 +1510,7 @@ final class RepositoryStore: ObservableObject {
             let state = try await repository.changeState(files: newFiles)
             guard isCurrent() else { return }
             repositoryOperation = state.operation
+            rebaseEditStop = state.rebaseEditStop == true
             recreatableConflicts = state.recreatableConflicts ?? []
             if workspaceStatusFailure != nil { workspaceStatusFailure = nil; errorMessage = nil }
             sidebarState.updateChangeCount(newFiles.count, path: repository.url.path)
@@ -1704,6 +1707,7 @@ final class RepositoryStore: ObservableObject {
         files = snapshot.files; filesGeneration = snapshot.filesGeneration
         branches = snapshot.branches; remoteNames = snapshot.remoteNames; branch = snapshot.branch; stashes = snapshot.stashes
         repositoryOperation = snapshot.observedState?.operation
+        rebaseEditStop = snapshot.observedState?.rebaseEditStop == true
         recreatableConflicts = snapshot.observedState?.recreatableConflicts ?? []
         incomingHistory = snapshot.incomingCommits; incomingHistoryHasMore = snapshot.hasMoreIncoming
         lastObservedState = snapshot.observedState; lastHistoryState = snapshot.historyState; lastMainHistoryHead = snapshot.mainHistoryHead

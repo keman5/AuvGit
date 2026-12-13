@@ -14,14 +14,16 @@ public enum RepositoryOperationState: String, Codable, Sendable {
 public struct RepositoryChangeState: Equatable, Sendable, Codable {
     public let history: String
     public let operation: RepositoryOperationState?
+    public let rebaseEditStop: Bool?
     public let recreatableConflicts: Set<String>?
     private let index: String
     private let files: [GitFile]
     private let worktree: [String]
 
-    public init(history: String, index: String, files: [GitFile], root: URL, operation: RepositoryOperationState? = nil, recreatableConflicts: Set<String> = []) {
+    public init(history: String, index: String, files: [GitFile], root: URL, operation: RepositoryOperationState? = nil, recreatableConflicts: Set<String> = [], rebaseEditStop: Bool = false) {
         self.history = history
         self.operation = operation
+        self.rebaseEditStop = rebaseEditStop ? true : nil
         self.recreatableConflicts = recreatableConflicts.isEmpty ? nil : recreatableConflicts
         self.index = index
         self.files = files.sorted { $0.path < $1.path }
@@ -32,7 +34,7 @@ public struct RepositoryChangeState: Equatable, Sendable, Codable {
         }
     }
     public func refreshingWorktree(files: [GitFile], root: URL) -> Self {
-        Self(history: history, index: index, files: files, root: root, operation: operation, recreatableConflicts: recreatableConflicts ?? [])
+        Self(history: history, index: index, files: files, root: root, operation: operation, recreatableConflicts: recreatableConflicts ?? [], rebaseEditStop: rebaseEditStop == true)
     }
 }
 
@@ -97,7 +99,9 @@ public extension GitRepository {
             return "\0stash:\(modified.map(String.init) ?? "missing"):\(String(describing: attributes[.size])):\(String(describing: attributes[.systemFileNumber]))"
         } ?? ""
         let (head, refs) = try await references
-        return try await RepositoryChangeState(history: head + refs + configurationIdentity + stashIdentity, index: index, files: files, root: url, operation: operation, recreatableConflicts: undo)
+        let currentOperation = try await operation
+        let editStop = currentOperation == .rebase ? try await rebaseStoppedForEdit() : false
+        return try await RepositoryChangeState(history: head + refs + configurationIdentity + stashIdentity, index: index, files: files, root: url, operation: currentOperation, recreatableConflicts: undo, rebaseEditStop: editStop)
     }
 
     func recreatableConflictPaths() async throws -> Set<String> {

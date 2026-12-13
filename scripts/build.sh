@@ -71,6 +71,8 @@ test_preset --test-context-focus NativeFocusAppearanceTests
 test_preset --test-refresh "${AUVGIT_REFRESH_TEST_FILTER:-ForegroundRefreshTests|RepositoryRemoteSyncTests|WorkspaceProjectsTests}"
 test_preset --test-file-sorting 'LogFileSortingTests|WorkspaceFilePreparationTests|WorkspaceNativeFilesTableTests|NativeCompactHistoryTableTests|LogWindowSelectionFocusTests' release
 
+test_preset --test-review-fixes 'AuditFix4WorkspaceTests|AuditFix5BranchRemoteTests|BackgroundFetchTests|RepositoryChangeStateTests|GitInteractionTests|WorkspaceCommitTests' debug 'testHiddenWorkspaceCommitSheetButtonCommitsTrackedChangesAndKeepsUntrackedFile'
+
 usage() {
   print "Usage: $0 [--no-install|--help|--check-architecture|--test-…]"
   print -rl -- "${test_flags[@]}"

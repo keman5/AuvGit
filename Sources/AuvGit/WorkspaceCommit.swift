@@ -2,15 +2,17 @@ import SwiftUI
 import GitCore
 import AuvGitLocalization
 
-/// Staged/untracked path sets captured when the commit confirmation sheet
+/// Staged, untracked and unstaged files captured when the commit confirmation sheet
 /// opens, so a change made while it is open cannot silently shrink the
 /// scope the user just confirmed.
 struct WorkspaceCommitScope: Equatable {
     let stagedPaths: Set<String>
     let untrackedPaths: Set<String>
+    let unstagedFiles: Set<GitFile>
     init(files: [GitFile]) {
         stagedPaths = Set(files.filter(\.isStaged).map(\.path))
         untrackedPaths = Set(files.filter(\.isUntracked).map(\.path))
+        unstagedFiles = Set(files.filter(\.isUnstaged))
     }
 }
 
@@ -99,13 +101,13 @@ extension RepositoryStore {
             workspaceCommitRequest == nil &&
             !commitMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             (amend || !files.isEmpty) && !hasConflict &&
-            repositoryOperation?.requiresContinue != true &&
+            (repositoryOperation?.requiresContinue != true || (amend && repositoryOperation == .rebase && rebaseEditStop)) &&
             !(amend && repositoryOperation == .merge)
         if let operation = repositoryOperation {
-            if operation.requiresContinue {
+            if operation.requiresContinue && !(amend && operation == .rebase && rebaseEditStop) {
                 return (workflowText("Finish the in-progress operation with Continue before committing."), canCommit)
             }
-            if amend { return (workflowText("Cannot amend while a merge is in progress."), canCommit) }
+            if amend && operation == .merge { return (workflowText("Cannot amend while a merge is in progress."), canCommit) }
         }
         if staged > 0 {
             return (L10n.text("Only %ld staged file(s) will be committed.", table: "Workflow", arguments: [staged]), canCommit)
@@ -130,16 +132,17 @@ extension RepositoryStore {
             do {
                 let current = try await repository.status()
                 let operationState = try await repository.operationState()
+                let editStop = operationState == .rebase && amending ? try await repository.rebaseStoppedForEdit() : false
                 guard self.repository === repository else { isBusy = false; return }
                 isBusy = false
                 guard !current.contains(where: \.isConflict) else {
                     throw GitError(workflowText("Resolve conflicts before committing."))
                 }
                 if let operationState {
-                    if operationState.requiresContinue {
+                    if operationState.requiresContinue && !editStop {
                         throw GitError(workflowText("Finish the in-progress operation with Continue before committing."))
                     }
-                    if amending { throw GitError(workflowText("Cannot amend while a merge is in progress.")) }
+                    if amending && operationState == .merge { throw GitError(workflowText("Cannot amend while a merge is in progress.")) }
                 }
                 let scope = WorkspaceCommitScope(files: current)
                 let needsSheet = !current.contains(where: \.isStaged) && current.contains(where: \.isUntracked)
@@ -166,11 +169,17 @@ extension RepositoryStore {
                 }
                 operation(amending ? "修订提交" : "提交") { repo in
                     let latest = try await repo.status()
+                    guard WorkspaceCommitScope(files: latest) == scope else {
+                        throw GitError(workflowText("Workspace changed since this was confirmed. Review the staged files and try again."))
+                    }
                     guard !latest.contains(where: \.isConflict) else {
                         throw GitError(workflowText("Resolve conflicts before committing."))
                     }
-                    if let state = try await repo.operationState(), state.requiresContinue || (amending && state == .merge) {
-                        throw GitError(workflowText("Finish the in-progress operation with Continue before committing."))
+                    if let state = try await repo.operationState() {
+                        let editStop = state == .rebase && amending ? try await repo.rebaseStoppedForEdit() : false
+                        if (state.requiresContinue && !editStop) || (amending && state == .merge) {
+                            throw GitError(workflowText("Finish the in-progress operation with Continue before committing."))
+                        }
                     }
                     var autoStaged: [String] = []
                     if !latest.contains(where: \.isStaged) {

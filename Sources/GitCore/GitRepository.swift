@@ -674,6 +674,24 @@ public actor GitRepository {
             _ = try await run(["worktree", "remove", "--", registration.path])
         }
         if force {
+            // A worktree is detached while rebasing or bisecting, but Git
+            // still reserves its original branch. update-ref does not apply
+            // branch -D's protection, so check those reservations explicitly.
+            for worktree in try await worktrees() where !worktree.isPrunable && !worktree.isBare {
+                guard let linked = await openWorktreeIfAvailable(worktree) else {
+                    throw GitError("Cannot check whether the branch is in use: " + worktree.path)
+                }
+                let output = try await linked.workflowRead(["rev-parse", "--absolute-git-dir"])
+                let directory = output.hasSuffix("\n") ? String(output.dropLast()) : output
+                for marker in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
+                    let file = URL(fileURLWithPath: directory).appendingPathComponent(marker)
+                    guard FileManager.default.fileExists(atPath: file.path) else { continue }
+                    let reserved = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)
+                    guard reserved != name && reserved != "refs/heads/" + name else {
+                        throw GitError("Cannot delete a branch used by an in-progress operation: " + name)
+                    }
+                }
+            }
             // Compare-and-swap: a branch advanced after confirmation must
             // not be force-deleted at its new tip.
             guard try await currentBranch() != name else {
