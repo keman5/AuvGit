@@ -104,7 +104,7 @@ struct RepositoryContextEditor: View {
         }
         Task {
             let success = await store.performRepositoryContextOperation(repositoryContextText(target.editor == .ignore ? "Edit Ignore File" : "Edit Remote URL"), path: target.path) { repository in
-                if target.editor == .ignore { try await repository.saveGitignore(text: text, expected: expected) }
+                if target.editor == .ignore { try repository.saveGitignore(text: text, expected: expected) }
                 else if creating { try await repository.addRemote(name: name, fetchURL: fetch, pushURL: push) }
                 else if let remote { try await repository.updateRemoteURL(expected: remote, fetchIndex: index, fetchURL: fetch, pushURL: push) }
             }

@@ -11,9 +11,6 @@ enum StashHistory {
         return (tracked + untracked.filter { !paths.contains($0.path) }, Set(untracked.map(\.path)))
     }
     static func diff(repository: GitRepository, hash: String, path: String, untracked: Bool) async throws -> String {
-        let args = untracked
-            ? ["show", "--format=", "--root", "--patch", "--no-ext-diff", "--no-textconv", "--no-color", hash + "^3", "--", path]
-            : ["diff", "--no-ext-diff", "--no-textconv", "--no-color", hash + "^1", hash, "--", path]
-        return try await repository.workflowRead(args)
+        try await repository.stashFileDiff(hash: hash, path: path, untracked: untracked)
     }
 }

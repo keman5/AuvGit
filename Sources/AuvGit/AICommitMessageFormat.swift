@@ -29,20 +29,23 @@ struct AICommitMessagePreferences {
     var template: String
 
     init(defaults: UserDefaults = .standard) {
-        language = defaults.string(forKey: "aiCommit.messageLanguage").flatMap(Language.init(rawValue:)) ?? .automatic
-        format = defaults.string(forKey: "aiCommit.messageFormat").flatMap(Format.init(rawValue:)) ?? .automatic
-        template = defaults.string(forKey: "aiCommit.messageTemplate") ?? #"$0: $1\n\n$2"#
+        let settings = SettingsStore(defaults: defaults)
+        language = Language(rawValue: settings.value(for: SettingsKeys.aiCommitMessageLanguage)) ?? .automatic
+        format = Format(rawValue: settings.value(for: SettingsKeys.aiCommitMessageFormat)) ?? .automatic
+        template = settings.value(for: SettingsKeys.aiCommitMessageTemplate)
     }
 
     func save(defaults: UserDefaults = .standard) {
-        defaults.set(language.rawValue, forKey: "aiCommit.messageLanguage")
-        defaults.set(format.rawValue, forKey: "aiCommit.messageFormat")
-        defaults.set(template, forKey: "aiCommit.messageTemplate")
+        let settings = SettingsStore(defaults: defaults)
+        settings.set(language.rawValue, for: SettingsKeys.aiCommitMessageLanguage)
+        settings.set(format.rawValue, for: SettingsKeys.aiCommitMessageFormat)
+        settings.set(template, for: SettingsKeys.aiCommitMessageTemplate)
     }
 }
 
 struct AICommitTemplate {
-    private static let token = #/\$[0-9]+|\$\$|\\n/#
+    // Regex is not Sendable; build it on use instead of sharing static state.
+    private static var token: Regex<Substring> { #/\$[0-9]+|\$\$|\\n/# }
     private let source: String
     let usesType: Bool
 
@@ -70,8 +73,8 @@ struct AICommitTemplate {
 /// Read only static settings. Commitlint plugins, shared modules and hooks are resolved by the repository at commit time.
 struct AICommitConvention {
     static let types = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
-    static let typePattern = #/[A-Za-z][A-Za-z0-9_-]{0,31}/#
-    private static let header = #/^([A-Za-z][A-Za-z0-9_-]{0,31})(?:\([^)\r\n]+\))?!?: \S/#
+    static var typePattern: Regex<Substring> { #/[A-Za-z][A-Za-z0-9_-]{0,31}/# }
+    private static var header: Regex<(Substring, Substring)> { #/^([A-Za-z][A-Za-z0-9_-]{0,31})(?:\([^)\r\n]+\))?!?: \S/# }
     private static let configNames = [
         ".commitlintrc", ".commitlintrc.json", ".commitlintrc.yaml", ".commitlintrc.yml",
         ".commitlintrc.js", ".commitlintrc.cjs", ".commitlintrc.mjs", ".commitlintrc.ts",

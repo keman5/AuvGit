@@ -89,6 +89,32 @@ final class TerminalTests: XCTestCase {
         XCTAssertFalse(isLive(child), "Background job survived cleanup")
     }
 
+    // Regression: Cleanup is main-actor isolated (its dispatch sources live
+    // on the main queue), so terminating from a background thread must hop
+    // to the main actor instead of racing the source handlers.
+    @MainActor
+    func testTerminateFromBackgroundThreadStopsShellAndChild() async throws {
+        let delegate = Probe()
+        let process = LocalProcess(delegate: delegate)
+        defer { stop(process) }
+        let output = expectation(description: "Background child PID")
+        delegate.onOutput = { text in if text.range(of: #"CHILD:\d+\s"#, options: .regularExpression) != nil { output.fulfill(); delegate.onOutput = nil } }
+        process.startProcess(executable: "/bin/sh", args: ["-c", "sleep 30 & printf 'CHILD:%s\\n' \"$!\"; wait"], currentDirectory: "/tmp")
+        await fulfillment(of: [output], timeout: 5)
+        let token = try XCTUnwrap(delegate.output.components(separatedBy: "CHILD:").last?.split(whereSeparator: { $0.isWhitespace }).first)
+        let child = try XCTUnwrap(pid_t(token))
+        let shell = process.shellPid
+        DispatchQueue.global().async {
+            TerminalProcessShutdown.terminate(shellPID: shell, immediately: true)
+        }
+        for _ in 0..<250 {
+            if !isLive(shell), !isLive(child) { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(isLive(shell), "Shell survived background-thread cleanup")
+        XCTAssertFalse(isLive(child), "Background job survived background-thread cleanup")
+    }
+
     @MainActor private func stop(_ process: LocalProcess) {
         guard process.running else { return }
         TerminalProcessShutdown.terminate(shellPID: process.shellPid, foregroundGroup: process.childfd >= 0 ? tcgetpgrp(process.childfd) : 0, immediately: true)

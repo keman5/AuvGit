@@ -67,22 +67,22 @@ final class RepositoryContextTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let repository = GitRepository(url: directory), file = directory.appendingPathComponent(".gitignore")
         let missing = try await repository.gitignoreSnapshot(); XCTAssertNil(missing)
-        try await repository.saveGitignore(text: "", expected: missing)
+        try repository.saveGitignore(text: "", expected: missing)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        try await repository.saveGitignore(text: "first\n", expected: missing)
+        try repository.saveGitignore(text: "first\n", expected: missing)
         let snapshot = try await repository.gitignoreSnapshot()
         let originalDate = Date(timeIntervalSince1970: 1_000)
         try FileManager.default.setAttributes([.modificationDate: originalDate], ofItemAtPath: file.path)
-        try await repository.saveGitignore(text: "first\n", expected: snapshot)
+        try repository.saveGitignore(text: "first\n", expected: snapshot)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, originalDate)
         try Data("external\n".utf8).write(to: file)
-        do { try await repository.saveGitignore(text: "overwrite", expected: snapshot); XCTFail("Must protect newer content") } catch { }
+        do { try repository.saveGitignore(text: "overwrite", expected: snapshot); XCTFail("Must protect newer content") } catch { }
         try FileManager.default.removeItem(at: file)
         let destination = directory.appendingPathComponent("outside")
         try Data("untouched".utf8).write(to: destination)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: destination)
         do { _ = try await repository.gitignoreSnapshot(); XCTFail("Must reject symlink read") } catch { }
-        do { try await repository.saveGitignore(text: "overwrite", expected: nil); XCTFail("Must reject symlink save") } catch { }
+        do { try repository.saveGitignore(text: "overwrite", expected: nil); XCTFail("Must reject symlink save") } catch { }
         XCTAssertEqual(try Data(contentsOf: destination), Data("untouched".utf8))
     }
     func testRemovingAnExplicitEmptyPushURLIsStillAChange() async throws {

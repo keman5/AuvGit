@@ -18,6 +18,7 @@ struct RepositorySidebarSplit<Repositories: View, Branches: View>: NSViewReprese
         context.coordinator.repositories.rootView = AnyView(repositories.controlSize(.small).nativeFocusRoot())
         context.coordinator.branches.rootView = AnyView(branches.controlSize(.small).nativeFocusRoot())
     }
+    @MainActor
     final class Coordinator {
         let repositories: RepositoryListHostingView
         let branches: NSHostingView<AnyView>
@@ -33,17 +34,18 @@ struct RepositorySidebarSplit<Repositories: View, Branches: View>: NSViewReprese
 
 /// The project list is one navigation surface, even though project panels have
 /// separate hosting views. Only its visible host may publish the scroll offset.
+@MainActor
 final class RepositoryListViewport {
     var origin = NSPoint.zero
     weak var owner: RepositoryListHostingView?
 }
 
+@MainActor
 final class RepositoryListHostingView: NSHostingView<AnyView> {
     private let viewport: RepositoryListViewport
     private var isActive = false
     private var pendingRestore = false
     private weak var scrollView: NSScrollView?
-    private var boundsObservation: NSObjectProtocol?
 
     init(rootView: AnyView, viewport: RepositoryListViewport) {
         self.viewport = viewport
@@ -72,9 +74,8 @@ final class RepositoryListHostingView: NSHostingView<AnyView> {
         if scrollView == nil, let scroll = findScrollView(in: self) {
             scrollView = scroll
             scroll.contentView.postsBoundsChangedNotifications = true
-            boundsObservation = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil
-            ) { [weak self] _ in self?.recordPosition() }
+            NotificationCenter.default.addObserver(self, selector: #selector(boundsDidChange),
+                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         }
         guard isActive, viewport.owner === self, pendingRestore,
               let scrollView, let document = scrollView.documentView,
@@ -88,6 +89,10 @@ final class RepositoryListHostingView: NSHostingView<AnyView> {
         pendingRestore = false
     }
 
+    @objc private func boundsDidChange() { recordPosition() }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
     private func recordPosition() {
         guard isActive, viewport.owner === self, !pendingRestore, let scrollView else { return }
         viewport.origin = scrollView.contentView.bounds.origin
@@ -98,11 +103,9 @@ final class RepositoryListHostingView: NSHostingView<AnyView> {
         return view.subviews.lazy.compactMap { self.findScrollView(in: $0) }.first
     }
 
-    deinit {
-        if let boundsObservation { NotificationCenter.default.removeObserver(boundsObservation) }
-    }
 }
 
+@MainActor
 final class RepositorySidebarSplitView: NSSplitView, NSSplitViewDelegate {
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     private var initialized = false

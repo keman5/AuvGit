@@ -22,7 +22,7 @@ final class ComparisonReviewTests: XCTestCase {
     func testClosingEditorReleasesEveryPaneAndDocument() async throws {
         weak var first: ComparisonTextView?, last: ComparisonTextView?, owner: ComparisonEditor.Coordinator?
         autoreleasepool {
-            let (coordinator, split, window, texts) = open(["head\nold\n", "head\nnew\n"])
+            let (coordinator, _, window, texts) = open(["head\nold\n", "head\nnew\n"])
             owner = coordinator; first = texts.first; last = texts.last
             XCTAssertNotNil((texts.first?.enclosingScrollView as? ComparisonOverviewScrollView)?.overview.onNavigate)
             texts.first?.replaceAsUndoableEdit("edited\n")

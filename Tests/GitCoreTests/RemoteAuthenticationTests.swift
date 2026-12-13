@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import GitCore
 
 final class RemoteAuthenticationTests: XCTestCase {
@@ -223,17 +224,17 @@ final class RemoteAuthenticationTests: XCTestCase {
         try Data("fixture".utf8).write(to: key)
         let repository = GitRepository(url: root)
         let plan = try await repository.remoteSSHMigrationPlan(for: .push, username: "deploy", port: 2222)
-        var verifiedURL = ""
+        let verifiedURL = OSAllocatedUnfairLock(initialState: "")
 
         try await repository.migrateRemoteToSSH(plan, credential: .ssh(username: "deploy", privateKey: key, passphrase: nil)) { endpoint, _ in
-            verifiedURL = endpoint.remoteURL
+            verifiedURL.withLock { $0 = endpoint.remoteURL }
         }
 
-        XCTAssertEqual(verifiedURL, "ssh://deploy@gitlab.example.com:2222/group/push.git")
+        XCTAssertEqual(verifiedURL.withLock { $0 }, "ssh://deploy@gitlab.example.com:2222/group/push.git")
         let configuredFetch = try await GitProcess.run(at: root, arguments: ["config", "--get", "remote.origin.url"])
         let configuredPush = try await GitProcess.run(at: root, arguments: ["config", "--get", "remote.origin.pushurl"])
         XCTAssertEqual(configuredFetch.text.trimmingCharacters(in: .newlines), fetch)
-        XCTAssertEqual(configuredPush.text.trimmingCharacters(in: .newlines), verifiedURL)
+        XCTAssertEqual(configuredPush.text.trimmingCharacters(in: .newlines), verifiedURL.withLock { $0 })
     }
 
     func testSSHCredentialLeaseUsesPrivateKeyAndProtectsPassphrase() throws {

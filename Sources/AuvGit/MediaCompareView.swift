@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 import AppKit
 import ImageIO
 import GitCore
@@ -8,7 +9,11 @@ private func advancedText(_ key: String) -> String { L10n.text(key, table: "Adva
 
 enum StaticImagePreview {
     static let maximumPixels = 64_000_000
-    final class Preview: NSObject {
+    // Immutable after decoding: the image is never mutated once created, only
+    // drawn on the main actor, so sharing a decoded preview across the
+    // detached decode task and the view is safe. NSImage itself is not
+    // Sendable, hence the unchecked conformance.
+    final class Preview: NSObject, @unchecked Sendable {
         let image: NSImage?
         let dimensions: (Int, Int)?
         let pages: Int?
@@ -16,11 +21,22 @@ enum StaticImagePreview {
             self.image = image; self.dimensions = dimensions; self.pages = pages
         }
     }
-    private static let previews: NSCache<NSData, Preview> = {
-        let cache = NSCache<NSData, Preview>(); cache.countLimit = 12; cache.totalCostLimit = 64 * 1024 * 1024; return cache
-    }()
+    private struct PreviewCache: Sendable {
+        var entries: [Data: (preview: Preview, cost: Int)] = [:]
+        var order: [Data] = []
+        var totalCost = 0
+        mutating func insert(_ preview: Preview, for key: Data, cost: Int) {
+            if let old = entries[key] { totalCost -= old.cost; order.removeAll { $0 == key } }
+            entries[key] = (preview, cost); order.append(key); totalCost += cost
+            while entries.count > 12 || totalCost > 64 * 1024 * 1024, let oldest = order.first {
+                order.removeFirst()
+                if let evicted = entries.removeValue(forKey: oldest) { totalCost -= evicted.cost }
+            }
+        }
+    }
+    private static let previews = OSAllocatedUnfairLock(initialState: PreviewCache())
     static func dimensions(_ data: Data) -> (Int, Int)? {
-        if let cached = previews.object(forKey: data as NSData) { return cached.dimensions }
+        if let cached = previews.withLock({ $0.entries[data]?.preview }) { return cached.dimensions }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
@@ -30,12 +46,11 @@ enum StaticImagePreview {
     static func image(_ data: Data) -> NSImage? { preview(data).image }
     static func preview(_ data: Data) -> Preview {
         guard data.count <= FileComparisonLimits.previewBytes else { return Preview(image: nil, dimensions: nil, pages: nil) }
-        let key = data as NSData
-        if let cached = previews.object(forKey: key) { return cached }
+        if let cached = previews.withLock({ $0.entries[data]?.preview }) { return cached }
         let image = decode(data)
         let entry = Preview(image: image, dimensions: dimensions(data), pages: SafeStaticDocument.pdfPageCount(data))
         let pixels = image?.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0
-        previews.setObject(entry, forKey: key, cost: data.count + pixels * 4)
+        previews.withLock { $0.insert(entry, for: data, cost: data.count + pixels * 4) }
         return entry
     }
     private static func decode(_ data: Data) -> NSImage? {
@@ -242,15 +257,15 @@ struct ExternalComparisonButton: View {
     var iconOnly = false
     var resultText: String? = nil
     var resultEncoding: ComparisonEncoding? = nil
-    var onResult: ((String) -> Void)? = nil
+    var onResult: (@MainActor @Sendable (String) -> Void)? = nil
     @State private var error: String?
     @State private var left = "head"
     @State private var right = "worktree"
     @State private var base = "base"
     @State private var settings = false
-    @AppStorage("externalComparisonArguments") private var argumentsJSON = ExternalComparisonConfiguration.compareArguments
-    @AppStorage("externalMergeArguments") private var mergeArgumentsJSON = ExternalComparisonConfiguration.mergeArguments
-    @AppStorage("externalComparisonExecutable") private var executablePath = ExternalComparisonConfiguration.defaultExecutable
+    @SettingsValue(SettingsKeys.externalComparisonArguments) private var argumentsJSON
+    @SettingsValue(SettingsKeys.externalMergeArguments) private var mergeArgumentsJSON
+    @SettingsValue(SettingsKeys.externalComparisonExecutable) private var executablePath
     private var revisions: [(String, String, FileRevisionContent)] {
         var result = [("head", "HEAD", snapshot.head), ("index", advancedText("index"), snapshot.index), ("worktree", advancedText("worktree"), snapshot.worktree)]
         if let value = snapshot.base { result.append(("base", advancedText("base"), value)) }
@@ -306,7 +321,7 @@ struct ExternalComparisonButton: View {
 }
 
 private enum ExternalComparison {
-    static func launch(executable: URL, path: String, contents: [String: FileRevisionContent], template: [String], resultText: String?, resultEncoding: ComparisonEncoding?, onResult: ((String) -> Void)?) throws {
+    static func launch(executable: URL, path: String, contents: [String: FileRevisionContent], template: [String], resultText: String?, resultEncoding: ComparisonEncoding?, onResult: (@MainActor @Sendable (String) -> Void)?) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-compare-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var files: [String: String] = [:]
@@ -330,7 +345,8 @@ private enum ExternalComparison {
             process.terminationHandler = { process in
                 defer { try? FileManager.default.removeItem(at: directory) }
                 if process.terminationStatus == 0, let resultPath, let attrs = try? FileManager.default.attributesOfItem(atPath: resultPath), (attrs[.size] as? NSNumber)?.intValue ?? Int.max <= 2 * 1024 * 1024, let data = try? Data(contentsOf: URL(fileURLWithPath: resultPath)), let text = ComparisonTextDecoder.decode(data).text ?? resultEncoding.flatMap({ ComparisonTextDecoder.decode(data, as: $0) }) {
-                    DispatchQueue.main.async { onResult?(text.replacingOccurrences(of: "\r\n", with: "\n")) }
+                    let result = text.replacingOccurrences(of: "\r\n", with: "\n")
+                    DispatchQueue.main.async { MainActor.assumeIsolated { onResult?(result) } }
                 }
             }
             try process.run()

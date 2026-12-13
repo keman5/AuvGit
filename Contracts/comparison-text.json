@@ -1,0 +1,76 @@
+{
+  "cases": [
+    {
+      "name": "lf-utf8",
+      "base64": "b25lCnR3bwo=",
+      "editable": true,
+      "bom": false,
+      "eol": "LF",
+      "text": "one\ntwo\n"
+    },
+    {
+      "name": "crlf-utf8",
+      "base64": "b25lDQp0d28NCg==",
+      "editable": true,
+      "bom": false,
+      "eol": "CRLF",
+      "text": "one\ntwo\n"
+    },
+    {
+      "name": "bom-lf",
+      "base64": "77u/b25lCg==",
+      "editable": true,
+      "bom": true,
+      "eol": "LF",
+      "text": "one\n"
+    },
+    {
+      "name": "bom-crlf",
+      "base64": "77u/b25lDQp0d28NCg==",
+      "editable": true,
+      "bom": true,
+      "eol": "CRLF",
+      "text": "one\ntwo\n"
+    },
+    {
+      "name": "empty",
+      "base64": "",
+      "editable": true,
+      "bom": false,
+      "eol": "LF",
+      "text": ""
+    },
+    {
+      "name": "no-trailing-newline",
+      "base64": "b25l",
+      "editable": true,
+      "bom": false,
+      "eol": "LF",
+      "text": "one"
+    },
+    {
+      "name": "mixed-crlf-lf",
+      "base64": "b25lDQp0d28K",
+      "editable": false,
+      "bom": false,
+      "eol": "CRLF",
+      "text": "one\ntwo\n"
+    },
+    {
+      "name": "binary-nul",
+      "base64": "b25lAHR3bwo=",
+      "editable": false,
+      "bom": false,
+      "eol": null,
+      "text": null
+    },
+    {
+      "name": "invalid-utf8",
+      "base64": "wygK",
+      "editable": false,
+      "bom": false,
+      "eol": null,
+      "text": null
+    }
+  ]
+}

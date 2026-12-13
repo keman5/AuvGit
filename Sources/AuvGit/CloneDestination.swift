@@ -2,13 +2,13 @@ import Foundation
 
 /// Tracks ownership separately so editing a destination never loses the user's choice.
 struct CloneDestination: Codable, Equatable {
-    static let parentPreference = "repository.cloneParent.v1"
+    static let parentPreference = SettingsKeys.repositoryCloneParent.name
     var parent: URL
     private(set) var path = ""
     private(set) var automatic = true
 
     init(defaults: UserDefaults = .standard, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        if let saved = defaults.string(forKey: Self.parentPreference), saved.hasPrefix("/") {
+        if let saved = SettingsStore(defaults: defaults).optionalValue(for: SettingsKeys.repositoryCloneParent), saved.hasPrefix("/") {
             parent = URL(fileURLWithPath: saved).standardizedFileURL
         } else {
             let projects = home.appendingPathComponent("Git-projects", isDirectory: true)
@@ -29,7 +29,7 @@ struct CloneDestination: Codable, Equatable {
         sourceChanged(source)
     }
     func rememberSuccessfulClone(_ target: URL, defaults: UserDefaults = .standard) {
-        defaults.set(target.deletingLastPathComponent().standardizedFileURL.path, forKey: Self.parentPreference)
+        SettingsStore(defaults: defaults).set(target.deletingLastPathComponent().standardizedFileURL.path, for: SettingsKeys.repositoryCloneParent)
     }
     static func repositoryName(_ source: String) -> String? {
         let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -76,7 +76,7 @@ struct CloneDestination: Codable, Equatable {
 
 /// Persists only the form draft, including whether clone naming is automatic.
 struct RepositoryCreationDraft: Codable, Equatable {
-    static let preference = "repository.creationDraft.v1"
+    static let preference = SettingsKeys.repositoryCreationDraft.name
     var clone = false
     var source = ""
     var destination = ""
@@ -103,7 +103,7 @@ struct RepositoryCreationDraft: Codable, Equatable {
         return components.string ?? ""
     }
     static func load(defaults: UserDefaults = .standard) -> Self {
-        guard let data = defaults.data(forKey: preference),
+        guard let data = SettingsStore(defaults: defaults).optionalData(for: SettingsKeys.repositoryCreationDraft),
               var draft = try? JSONDecoder().decode(Self.self, from: data),
               draft.cloneDestination.parent.isFileURL,
               draft.cloneDestination.parent.path.hasPrefix("/") else { return Self(defaults: defaults) }
@@ -113,6 +113,6 @@ struct RepositoryCreationDraft: Codable, Equatable {
     func save(defaults: UserDefaults = .standard) {
         var copy = self
         copy.source = Self.redactedSource(source)
-        if let data = try? JSONEncoder().encode(copy) { defaults.set(data, forKey: Self.preference) }
+        if let data = try? JSONEncoder().encode(copy) { SettingsStore(defaults: defaults).set(data, for: SettingsKeys.repositoryCreationDraft) }
     }
 }

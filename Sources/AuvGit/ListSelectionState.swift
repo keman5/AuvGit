@@ -11,11 +11,11 @@ enum HistoryContextTarget {
 
 /// Keeps a range selected while a single item drives the existing detail pane.
 /// An external navigation change replaces the range; ordinary redraws do not.
-struct ListSelectionState<ID: Hashable>: Equatable {
+struct ListSelectionState<ID: Hashable & Sendable>: Equatable, Sendable {
     private(set) var ids: Set<ID> = []
     private(set) var primary: ID?
     private var anchor: ID?
-    private struct DetailRequest: Equatable {
+    private struct DetailRequest: Equatable, Sendable {
         let id = UUID()
         let previous: ID?
     }

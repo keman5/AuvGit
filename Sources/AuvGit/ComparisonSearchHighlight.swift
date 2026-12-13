@@ -2,6 +2,7 @@ import AppKit
 
 /// Search is a separate, visible-only drawing layer. Changing a query never
 /// clears syntax colours or character-diff attributes in the text system.
+@MainActor
 enum ComparisonSearchHighlight {
     static func draw(_ matches: [NSRange], in view: NSTextView, dirtyRect: NSRect) {
         guard !matches.isEmpty, let layout = view.layoutManager, let container = view.textContainer else { return }

@@ -190,7 +190,7 @@ struct TagManagementView: View {
         loading = true
         defer { loading = false }
         guard let repo = store.repository else { return }; let token = UUID(); reloadID = token
-        do { let newTags = try await repo.managedTags(); let newRemotes = try await repo.workflowRead(["remote"]).split(separator: "\n").map(String.init); let types = try await repo.workflowRead(["for-each-ref", "--format=%(refname:short)%00%(objecttype)", "refs/tags"]); guard reloadID == token, store.repositoryURL == repo.url else { return }; tags = newTags; tagTypes = Dictionary(uniqueKeysWithValues: types.split(separator: "\n").compactMap { line in let fields = line.split(separator: "\0").map(String.init); return fields.count == 2 ? (fields[0], fields[1]) : nil }); remotes = newRemotes; if let selection, !tags.contains(where: { $0.name == selection }) { self.selection = nil }; if !remotes.contains(remote) { remote = remotes.first ?? "" } } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }
+        do { let newTags = try await repo.managedTags(); let newRemotes = try await repo.remoteNames(); let types = try await repo.tagObjectTypes(); guard reloadID == token, store.repositoryURL == repo.url else { return }; tags = newTags; tagTypes = types; remotes = newRemotes; if let selection, !tags.contains(where: { $0.name == selection }) { self.selection = nil }; if !remotes.contains(remote) { remote = remotes.first ?? "" } } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }
     }
     private func create() {
         guard store.repository != nil, !store.isBusy else { return }

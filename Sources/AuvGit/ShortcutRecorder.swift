@@ -28,23 +28,23 @@ struct ShortcutRecorder: NSViewRepresentable {
         view.setAccessibilityLabel(label)
         view.needsDisplay = true
     }
+    @MainActor
     final class RecorderView: NSView {
         var value = ShortcutBinding(key: "", modifiers: 0)
         var onChange: ((ShortcutBinding) -> Void)?
-        private var keyMonitor: Any?
+        private let keyMonitor = EventMonitor()
         private var recording = false
         var isRecording: Bool { recording }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+            keyMonitor.remove()
             guard window != nil else { return }
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            keyMonitor.set(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.recording, self.window?.firstResponder === self, event.window === self.window else { return event }
                 self.keyDown(with: event)
                 return nil
-            }
+            })
         }
-        deinit { if let keyMonitor { NSEvent.removeMonitor(keyMonitor) } }
         override var acceptsFirstResponder: Bool { true }
         override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(true); setAccessibilityRole(.textField) }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -101,6 +101,7 @@ struct ShortcutModifiers: NSViewRepresentable {
         context.coordinator.parent = self
         for (index, segment) in Self.segments.enumerated() { view.setSelected(modifiers & segment.0 != 0, forSegment: index) }
     }
+    @MainActor
     final class Coordinator: NSObject {
         var parent: ShortcutModifiers
         init(_ parent: ShortcutModifiers) { self.parent = parent }

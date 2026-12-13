@@ -21,27 +21,26 @@ final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegat
     @Published var showsText = false { didSet { toolbar.displayMode = showsText ? .iconAndLabel : .iconOnly; persist() } }
     @Published var commands: [ShellToolbarCommand] = []
     let toolbar = NSToolbar(identifier: "AuvGit.borderlessToolbar.v1")
-    private let preference = "window.borderlessToolbar.v1"
     init(original: NSToolbar?) {
         super.init()
         toolbar.delegate = self
         toolbar.allowsUserCustomization = true
         toolbar.autosavesConfiguration = true
-        let saved = UserDefaults.standard.dictionary(forKey: preference)
+        let saved = SettingsStore.shared.value(for: SettingsKeys.windowBorderlessToolbar)
         let seed = original?.items.compactMap { item -> String? in
             if item.itemIdentifier == .space { return "space" }
             if item.itemIdentifier == .flexibleSpace { return "flexibleSpace" }
             let raw = item.itemIdentifier.rawValue
             return Self.commandIDs.first { raw == $0 || raw.hasSuffix("." + $0) || raw.hasSuffix("-" + $0) || raw.hasSuffix("/" + $0) }
         } ?? []
-        if let stored = saved?["items"] as? [String], stored == Self.defaults + ["search"] {
+        if let stored = saved["items"] as? [String], stored == Self.defaults + ["search"] {
             // The previous toolbar revision appended search automatically. Migrate that
             // generated preference back to the original default layout once.
             identifiers = Self.defaults
         } else {
-            identifiers = saved?["items"] as? [String] ?? (seed.isEmpty ? Self.defaults : seed)
+            identifiers = saved["items"] as? [String] ?? (seed.isEmpty ? Self.defaults : seed)
         }
-        showsText = saved?["showsText"] as? Bool ?? (original?.displayMode == .iconAndLabel)
+        showsText = saved["showsText"] as? Bool ?? (original?.displayMode == .iconAndLabel)
         synchronize()
     }
     private func identifier(_ value: String) -> NSToolbarItem.Identifier {
@@ -58,7 +57,7 @@ final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegat
         toolbar.displayMode = showsText ? .iconAndLabel : .iconOnly
         persist()
     }
-    private func persist() { UserDefaults.standard.set(["items": identifiers, "showsText": showsText], forKey: preference) }
+    private func persist() { SettingsStore.shared.set(["items": identifiers, "showsText": showsText], for: SettingsKeys.windowBorderlessToolbar) }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.commandIDs.map(identifier) + [.space, .flexibleSpace] }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { Self.defaults.map(identifier) }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {

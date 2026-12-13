@@ -1,5 +1,5 @@
 import XCTest
-import GitCore
+@testable import GitCore
 @testable import AuvGit
 
 final class AICommitInputPolicyTests: XCTestCase {
@@ -56,7 +56,7 @@ final class AICommitInputPolicyTests: XCTestCase {
         for scope in AICommitScope.allCases {
             var calls = 0
             store.commitMessage = "Draft"
-            let controller = AICommitController { prompt, _ in
+            let controller = AICommitController(generateMessage: { prompt, _ in
                 calls += 1
                 if calls == 1 {
                     try Data("latest-\(scope.rawValue)\n".utf8).write(to: file)
@@ -65,7 +65,7 @@ final class AICommitInputPolicyTests: XCTestCase {
                 }
                 XCTAssertTrue(prompt.contains("latest-\(scope.rawValue)"))
                 return "Latest result"
-            }
+            })
             controller.generate(store: store, scope: scope)
             for _ in 0..<500 where controller.isLoading { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertFalse(controller.isLoading)
@@ -73,10 +73,10 @@ final class AICommitInputPolicyTests: XCTestCase {
             XCTAssertEqual(calls, 2)
             XCTAssertEqual(store.commitMessage, "Latest result")
         }
-        let controller = AICommitController { _, _ in
+        let controller = AICommitController(generateMessage: { _, _ in
             store.commitMessage = "Manually edited"
             return "Must not overwrite"
-        }
+        })
         controller.generate(store: store, scope: .workspace)
         for _ in 0..<500 where controller.isLoading { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(controller.isLoading)

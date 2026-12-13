@@ -18,7 +18,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
     var statusFailure: String? = nil
     var automaticallySelectedPath: String? = nil
     var initialSelectionReady = false
-    @AppStorage("preferences.filterCase") private var filterCase = "insensitive"
+    @SettingsValue(SettingsKeys.preferencesFilterCase) private var filterCase
     @Binding var selection: Set<String>
     @Binding var filter: String
     @Binding var treeMode: Bool
@@ -30,10 +30,10 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
     var shortcutRequest: FilePaneShortcutRequest? = nil
     @State private var filterFocusRequest: UUID?
 
-    @AppStorage("workspace.columns.v1") private var columnCustomization = TableColumnCustomization<Row>()
+    @SettingsValue(SettingsKeys.workspaceColumns()) private var columnCustomization: TableColumnCustomization<Row>
     @State private var sortOrder: [WorkspaceFilePreparation.Sort] = []
     @State private var category = WorkspaceStatusFilter.all
-    @AppStorage("workspace.showHiddenFiles") private var showHidden = true
+    @SettingsValue(SettingsKeys.workspaceShowHiddenFiles) private var showHidden
     @State private var showIgnored = false
     @State private var ignoredPaths: [String] = []
     @State private var ignoredRepository: String?

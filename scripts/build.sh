@@ -185,7 +185,24 @@ with output.open('wb') as stream:
     plistlib.dump(info, stream)
 print(f"Version {info['CFBundleShortVersionString']} ({info['CFBundleVersion']})")
 PYTHON
-codesign --force --sign - "$APP"
+# Sign with a stable identity when available so Keychain ACLs (the AI
+# API key) survive reinstalls. Ad-hoc signatures change cdhash on every
+# build, which invalidates the stored Keychain authorization and forces
+# a password prompt (or a silent denial) after each reinstall.
+# Override with AUVGIT_CODESIGN_IDENTITY ("-" forces ad-hoc).
+CODESIGN_IDENTITY="${AUVGIT_CODESIGN_IDENTITY:-}"
+if [[ -z "$CODESIGN_IDENTITY" ]]; then
+  CODESIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+fi
+if [[ -n "$CODESIGN_IDENTITY" && "$CODESIGN_IDENTITY" != "-" ]]; then
+  print "Signing with stable identity: $CODESIGN_IDENTITY"
+  codesign --force --options runtime --sign "$CODESIGN_IDENTITY" "$APP"
+else
+  print -u2 "Warning: no Developer ID Application identity found; signing ad-hoc."
+  print -u2 "Keychain authorization (AI API key) will be invalidated on every reinstall."
+  codesign --force --sign - "$APP"
+fi
 # Reusing the bundle directory otherwise leaves Finder's cached icon unchanged.
 touch "$APP/Contents/Resources" "$APP/Contents" "$APP"
 print "Built $APP"

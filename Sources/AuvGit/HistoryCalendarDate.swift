@@ -3,23 +3,25 @@ import AuvGitLocalization
 import GitCore
 
 extension GitStash {
-    var datedTitle: String {
+    @MainActor var datedTitle: String {
         guard let createdDate else { return subject }
         return HistoryCalendarDate.text(createdDate) + " · " + subject
     }
 }
 
 /// Calendar boundaries remain stable within a day; all visible times stop at minutes.
+/// Main-actor isolated because DateFormatter is not thread-safe and every
+/// caller is UI; the formatter cache is main-actor state.
+@MainActor
 enum HistoryCalendarDate {
-    private static let formatters: NSCache<NSString, DateFormatter> = {
-        let cache = NSCache<NSString, DateFormatter>(); cache.countLimit = 32; return cache
-    }()
+    private static var formatters: [String: DateFormatter] = [:]
     private static func formatted(_ date: Date, pattern: String, calendar: Calendar, locale: Locale) -> String {
-        let key = (locale.identifier + "|" + String(describing: calendar.identifier) + "|" + calendar.timeZone.identifier + "|" + pattern) as NSString
-        if let formatter = formatters.object(forKey: key) { return formatter.string(from: date) }
+        let key = locale.identifier + "|" + String(describing: calendar.identifier) + "|" + calendar.timeZone.identifier + "|" + pattern
+        if let formatter = formatters[key] { return formatter.string(from: date) }
         let formatter = DateFormatter()
         formatter.calendar = calendar; formatter.timeZone = calendar.timeZone; formatter.locale = locale; formatter.dateFormat = pattern
-        formatters.setObject(formatter, forKey: key)
+        if formatters.count >= 32 { formatters.removeAll() }
+        formatters[key] = formatter
         return formatter.string(from: date)
     }
     static func text(_ date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = L10n.locale) -> String {

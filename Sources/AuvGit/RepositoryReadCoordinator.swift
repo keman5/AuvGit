@@ -9,7 +9,7 @@ final class RepositoryReadCoordinator {
     private let changes = InFlightReadPool<ChangeKey, RepositoryChangeState>()
     private let syncs = InFlightReadPool<String, BranchDivergence?>()
 
-    private struct ChangeKey: Hashable {
+    private struct ChangeKey: Hashable, Sendable {
         let repository: String
         let files: [GitFile]
     }
@@ -43,7 +43,7 @@ final class RepositoryReadCoordinator {
 /// Each consumer owns a continuation, so cancelling one returns promptly without
 /// disrupting other consumers. The final cancellation tears down the worker.
 @MainActor
-final class InFlightReadPool<Key: Hashable, Value: Sendable> {
+final class InFlightReadPool<Key: Hashable & Sendable, Value: Sendable> {
     private struct Entry {
         let id: UUID
         var task: Task<Void, Never>?
@@ -63,11 +63,13 @@ final class InFlightReadPool<Key: Hashable, Value: Sendable> {
                 } else {
                     let id = UUID()
                     entries[key] = Entry(id: id, task: nil, waiters: [waiter: continuation])
-                    let task = Task {
+                    // The operation is @Sendable and does repository reads;
+                    // run it off the main actor and hop back to finish.
+                    let task = Task.detached {
                         let result: Result<Value, Error>
                         do { result = .success(try await operation()) }
                         catch { result = .failure(error) }
-                        finish(key, id: id, result: result)
+                        await MainActor.run { self.finish(key, id: id, result: result) }
                     }
                     entries[key]?.task = task
                 }

@@ -21,9 +21,9 @@ final class RepositoryFileObjectContractTests: XCTestCase {
     }
 
     func testFileObjectsMatchTheSharedPluginContract() throws {
-        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let fixture = try JSONDecoder().decode(Fixture.self,
-            from: Data(contentsOf: tests.appendingPathComponent("Contracts/repository-file-objects.json")))
+            from: Data(contentsOf: root.appendingPathComponent("Contracts/repository-file-objects.json")))
         for lookup in fixture.cases {
             let head = RepositoryFileObject.treeEntries(Data(lookup.tree.utf8))
                 .first { $0.path.utf8.elementsEqual(lookup.path.utf8) }?.object

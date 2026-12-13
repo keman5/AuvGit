@@ -1,5 +1,5 @@
 import Foundation
-import GitCore
+@testable import GitCore
 import XCTest
 @testable import AuvGit
 

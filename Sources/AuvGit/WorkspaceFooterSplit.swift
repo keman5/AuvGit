@@ -15,6 +15,7 @@ struct WorkspaceFooterSplit<History: View, Commit: View>: NSViewRepresentable {
         context.coordinator.history.rootView = Coordinator.focusRoot(history)
         context.coordinator.commit.rootView = Coordinator.focusRoot(commit)
     }
+    @MainActor
     final class Coordinator {
         let history: NSHostingView<AnyView>
         let commit: NSHostingView<AnyView>
@@ -27,6 +28,7 @@ struct WorkspaceFooterSplit<History: View, Commit: View>: NSViewRepresentable {
     }
 }
 
+@MainActor
 final class HistoryCommitSplitView: NSSplitView, NSSplitViewDelegate {
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     private var initialized = false

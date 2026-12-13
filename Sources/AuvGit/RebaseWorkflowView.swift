@@ -20,8 +20,7 @@ struct RebaseWorkflowView: View {
     @State private var editingRequest = UUID()
     @State private var loadRequest = UUID()
     @State private var execCommand = ""
-    @State private var metadata: [String: CommitMetadata] = [:]
-    struct CommitMetadata { let author: String; let date: Date }
+    @State private var metadata: [String: CommitSummary] = [:]
     struct PlanRow: Identifiable {
         let line: Int; let command: String; let hash: String?; let subject: String
         var id: Int { line }
@@ -205,7 +204,7 @@ struct RebaseWorkflowView: View {
     private func actionColor(_ command: String) -> Color {
         switch command { case "reword": return .orange; case "squash": return .purple; case "edit": return .yellow; case "drop": return .red; case "exec": return .secondary; default: return .blue }
     }
-    private func rowMetadata(_ row: PlanRow) -> CommitMetadata? {
+    private func rowMetadata(_ row: PlanRow) -> CommitSummary? {
         guard let hash = row.hash else { return nil }; return metadata.first { $0.key.hasPrefix(hash) }?.value
     }
     private func setCommand(_ command: String, line: Int) {
@@ -267,18 +266,14 @@ struct RebaseWorkflowView: View {
         Task {
             await store.cancelBackgroundRepositorySync()
             do { let result = try await repo.generatedRebasePlan(onto: revision); if store.repositoryURL == repo.url, base == revision, loadRequest == token { captured = result; todo = result.todo; output = ""
-                    if let info = try? await repo.workflowRead(["log", "--format=%H%x00%an%x00%at", result.base + ".." + result.head]), store.repositoryURL == repo.url, loadRequest == token {
-                        metadata = Dictionary(uniqueKeysWithValues: info.split(separator: "\n").compactMap { row in
-                            let fields = row.split(separator: "\0").map(String.init)
-                            guard fields.count == 3, let seconds = Double(fields[2]) else { return nil }
-                            return (fields[0], CommitMetadata(author: fields[1], date: Date(timeIntervalSince1970: seconds)))
-                        })
+                    if let commits = try? await repo.rebaseRangeCommits(base: result.base, head: result.head), store.repositoryURL == repo.url, loadRequest == token {
+                        metadata = Dictionary(uniqueKeysWithValues: commits.map { ($0.hash, $0) })
                     } } } catch { output = OperationFailure.message(error, repository: store.repositoryURL) }; store.isBusy = false }
     }
     private func loadMessage() {
         let token = UUID(); editingRequest = token
         guard let key = messageSelection, messages[key] == nil, originalMessages[key] == nil, let repo = store.repository else { return }
-        Task { do { let hash = try await repo.workflowRevision(key); let message = try await repo.workflowRead(["show", "-s", "--format=%B", hash]); if editingRequest == token, messageSelection == key, messages[key] == nil { originalMessages[key] = message } } catch { if editingRequest == token { output = OperationFailure.message(error, repository: store.repositoryURL) } } }
+        Task { do { let message = try await repo.commitMessage(revision: key); if editingRequest == token, messageSelection == key, messages[key] == nil { originalMessages[key] = message } } catch { if editingRequest == token { output = OperationFailure.message(error, repository: store.repositoryURL) } } }
     }
     private func prepare() {
         guard let repo = store.repository, let plan = captured, !store.isBusy else { return }

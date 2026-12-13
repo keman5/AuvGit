@@ -18,7 +18,7 @@ final class FetchRemoteBranchesTests: XCTestCase {
         let repo = GitRepository(url: clone)
         let head = try await repo.workflowRevision("HEAD")
         try "keep".write(to: clone.appendingPathComponent("draft"), atomically: true, encoding: .utf8)
-        try await repo.fetchAllRemoteBranches(remote: "origin")
+        _ = try await repo.fetchAllRemoteBranches(remote: "origin")
         let remaining = try await repo.unfetchedRemoteBranches(remote: "origin")
         XCTAssertTrue(remaining.isEmpty)
         let after = try await repo.workflowRevision("HEAD")
@@ -30,11 +30,11 @@ final class FetchRemoteBranchesTests: XCTestCase {
         _ = try await repo.runNetwork(.fetch, remoteName: "origin", progress: { _ in })
         let later = try await repo.workflowRevision("refs/remotes/origin/feature/later")
         XCTAssertEqual(later, head)
-        try await repo.fetchAllRemoteBranches(remote: "origin")
+        _ = try await repo.fetchAllRemoteBranches(remote: "origin")
         let mappings = try await repo.workflowRead(["config", "--get-all", "remote.origin.fetch"])
         XCTAssertEqual(mappings.trimmingCharacters(in: .newlines), "+refs/heads/*:refs/remotes/origin/*")
         do {
-            try await repo.fetchAllRemoteBranches(remote: "missing")
+            _ = try await repo.fetchAllRemoteBranches(remote: "missing")
             XCTFail("Unknown remote accepted")
         } catch { XCTAssertTrue(error is GitError) }
     }

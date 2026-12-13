@@ -16,6 +16,7 @@ struct LogComparisonSplit<Overview: View, Comparison: View>: NSViewRepresentable
         context.coordinator.overview.rootView = AnyView(overview.nativeFocusRoot())
         context.coordinator.comparison.rootView = AnyView(comparison.nativeFocusRoot())
     }
+    @MainActor
     final class Coordinator {
         let overview: NSHostingView<AnyView>
         let comparison: NSHostingView<AnyView>
@@ -27,19 +28,20 @@ struct LogComparisonSplit<Overview: View, Comparison: View>: NSViewRepresentable
     }
 }
 
+@MainActor
 final class LogComparisonSplitView: NSSplitView, NSSplitViewDelegate {
-    static let heightKey = "log.comparisonHeight.v1"
+    static let heightKey = SettingsKeys.logComparisonHeight.name
     static let defaultHeight: CGFloat = 300
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
-    private let defaults: UserDefaults
+    private let settings: SettingsStore
     private var preferredHeight: CGFloat
     private var distributing = false
     private var trackingDivider = false
     override var isFlipped: Bool { true }
 
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let saved = defaults.double(forKey: Self.heightKey)
+        self.settings = SettingsStore(defaults: defaults)
+        let saved = settings.value(for: SettingsKeys.logComparisonHeight)
         preferredHeight = saved.isFinite && saved >= 140 && saved <= 20_000 ? saved : Self.defaultHeight
         super.init(frame: .zero)
         isVertical = false; dividerStyle = .thin; delegate = layoutDelegate
@@ -69,7 +71,7 @@ final class LogComparisonSplitView: NSSplitView, NSSplitViewDelegate {
     private func rememberHeight() {
         guard !distributing, !trackingDivider, subviews.count == 2, subviews[1].frame.height >= 140 else { return }
         preferredHeight = subviews[1].frame.height
-        defaults.set(Double(preferredHeight), forKey: Self.heightKey)
+        settings.set(Double(preferredHeight), for: SettingsKeys.logComparisonHeight)
     }
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 300 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { bounds.height - dividerThickness - 140 }

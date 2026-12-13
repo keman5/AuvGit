@@ -31,8 +31,8 @@ final class GitStatusContractTests: XCTestCase {
     }
 
     func testStatusMatchesTheSharedPluginContract() throws {
-        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: tests.appendingPathComponent("Contracts/git-status.json")))
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("Contracts/git-status.json")))
         let files = GitFile.parseStatus(Data(fixture.porcelain.utf8))
         XCTAssertEqual(files.map(ExpectedFile.init), fixture.files)
     }

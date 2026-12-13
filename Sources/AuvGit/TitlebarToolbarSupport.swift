@@ -11,11 +11,12 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
     func makeNSView(context: Context) -> TitlebarView { let view = TitlebarView(); view.shellContent = shellContent; view.hidesNativeToolbar = hidesNativeToolbar; view.shellWindowTitle = shellWindowTitle; return view }
     func updateNSView(_ nsView: TitlebarView, context: Context) { nsView.shellContent = shellContent; nsView.hidesNativeToolbar = hidesNativeToolbar; nsView.shellWindowTitle = shellWindowTitle; nsView.scheduleToolbarConfiguration() }
 
+    @MainActor
     final class TitlebarView: NSView {
         var shellContent: ((BorderlessToolbarModel) -> NSView)?
         var hidesNativeToolbar = false
         var shellWindowTitle: String?
-        private var eventMonitor: Any?
+        private let eventMonitor = EventMonitor()
         private var customizationDelegate: SpaceCustomizationDelegate?
         private var titleVisibilityObservation: NSKeyValueObservation?
         private var configurationPending = false
@@ -29,8 +30,10 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
             guard !configurationPending else { return }
             configurationPending = true
             DispatchQueue.main.async { [weak self] in
-                self?.configurationPending = false
-                self?.configureToolbar()
+                MainActor.assumeIsolated {
+                    self?.configurationPending = false
+                    self?.configureToolbar()
+                }
             }
         }
 
@@ -57,8 +60,10 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
                 window.titleVisibility = .hidden
                 if titleVisibilityObservation == nil {
                     titleVisibilityObservation = window.observe(\.titleVisibility) { window, _ in
-                        guard window.titleVisibility != .hidden else { return }
-                        window.titleVisibility = .hidden
+                        MainActor.assumeIsolated {
+                            guard window.titleVisibility != .hidden else { return }
+                            window.titleVisibility = .hidden
+                        }
                     }
                 }
             }
@@ -66,10 +71,10 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let eventMonitor { NSEvent.removeMonitor(eventMonitor); self.eventMonitor = nil }
+            eventMonitor.remove()
             guard window != nil else { return }
             scheduleToolbarConfiguration()
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
+            eventMonitor.set(NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window,
                       let toolbar = window.toolbar, toolbar.allowsUserCustomization,
                       !toolbar.customizationPaletteIsRunning else { return event }
@@ -90,7 +95,7 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
                 menu.addItem(item)
                 NSMenu.popUpContextMenu(menu, with: event, for: window.contentView ?? self)
                 return nil
-            }
+            })
         }
 
         @objc private func customizeToolbar(_ sender: Any?) {
@@ -98,9 +103,6 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
             window?.toolbar?.runCustomizationPalette(sender)
         }
 
-        deinit {
-            if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-        }
     }
 }
 

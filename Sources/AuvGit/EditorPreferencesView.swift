@@ -5,32 +5,31 @@ import AuvGitLocalization
 func editorPrefsText(_ key: String) -> String { L10n.text(key, table: "EditorPreferences") }
 
 enum EditorPreferences {
-    static let defaults: [String: Any] = ["additionColor": "", "deletionColor": "", "modificationColor": "", "fontName": "", "fontSize": 12.0, "fixedWidthOnly": true, "showLineNumbers": true, "wrapLines": false, "tabWidth": 4, "synchronizeScroll": true, "syntaxHighlight": true, "characterDiff": true, "showWhitespace": false, "highlightCurrentLine": true, "comparisonLayoutMode": "automatic", "defaultDiffSideBySide": true]
     static func color(_ value: String, fallback: NSColor) -> NSColor {
         guard value.count == 6, let rgb = UInt32(value, radix: 16) else { return fallback }
         return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
-    static func reset() { for (key, value) in defaults { UserDefaults.standard.set(value, forKey: "editor." + key) } }
+    static func reset() { SettingsStore.shared.resetEditorPreferences() }
     static func font(name: String, size: Double) -> NSFont { NSFont(name: name, size: CGFloat(min(32, max(9, size)))) ?? .monospacedSystemFont(ofSize: CGFloat(min(32, max(9, size))), weight: .regular) }
 }
 
 struct EditorPreferencesView: View {
-    @AppStorage("editor.additionColor") private var additionColor = ""
-    @AppStorage("editor.deletionColor") private var deletionColor = ""
-    @AppStorage("editor.modificationColor") private var modificationColor = ""
-    @AppStorage("editor.fontName") private var fontName = ""
-    @AppStorage("editor.fontSize") private var fontSize = 12.0
-    @AppStorage("editor.fixedWidthOnly") private var fixedWidthOnly = true
-    @AppStorage("editor.showLineNumbers") private var numbers = true
-    @AppStorage("editor.wrapLines") private var wraps = false
-    @AppStorage("editor.tabWidth") private var tabWidth = 4
-    @AppStorage("editor.synchronizeScroll") private var synchronized = true
-    @AppStorage("editor.syntaxHighlight") private var syntax = true
-    @AppStorage("editor.characterDiff") private var characters = true
-    @AppStorage("editor.showWhitespace") private var whitespace = false
-    @AppStorage("editor.highlightCurrentLine") private var currentLine = true
-    @AppStorage("editor.comparisonLayoutMode") private var layout = "automatic"
-    @AppStorage("editor.defaultDiffSideBySide") private var sideBySide = true
+    @SettingsValue(SettingsKeys.editorAdditionColor) private var additionColor
+    @SettingsValue(SettingsKeys.editorDeletionColor) private var deletionColor
+    @SettingsValue(SettingsKeys.editorModificationColor) private var modificationColor
+    @SettingsValue(SettingsKeys.editorFontName) private var fontName
+    @SettingsValue(SettingsKeys.editorFontSize) private var fontSize
+    @SettingsValue(SettingsKeys.editorFixedWidthOnly) private var fixedWidthOnly
+    @SettingsValue(SettingsKeys.editorShowLineNumbers) private var numbers
+    @SettingsValue(SettingsKeys.editorWrapLines) private var wraps
+    @SettingsValue(SettingsKeys.editorTabWidth) private var tabWidth
+    @SettingsValue(SettingsKeys.editorSynchronizeScroll) private var synchronized
+    @SettingsValue(SettingsKeys.editorSyntaxHighlight) private var syntax
+    @SettingsValue(SettingsKeys.editorCharacterDiff) private var characters
+    @SettingsValue(SettingsKeys.editorShowWhitespace) private var whitespace
+    @SettingsValue(SettingsKeys.editorHighlightCurrentLine) private var currentLine
+    @SettingsValue(SettingsKeys.editorComparisonLayoutMode) private var layout
+    @SettingsValue(SettingsKeys.editorDefaultDiffSideBySide) private var sideBySide
     @MainActor private static let availableFonts = NSFontManager.shared.availableFonts.sorted()
     @MainActor private static let fixedWidthFonts = availableFonts.filter { NSFont(name: $0, size: 12)?.isFixedPitch == true }
     private var fonts: [String] { fixedWidthOnly ? Self.fixedWidthFonts : Self.availableFonts }

@@ -38,11 +38,11 @@ final class RepositoryCreationOperationTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         var release: CheckedContinuation<Void, Never>?
         var starts = 0
-        let operation = RepositoryCreationOperation(store: store) { _, _, _, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, _, _, _ in
             starts += 1
             await withCheckedContinuation { release = $0 }
             return repository
-        }
+        })
         store.creationOperation = operation
         operation.clone = true; operation.source = root.path; operation.destination = root.appendingPathComponent("clone").path
         operation.isPresented = true
@@ -67,9 +67,9 @@ final class RepositoryCreationOperationTests: XCTestCase {
 
     func testAuthenticationFailureReopensOnlyForInputAndRetryClosesAgain() async throws {
         let store = RepositoryStore(persistsSession: false)
-        let operation = RepositoryCreationOperation(store: store) { _, _, _, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, _, _, _ in
             throw GitError("fatal: could not read Username for 'https://example.invalid': terminal prompts disabled")
-        }
+        })
         store.creationOperation = operation
         operation.clone = true; operation.source = "https://example.invalid/team/repo.git"
         operation.destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
@@ -96,7 +96,7 @@ final class RepositoryCreationOperationTests: XCTestCase {
 
     func testOrdinaryFailureStaysClosedAndAppearsInMainWindow() async throws {
         let store = RepositoryStore(persistsSession: false)
-        let operation = RepositoryCreationOperation(store: store) { _, _, _, _, _ in throw GitError("Destination already exists") }
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, _, _, _ in throw GitError("Destination already exists") })
         store.creationOperation = operation
         operation.clone = false
         operation.destination = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
@@ -123,11 +123,11 @@ final class RepositoryCreationOperationTests: XCTestCase {
         var releaseClone: CheckedContinuation<Void, Never>?
         var releaseForeground: CheckedContinuation<Void, Never>?
         defer { releaseClone?.resume(); releaseForeground?.resume() }
-        let operation = RepositoryCreationOperation(store: store) { _, _, target, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, target, _, _ in
             GitCommandLog.progress?(try XCTUnwrap(GitProgressParser.parse("Receiving objects: 50%")))
             await withCheckedContinuation { releaseClone = $0 }
             return try await GitRepository.initialize(at: target)
-        }
+        })
         store.creationOperation = operation
         operation.clone = true; operation.source = first.path; operation.destination = target.path
         operation.create()
@@ -171,10 +171,10 @@ final class RepositoryCreationOperationTests: XCTestCase {
         for url in [first, second] { _ = try await GitRepository.initialize(at: url) }
         let store = RepositoryStore(persistsSession: false)
         var release: CheckedContinuation<Void, Never>?
-        let operation = RepositoryCreationOperation(store: store) { _, _, _, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, _, _, _ in
             await withCheckedContinuation { release = $0 }
             throw GitError("remote clone stopped")
-        }
+        })
         store.creationOperation = operation
         let projects = WorkspaceProjects(initial: store)
         defer { for session in projects.sessions { session.closeTransientSession() } }
@@ -212,11 +212,11 @@ final class RepositoryCreationOperationTests: XCTestCase {
         let trash = root.appendingPathComponent("trash")
         let operation = RepositoryCreationOperation(store: store, trashItem: {
             try FileManager.default.moveItem(at: $0, to: trash)
-        }) { _, _, url, _, _ in
+        }, createRepository: { _, _, url, _, _ in
             starts += 1
             XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
             return try await GitRepository.initialize(at: url)
-        }
+        })
         store.creationOperation = operation
         operation.clone = true; operation.source = source.path; operation.destination = target.path
         operation.create()
@@ -240,11 +240,11 @@ final class RepositoryCreationOperationTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         var starts = 0
-        let operation = RepositoryCreationOperation(store: store) { _, _, url, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, url, _, _ in
             starts += 1
             if starts == 1 { throw GitError("fatal: unable to access remote: token=hidden-secret") }
             return try await GitRepository.initialize(at: url)
-        }
+        })
         store.creationOperation = operation
         operation.clone = true; operation.source = "https://example.invalid/team/repo.git"; operation.destination = root.path
         operation.create()
@@ -268,7 +268,7 @@ final class RepositoryCreationOperationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try await GitRepository.initialize(at: root)
         let store = RepositoryStore(persistsSession: false)
-        let operation = RepositoryCreationOperation(store: store) { _, _, _, _, _ in XCTFail("Must not clone after moving the source"); return GitRepository(url: root) }
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, _, _, _ in XCTFail("Must not clone after moving the source"); return GitRepository(url: root) })
         operation.clone = true; operation.source = root.path; operation.destination = root.path
         operation.replaceAndCreate(root)
         XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path))

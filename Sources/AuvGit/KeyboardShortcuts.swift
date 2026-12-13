@@ -213,35 +213,36 @@ struct ShortcutBinding: Codable, Equatable {
     }
 }
 
+@MainActor
 final class KeyboardShortcuts: ObservableObject {
     static let shared = KeyboardShortcuts()
     @Published private(set) var bindings: [ShortcutCommand: ShortcutBinding] = [:]
-    private let defaults: UserDefaults
+    private let settings: SettingsStore
     init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        let legacy = ShortcutRules.normalized(["open", "refresh", "stage", "commit"].map { defaults.string(forKey: "shortcut.\($0)") ?? "" })
+        self.settings = SettingsStore(defaults: defaults)
+        let legacy = ShortcutRules.normalized(["open", "refresh", "stage", "commit"].map { settings.value(for: SettingsKeys.shortcutLegacy(command: $0)) })
         for (index, command) in [ShortcutCommand.open, .refresh, .stage, .commit].enumerated() {
             bindings[command] = .init(key: legacy[index], modifiers: 1)
         }
         bindings[.unstage] = .init(key: legacy[2], modifiers: 3)
         for command in ShortcutCommand.allCases {
-            if let data = defaults.data(forKey: "shortcut.binding.\(command.rawValue)"),
+            if let data = settings.optionalData(for: SettingsKeys.shortcutBinding(command: command.rawValue)),
                let value = try? JSONDecoder().decode(ShortcutBinding.self, from: data) {
                 bindings[command] = value
             }
         }
-        if !defaults.bool(forKey: "shortcut.deleteFile.backspaceMigrated") {
+        if !settings.value(for: SettingsKeys.shortcutDeleteFileBackspaceMigrated) {
             if binding(.deleteFile) == .init(key: "Backspace", modifiers: 1) {
                 bindings[.deleteFile] = ShortcutCommand.deleteFile.defaultBinding
-                defaults.set(try? JSONEncoder().encode(ShortcutCommand.deleteFile.defaultBinding), forKey: "shortcut.binding.deleteFile")
+                if let data = try? JSONEncoder().encode(ShortcutCommand.deleteFile.defaultBinding) { settings.set(data, for: SettingsKeys.shortcutBinding(command: ShortcutCommand.deleteFile.rawValue)) }
             }
-            defaults.set(true, forKey: "shortcut.deleteFile.backspaceMigrated")
+            settings.set(true, for: SettingsKeys.shortcutDeleteFileBackspaceMigrated)
         }
         if binding(.copyHash) == .init(key: "c", modifiers: 1) {
             bindings[.copyHash] = ShortcutCommand.copyHash.defaultBinding
         }
         // Only migrate legacy payloads; enabled-aware preferences are deliberate assignments.
-        let refreshData = defaults.data(forKey: "shortcut.binding.refresh")
+        let refreshData = settings.optionalData(for: SettingsKeys.shortcutBinding(command: ShortcutCommand.refresh.rawValue))
         let refreshPayload = refreshData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         if refreshPayload?["enabled"] == nil, [.init(key: "r", modifiers: 1), .init(key: "r", modifiers: 5)].contains(binding(.refresh)) {
             bindings[.refresh] = ShortcutCommand.refresh.defaultBinding
@@ -277,7 +278,7 @@ final class KeyboardShortcuts: ObservableObject {
     @discardableResult func set(_ value: ShortcutBinding, for command: ShortcutCommand) -> Bool {
         let value = ShortcutBinding(key: value.key, modifiers: value.modifiers, enabled: value.enabled)
         guard isValid(value, for: command), let data = try? JSONEncoder().encode(value) else { return false }
-        defaults.set(data, forKey: "shortcut.binding.\(command.rawValue)")
+        settings.set(data, for: SettingsKeys.shortcutBinding(command: command.rawValue))
         bindings[command] = value
         return true
     }
@@ -287,8 +288,8 @@ final class KeyboardShortcuts: ObservableObject {
         return set(value, for: command)
     }
     func restoreDefaults() {
-        for command in ShortcutCommand.allCases { defaults.removeObject(forKey: "shortcut.binding.\(command.rawValue)") }
-        for (index, command) in [ShortcutCommand.open, .refresh, .stage, .commit].enumerated() { defaults.set(ShortcutRules.defaults[index], forKey: "shortcut.\(command.rawValue)") }
+        for command in ShortcutCommand.allCases { settings.remove(SettingsKeys.shortcutBinding(command: command.rawValue)) }
+        for (index, command) in [ShortcutCommand.open, .refresh, .stage, .commit].enumerated() { settings.set(ShortcutRules.defaults[index], for: SettingsKeys.shortcutLegacy(command: command.rawValue)) }
         bindings = [:]
     }
 }

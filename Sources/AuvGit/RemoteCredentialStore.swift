@@ -2,13 +2,13 @@ import Foundation
 import Security
 import GitCore
 
-protocol RemoteKeychainClient {
+protocol RemoteKeychainClient: Sendable {
     func read(service: String, account: String) throws -> String?
     func write(_ value: String, service: String, account: String) throws
     func delete(service: String, account: String) throws
 }
 
-final class SystemRemoteKeychain: RemoteKeychainClient {
+final class SystemRemoteKeychain: RemoteKeychainClient, Sendable {
     func read(service: String, account: String) throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -56,19 +56,20 @@ final class SystemRemoteKeychain: RemoteKeychainClient {
     }
 }
 
-final class RemoteCredentialStore {
+// Immutable: settings and keychain clients are both Sendable.
+final class RemoteCredentialStore: Sendable {
     static let shared = RemoteCredentialStore()
-    private let defaults: UserDefaults
+    private let settings: SettingsStore
     private let keychain: RemoteKeychainClient
     private let httpsService = "com.auvgit.remote-auth.https"
     private let sshService = "com.auvgit.remote-auth.ssh-passphrase"
 
     init(defaults: UserDefaults = .standard, keychain: RemoteKeychainClient = SystemRemoteKeychain()) {
-        self.defaults = defaults; self.keychain = keychain
+        self.settings = SettingsStore(defaults: defaults); self.keychain = keychain
     }
 
     func preferredUsername(for endpoint: RemoteEndpoint) -> String? {
-        defaults.string(forKey: preferredKey(endpoint))
+        settings.optionalValue(for: SettingsKeys.remoteCredentialPreferred(transport: endpoint.transport.rawValue, host: endpoint.host, port: endpoint.port))
     }
 
     func save(_ credential: NetworkCredential, for endpoint: RemoteEndpoint) throws {
@@ -76,15 +77,15 @@ final class RemoteCredentialStore {
         case let .https(username, password):
             let identity = endpoint.identity(username: username)
             try keychain.write(password, service: httpsService, account: identity.storageKey)
-            defaults.set(username, forKey: preferredKey(endpoint))
+            settings.set(username, for: SettingsKeys.remoteCredentialPreferred(transport: endpoint.transport.rawValue, host: endpoint.host, port: endpoint.port))
         case let .ssh(username, privateKey, passphrase):
             let identity = endpoint.identity(username: username)
             let accessed = privateKey.startAccessingSecurityScopedResource()
             defer { if accessed { privateKey.stopAccessingSecurityScopedResource() } }
             let bookmark = try privateKey.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-            defaults.set(privateKey.path, forKey: pathKey(identity))
-            defaults.set(bookmark, forKey: bookmarkKey(identity))
-            defaults.set(username, forKey: preferredKey(endpoint))
+            settings.set(privateKey.path, for: SettingsKeys.remoteCredentialSSHPath(identity: identity.storageKey))
+            settings.set(bookmark, for: SettingsKeys.remoteCredentialSSHBookmark(identity: identity.storageKey))
+            settings.set(username, for: SettingsKeys.remoteCredentialPreferred(transport: endpoint.transport.rawValue, host: endpoint.host, port: endpoint.port))
             if let passphrase, !passphrase.isEmpty { try keychain.write(passphrase, service: sshService, account: identity.storageKey) }
             else { try keychain.delete(service: sshService, account: identity.storageKey) }
             try keychain.delete(service: "com.raygit.remote-auth.ssh-passphrase", account: identity.storageKey)
@@ -99,10 +100,10 @@ final class RemoteCredentialStore {
             return .https(username: username, password: password)
         case .ssh:
             let key: URL?
-            if let bookmark = defaults.data(forKey: bookmarkKey(identity)) {
+            if let bookmark = settings.optionalData(for: SettingsKeys.remoteCredentialSSHBookmark(identity: identity.storageKey)) {
                 var stale = false
                 key = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale)
-            } else if let path = defaults.string(forKey: pathKey(identity)) {
+            } else if let path = settings.optionalValue(for: SettingsKeys.remoteCredentialSSHPath(identity: identity.storageKey)) {
                 key = URL(fileURLWithPath: path)
             } else { key = nil }
             guard let key, FileManager.default.fileExists(atPath: key.path) else { return nil }
@@ -119,10 +120,11 @@ final class RemoteCredentialStore {
         try keychain.delete(service: "com.raygit.remote-auth.https", account: identity.storageKey)
         try keychain.delete(service: sshService, account: identity.storageKey)
         try keychain.delete(service: "com.raygit.remote-auth.ssh-passphrase", account: identity.storageKey)
-        defaults.removeObject(forKey: pathKey(identity))
-        defaults.removeObject(forKey: bookmarkKey(identity))
-        if defaults.string(forKey: preferredKey(endpoint)) == username {
-            defaults.removeObject(forKey: preferredKey(endpoint))
+        settings.remove(SettingsKeys.remoteCredentialSSHPath(identity: identity.storageKey))
+        settings.remove(SettingsKeys.remoteCredentialSSHBookmark(identity: identity.storageKey))
+        let preferred = SettingsKeys.remoteCredentialPreferred(transport: endpoint.transport.rawValue, host: endpoint.host, port: endpoint.port)
+        if settings.optionalValue(for: preferred) == username {
+            settings.remove(preferred)
         }
     }
 
@@ -131,10 +133,6 @@ final class RemoteCredentialStore {
         return try keychain.read(service: legacy, account: account)
     }
 
-    func pathKey(_ identity: RemoteCredentialIdentity) -> String { "remoteCredential.ssh.path." + identity.storageKey }
-    func bookmarkKey(_ identity: RemoteCredentialIdentity) -> String { "remoteCredential.ssh.bookmark." + identity.storageKey }
-
-    private func preferredKey(_ endpoint: RemoteEndpoint) -> String {
-        "remoteCredential.preferred." + endpoint.transport.rawValue + "|" + endpoint.host + "|" + String(endpoint.port)
-    }
+    func pathKey(_ identity: RemoteCredentialIdentity) -> String { SettingsKeys.remoteCredentialSSHPath(identity: identity.storageKey).name }
+    func bookmarkKey(_ identity: RemoteCredentialIdentity) -> String { SettingsKeys.remoteCredentialSSHBookmark(identity: identity.storageKey).name }
 }

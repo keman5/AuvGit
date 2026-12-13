@@ -242,25 +242,6 @@ final class ForegroundRefreshTests: XCTestCase {
         }
     }
 
-    private func installBlockedStatus(_ root: URL, started: URL) throws -> Any? {
-        let previous = UserDefaults.standard.object(forKey: "auvgit.git.executablePath")
-        let wrapper = root.appendingPathComponent(".git/blocked-status-git")
-        let quoted = "'" + started.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        try """
-        #!/bin/sh
-        for arg in "$@"; do
-            if [ "$arg" = status ] && mkdir \(quoted) 2>/dev/null; then
-                trap '' TERM
-                sleep 30
-            fi
-        done
-        exec /usr/bin/git "$@"
-        """.write(to: wrapper, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        UserDefaults.standard.set(wrapper.path, forKey: "auvgit.git.executablePath")
-        return previous
-    }
-
     func testApplicationLifecycleResumesAllProjectsWithoutSceneCallbacks() async throws {
         let root = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -280,6 +261,7 @@ final class ForegroundRefreshTests: XCTestCase {
         XCTAssertTrue(store.applicationActive)
         XCTAssertEqual(store.files.map(\.path), ["file.txt"])
     }
+
     func testApplicationTimerPollsEveryOpenSessionWithoutAWindow() async throws {
         let roots = try await [fixture(), fixture()]
         defer { for root in roots { try? FileManager.default.removeItem(at: root) } }
@@ -302,6 +284,7 @@ final class ForegroundRefreshTests: XCTestCase {
         delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         for store in sessions { XCTAssertEqual(store.files.map(\.path), ["file.txt"]) }
     }
+
     func testSwitchCleanupDoesNotRepublishIdleControllers() {
         let ai = AICommitController()
         let authentication = RemoteAuthenticationCoordinator()
@@ -312,38 +295,7 @@ final class ForegroundRefreshTests: XCTestCase {
         XCTAssertEqual(invalidations, 0, "Repository changes must not schedule another full layout for already-empty state")
         withExtendedLifetime(observers) {}
     }
-    private func fixture() async throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
-        for (key, value) in [("user.name", "Fixture"), ("user.email", "fixture@example.invalid"), ("commit.gpgsign", "false")] {
-            _ = try await GitProcess.run(at: root, arguments: ["config", key, value])
-        }
-        try "base\n".write(to: root.appendingPathComponent("file.txt"), atomically: true, encoding: .utf8)
-        _ = try await GitProcess.run(at: root, arguments: ["add", "file.txt"])
-        _ = try await GitProcess.run(at: root, arguments: ["commit", "-m", "Fixture"])
-        return root
-    }
-    private func installCountingGit(_ root: URL) throws -> Any? {
-        let previous = UserDefaults.standard.object(forKey: "auvgit.git.executablePath")
-        let wrapper = root.appendingPathComponent(".git/count-git")
-        try """
-        #!/bin/sh
-        for arg in "$@"; do
-            case "$arg" in
-                status|for-each-ref|log) echo "$arg" >> .git/reads ;;
-            esac
-        done
-        exec /usr/bin/git "$@"
-        """.write(to: wrapper, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        UserDefaults.standard.set(wrapper.path, forKey: "auvgit.git.executablePath")
-        return previous
-    }
-    private func restoreGit(_ value: Any?) {
-        if let value { UserDefaults.standard.set(value, forKey: "auvgit.git.executablePath") }
-        else { UserDefaults.standard.removeObject(forKey: "auvgit.git.executablePath") }
-    }
+
     func testInactivePollingDoesNoReadsAndActivationCoalesces() async throws {
         let root = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -371,6 +323,7 @@ final class ForegroundRefreshTests: XCTestCase {
         let reads = try String(contentsOf: root.appendingPathComponent(".git/reads"), encoding: .utf8).split(separator: "\n")
         XCTAssertEqual(reads.filter { $0 == "status" }.count, 1, "Activation and an immediate timer tick must share one refresh")
     }
+
     func testStageAndUnstageDoNotReloadBranchOrHistoryLists() async throws {
         let root = try await fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -385,7 +338,7 @@ final class ForegroundRefreshTests: XCTestCase {
         store.selectedPaths = ["file.txt"]
         for staging in [true, false] {
             let updated = expectation(description: staging ? "Staged row" : "Unstaged row")
-            let observation = store.$files.dropFirst().sink { files in
+            let observation = store.workspaceState.filesChanged.sink { files in
                 if files.first?.isStaged == staging { updated.fulfill() }
             }
             if staging { store.stageSelection() } else { store.unstageSelection() }

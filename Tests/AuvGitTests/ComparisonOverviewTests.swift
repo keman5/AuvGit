@@ -1,4 +1,5 @@
 import XCTest
+import os
 import AppKit
 @testable import AuvGit
 
@@ -210,10 +211,10 @@ final class ComparisonOverviewTests: XCTestCase {
             XCTAssertGreaterThan(text.frame.height, scroll.contentSize.height + 100)
         }
         coordinator.scrolls = [left, right]; coordinator.wraps = false
-        var notifications = 0
+        let notifications = OSAllocatedUnfairLock(initialState: 0)
         right.contentView.postsBoundsChangedNotifications = true
         let observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
-            object: right.contentView, queue: nil) { _ in notifications += 1 }
+            object: right.contentView, queue: nil) { _ in notifications.withLock { $0 += 1 } }
         defer { NotificationCenter.default.removeObserver(observer) }
         for y in [CGFloat(-80), CGFloat(1200)] {
             left.contentView.setBoundsOrigin(NSPoint(x: -40, y: y))
@@ -222,9 +223,9 @@ final class ComparisonOverviewTests: XCTestCase {
                 y: max(0, y)), size: right.contentView.bounds.size)).origin
             XCTAssertEqual(right.contentView.bounds.minY, expected.y, accuracy: 0.01)
             XCTAssertEqual(right.contentView.bounds.minX, 0, accuracy: 0.01)
-            let count = notifications
+            let count = notifications.withLock { $0 }
             for _ in 0..<20 { coordinator.synchronizeScroll(from: left) }
-            XCTAssertEqual(notifications, count)
+            XCTAssertEqual(notifications.withLock { $0 }, count)
         }
         coordinator.synchronized = false
         right.contentView.scroll(to: NSPoint(x: 0, y: 100))

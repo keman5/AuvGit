@@ -128,20 +128,24 @@ struct WorkspaceProjectsView: View {
 
 /// Operations, authentication and drafts retain their owner while only the three
 /// most recently used projects keep tables and TextKit surfaces mounted.
-private struct WorkspaceProjectHost: View, Equatable {
+private struct WorkspaceProjectHost: View {
     let store: RepositoryStore
     let isActive: Bool
     let retainsPanels: Bool
     let usesBorderlessToolbar: Bool
     let shellToolbarModel: BorderlessToolbarModel?
-    static func == (a: Self, b: Self) -> Bool {
-        a.store === b.store && a.isActive == b.isActive && a.retainsPanels == b.retainsPanels
-            && a.usesBorderlessToolbar == b.usesBorderlessToolbar && a.shellToolbarModel === b.shellToolbarModel
-    }
     var body: some View {
         MainWindow(store: store, usesBorderlessToolbar: usesBorderlessToolbar,
             shellToolbarModel: shellToolbarModel, retainsPanels: retainsPanels, isActiveProject: isActive)
             .opacity(isActive ? 1 : 0).allowsHitTesting(isActive).disabled(!isActive)
             .accessibilityHidden(!isActive).zIndex(isActive ? 1 : 0)
+    }
+}
+
+// View is main-actor isolated; Equatable is not.
+extension WorkspaceProjectHost: @MainActor Equatable {
+    static func == (a: Self, b: Self) -> Bool {
+        a.store === b.store && a.isActive == b.isActive && a.retainsPanels == b.retainsPanels
+            && a.usesBorderlessToolbar == b.usesBorderlessToolbar && a.shellToolbarModel === b.shellToolbarModel
     }
 }

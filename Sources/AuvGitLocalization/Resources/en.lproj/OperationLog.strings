@@ -358,3 +358,4 @@
 "The selected files changed since this was confirmed. Review them and try again." = "The selected files changed since this was confirmed. Review them and try again.";
 "Too many overlap candidates (limit 80)" = "Too many overlap candidates (limit 80)";
 "Update-ref cannot move a checked-out branch" = "Update-ref cannot move a checked-out branch";
+"Custom Git transports such as ext:: are not allowed." = "Custom Git transports such as ext:: are not allowed.";

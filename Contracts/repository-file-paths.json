@@ -1,0 +1,102 @@
+{
+  "accepted": {
+    "README.md": [
+      "README.md"
+    ],
+    "docs/notes with spaces.md": [
+      "docs",
+      "notes with spaces.md"
+    ],
+    "-option": [
+      "-option"
+    ],
+    ":(glob)*.md": [
+      ":(glob)*.md"
+    ],
+    "dir/line\nbreak.txt": [
+      "dir",
+      "line\nbreak.txt"
+    ],
+    "dir/́notes": [
+      "dir",
+      "́notes"
+    ],
+    "literal\\name": [
+      "literal\\name"
+    ],
+    "literal\\..": [
+      "literal\\.."
+    ],
+    ".github/workflows/check.yml": [
+      ".github",
+      "workflows",
+      "check.yml"
+    ],
+    "dir/tab\tname.txt": [
+      "dir",
+      "tab\tname.txt"
+    ],
+    "trailing space .txt ": [
+      "trailing space .txt "
+    ],
+    ".hidden/file": [
+      ".hidden",
+      "file"
+    ],
+    "emoji-🚀/文件 [v2] (final).md": [
+      "emoji-🚀",
+      "文件 [v2] (final).md"
+    ],
+    "quote\"and'apostrophe.txt": [
+      "quote\"and'apostrophe.txt"
+    ],
+    "#hash @at ~tilde %percent ;semi.txt": [
+      "#hash @at ~tilde %percent ;semi.txt"
+    ],
+    "name..txt": [
+      "name..txt"
+    ],
+    "...": [
+      "..."
+    ],
+    ".gitignore": [
+      ".gitignore"
+    ],
+    "dir/.gitkeep": [
+      "dir",
+      ".gitkeep"
+    ],
+    "CON.txt": [
+      "CON.txt"
+    ],
+    "colon:name.txt": [
+      "colon:name.txt"
+    ],
+    "dir/..hidden": [
+      "dir",
+      "..hidden"
+    ]
+  },
+  "rejected": [
+    "",
+    "/absolute/path",
+    "/́absolute",
+    "dir/",
+    "dir//name",
+    ".",
+    "..",
+    "./file",
+    "dir/./file",
+    "dir/../file",
+    "dir/../́outside",
+    ".git/config",
+    "dir/.GiT/config",
+    "dir/.git/́config",
+    "null\u0000byte",
+    "dir/.git",
+    ".GIT",
+    "//server/share",
+    "a/./",
+    "dir/.git/"
+  ]
+}

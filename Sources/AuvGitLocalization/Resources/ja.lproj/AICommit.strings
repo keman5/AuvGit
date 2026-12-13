@@ -67,3 +67,5 @@
 "AI output does not match the requested commit format" = "AI の出力がコミット形式に合わなかったため、下書きを保持しました";
 "Workspace keeps changing; try again when it settles" = "作業ツリーが変化し続けています。落ち着いてから再試行してください";
 "Workspace scope: contents of %ld untracked file(s) will be sent to your AI service." = "作業ツリー範囲：未追跡ファイル %ld 件の内容が AI サービスに送信されます。";
+"Keychain access was denied. Allow access in the system prompt, or re-save the API key in AI settings." = "キーチェーンへのアクセスが拒否されました。システムのプロンプトで許可するか、AI 設定で API キーを再保存してください。";
+"Could not read the API key from Keychain. Re-save the key in AI settings." = "キーチェーンから API キーを読み取れませんでした。AI 設定でキーを再保存してください。";

@@ -11,31 +11,27 @@ struct ComparisonKeyboardRegion: NSViewRepresentable {
         var standalone = false
         var commands: Set<ShortcutCommand>?
         var action: (ShortcutCommand) -> Bool = { _ in false }
-        private var searchPresentationObserver: NSObjectProtocol?
+        private let observers = ObserverTokens()
         override var monitoredEvents: NSEvent.EventTypeMask { [.keyDown, .leftMouseDown] }
         override func shortcutWindowDidChange() { cancelSearchFocusRequest() }
         override func observedMouseDown() { cancelSearchFocusRequest() }
-        deinit {
-            if let searchPresentationObserver { NotificationCenter.default.removeObserver(searchPresentationObserver) }
-        }
-        private func cancelSearchFocusRequest() {
-            if let searchPresentationObserver { NotificationCenter.default.removeObserver(searchPresentationObserver) }
-            searchPresentationObserver = nil
-        }
+        private func cancelSearchFocusRequest() { observers.remove(for: "searchPresentation") }
         private func requestSearchFocus(in window: NSWindow) {
             cancelSearchFocusRequest()
             // SwiftUI creates the search field after the shortcut handler returns;
             // AppKit may reset its responder again while presenting the popover.
-            searchPresentationObserver = NotificationCenter.default.addObserver(forName: NSPopover.didShowNotification,
+            observers.set(NotificationCenter.default.addObserver(forName: NSPopover.didShowNotification,
                 object: nil, queue: .main) { [weak self, weak window] _ in
                 MainActor.assumeIsolated {
                     guard let self, let window, self.window === window else { return }
                     if ComparisonSearchField.focusQuery(in: window) { self.cancelSearchFocusRequest() }
                 }
-            }
+            }, for: "searchPresentation")
             DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, self.window === window, self.searchPresentationObserver != nil else { return }
-                _ = ComparisonSearchField.focusQuery(in: window)
+                MainActor.assumeIsolated {
+                    guard let self, let window, self.window === window, self.observers.contains("searchPresentation") else { return }
+                    _ = ComparisonSearchField.focusQuery(in: window)
+                }
             }
         }
         override func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {

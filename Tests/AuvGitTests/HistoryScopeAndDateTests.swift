@@ -54,6 +54,7 @@ final class HistoryScopeAndDateTests: XCTestCase {
         XCTAssertFalse(unchecked.contains(HistoryBranchScope.allStashes))
         XCTAssertEqual(HistoryBranchScope.preservingStashes(in: [], forBranch: "HEAD"), ["HEAD"])
     }
+    @MainActor
     func testCalendarDatesUseDayBoundariesAndNeverShowSeconds() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

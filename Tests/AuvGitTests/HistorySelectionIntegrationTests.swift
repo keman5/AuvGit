@@ -83,7 +83,7 @@ final class HistorySelectionIntegrationTests: XCTestCase {
         store.commits = try await repository.log(); store.mode = "history"
         store.selectedPaths = ["untouched-workspace-selection"]
         let loaded = expectation(description: "journal files loaded")
-        let observation = store.$commitFiles.filter { !$0.isEmpty }.first().sink { _ in loaded.fulfill() }
+        let observation = store.historyState.commitFilesChanged.prepend(store.commitFiles).filter { !$0.isEmpty }.first().sink { _ in loaded.fulfill() }
         store.selectHistoryRows([base, tip])
         await fulfillment(of: [loaded], timeout: 5)
         withExtendedLifetime(observation) {}
@@ -97,7 +97,7 @@ final class HistorySelectionIntegrationTests: XCTestCase {
         XCTAssertFalse(store.canMutateDisplayedDiff)
         store.reverseHistoryComparison()
         let reversed = expectation(description: "reversed journal files loaded")
-        let reverseObservation = store.$commitFiles.filter { !$0.isEmpty }.first().sink { _ in reversed.fulfill() }
+        let reverseObservation = store.historyState.commitFilesChanged.prepend(store.commitFiles).filter { !$0.isEmpty }.first().sink { _ in reversed.fulfill() }
         await fulfillment(of: [reversed], timeout: 5)
         withExtendedLifetime(reverseObservation) {}
         XCTAssertEqual(store.historyComparisonTarget(for: "file"), .between(from: .commit(tip), to: .commit(base), path: "file"))
@@ -107,7 +107,7 @@ final class HistorySelectionIntegrationTests: XCTestCase {
         try "working edit\n".write(to: root.appendingPathComponent("file"), atomically: true, encoding: .utf8)
         store.selectHistoryRows([HistoryEndpoint.index.id, HistoryEndpoint.workingTree.id])
         let localRange = expectation(description: "local comparison range resolved")
-        let localObservation = store.$historyComparisonRange.compactMap { $0 }.first().sink { _ in localRange.fulfill() }
+        let localObservation = store.selectionState.historyComparisonRangeChanged.prepend(store.historyComparisonRange).compactMap { $0 }.first().sink { _ in localRange.fulfill() }
         await fulfillment(of: [localRange], timeout: 5)
         withExtendedLifetime(localObservation) {}
         await store.refresh()

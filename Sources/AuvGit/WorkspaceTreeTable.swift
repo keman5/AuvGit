@@ -20,6 +20,7 @@ struct WorkspaceTreeTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.allowHorizontalRubberBand()
         scroll.autohidesScrollers = true
         let table = TreeTable()
         table.coordinator = context.coordinator
@@ -83,7 +84,7 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             }
         }
     }
-    final class Cell: NSTableCellView, NativeSelectionCellStyling {
+    final class Cell: NSTableCellView {
         let disclosure = NSButton()
         let icon = NSImageView()
         var nativeSelection: Bool? { didSet { applyForeground() } }
@@ -265,3 +266,6 @@ struct WorkspaceTreeTable: NSViewRepresentable {
         }
     }
 }
+
+// The cell is main-actor isolated (AppKit); the styling protocol is not.
+extension WorkspaceTreeTable.Cell: @MainActor NativeSelectionCellStyling {}

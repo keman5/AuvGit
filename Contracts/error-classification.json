@@ -1,0 +1,33 @@
+{
+  "description": "Git failures are classified for recovery UI; credential-bearing URLs must never surface unredacted.",
+  "cases": [
+    {
+      "id": "outside-repository",
+      "message": "fatal: not a git repository (or any of the parent directories): .git",
+      "exitCode": 128,
+      "category": "outsideRepository",
+      "redactedMessage": "fatal: not a git repository (or any of the parent directories): .git"
+    },
+    {
+      "id": "outside-repository-wrong-exit",
+      "message": "fatal: not a git repository (or any of the parent directories): .git",
+      "exitCode": 1,
+      "category": "other",
+      "redactedMessage": "fatal: not a git repository (or any of the parent directories): .git"
+    },
+    {
+      "id": "credential-url",
+      "message": "fatal: unable to access 'https://user:secret-token@example.invalid/repo.git/': Could not resolve host",
+      "exitCode": 128,
+      "category": "other",
+      "redactedMessage": "fatal: unable to access 'https://[redacted]@example.invalid/repo.git/': Could not resolve host"
+    },
+    {
+      "id": "plain-failure",
+      "message": "error: pathspec 'nope' did not match any file(s) known to git",
+      "exitCode": 1,
+      "category": "other",
+      "redactedMessage": "error: pathspec 'nope' did not match any file(s) known to git"
+    }
+  ]
+}

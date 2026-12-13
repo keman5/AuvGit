@@ -12,6 +12,7 @@ protocol NativeSelectionCellStyling: AnyObject {
 }
 
 /// Propagate native selection while AppKit is still tracking the mouse.
+@MainActor
 class NativeSelectionRowView: NSTableRowView {
     override var isEmphasized: Bool {
         get { true }
@@ -42,6 +43,7 @@ class NativeSelectionRowView: NSTableRowView {
 /// without replacing delegates, changing selection, or moving keyboard focus.
 @MainActor
 final class PersistentListSelection {
+    @MainActor
     private final class Entry {
         weak var row: NSTableRowView?
         var observation: NSKeyValueObservation?

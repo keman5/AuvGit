@@ -67,3 +67,5 @@
 "AI output does not match the requested commit format" = "AI output does not match the requested commit format";
 "Workspace keeps changing; try again when it settles" = "Workspace keeps changing; try again when it settles";
 "Workspace scope: contents of %ld untracked file(s) will be sent to your AI service." = "Workspace scope: contents of %ld untracked file(s) will be sent to your AI service.";
+"Keychain access was denied. Allow access in the system prompt, or re-save the API key in AI settings." = "Keychain access was denied. Allow access in the system prompt, or re-save the API key in AI settings.";
+"Could not read the API key from Keychain. Re-save the key in AI settings." = "Could not read the API key from Keychain. Re-save the key in AI settings.";

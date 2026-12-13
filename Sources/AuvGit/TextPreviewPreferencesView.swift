@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct TextPreviewPreferencesView: View {
-    @AppStorage(TextPreviewPreferences.key) private var saved = TextPreviewPreferences.defaultFormats
+    @SettingsValue(SettingsKeys.textPreviewForcedFormats) private var saved
     @State private var draft = TextPreviewPreferences.formats()
 
     var body: some View {

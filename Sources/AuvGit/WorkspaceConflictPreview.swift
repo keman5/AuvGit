@@ -88,9 +88,9 @@ struct WorkspaceConflictPreview: View {
     @State private var showSearch = false
     @State private var navigation = 0
     @State private var changeNavigation = 0
-    @AppStorage("editor.wrapLines") private var wraps = false
-    @AppStorage("editor.showLineNumbers") private var numbers = true
-    @AppStorage("editor.synchronizeScroll") private var synchronized = true
+    @SettingsValue(SettingsKeys.editorWrapLines) private var wraps
+    @SettingsValue(SettingsKeys.editorShowLineNumbers) private var numbers
+    @SettingsValue(SettingsKeys.editorSynchronizeScroll) private var synchronized
     @State private var showBase = false
     @StateObject private var resolver = ComparisonResolverState()
 

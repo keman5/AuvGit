@@ -25,6 +25,9 @@ public enum L10n {
         guard let path, let bundle = Bundle(path: path) else { return nil }
         return (code, bundle)
     })
+    /// The one defaults key this module owns. AuvGit registers it as
+    /// SettingsKeys.languagePreference; this module cannot depend on the
+    /// AuvGit target, so the read stays here next to the key declaration.
     public static let preferenceKey = "appLanguage"
     public static var language: AppLanguage { resolvedLanguage(preference: UserDefaults.standard.string(forKey: preferenceKey) ?? "system", preferredLanguages: Locale.preferredLanguages) }
     public static var locale: Locale { Locale(identifier: language.rawValue) }

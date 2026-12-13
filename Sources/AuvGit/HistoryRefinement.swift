@@ -6,15 +6,15 @@ func historyRefinementText(_ key: String) -> String { L10n.text(key, table: "His
 
 struct HistoryDisplayMenu: View {
     var showMergedCommits: Binding<Bool>? = nil
-    @AppStorage("history.showAuthorAvatars") private var avatars = true
-    @AppStorage("history.showAuthorNames") private var names = true
-    @AppStorage("history.showRemoteLabels") private var remoteLabels = true
-    @AppStorage("history.showTagLabels") private var tagLabels = true
-    @AppStorage("history.identityMode") private var identityMode = HistoryIdentityMode.author.rawValue
-    @AppStorage("history.showIdentityEmails") private var emails = false
-    @AppStorage("history.showDateColumn") private var dates = true
-    @AppStorage("history.showHashColumn") private var hashes = true
-    @AppStorage("history.showOverlapColumn") private var overlap = false
+    @SettingsValue(SettingsKeys.historyShowAuthorAvatars) private var avatars
+    @SettingsValue(SettingsKeys.historyShowAuthorNames) private var names
+    @SettingsValue(SettingsKeys.historyShowRemoteLabels) private var remoteLabels
+    @SettingsValue(SettingsKeys.historyShowTagLabels) private var tagLabels
+    @SettingsValue(SettingsKeys.historyIdentityMode) private var identityMode
+    @SettingsValue(SettingsKeys.historyShowIdentityEmails) private var emails
+    @SettingsValue(SettingsKeys.historyShowDateColumn) private var dates
+    @SettingsValue(SettingsKeys.historyShowHashColumn) private var hashes
+    @SettingsValue(SettingsKeys.historyShowOverlapColumn) private var overlap
     var body: some View {
         Menu {
             if let showMergedCommits { Toggle(historyRefinementText("Show merged commits"), isOn: showMergedCommits); Divider() }
@@ -71,7 +71,7 @@ struct CommitAvatar: View {
 struct CommitIdentityDetails: View {
     let commit: GitCommit
     var compact = false
-    @AppStorage("history.showAuthorAvatars") private var avatars = true
+    @SettingsValue(SettingsKeys.historyShowAuthorAvatars) private var avatars
     var body: some View {
         Group {
             if compact {

@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 
 enum TextPreviewPreferences {
-    static let key = "preview.forcedTextFormats"
+    static let key = SettingsKeys.textPreviewForcedFormats.name
     // Include source, scripts, markup, configuration, and extensionless project files.
     static let defaultFormats = """
     txt text log md markdown mdx rst adoc org tex bib
@@ -24,7 +24,7 @@ enum TextPreviewPreferences {
     """
 
     static func formats(defaults: UserDefaults = .standard) -> String {
-        defaults.string(forKey: key) ?? defaultFormats
+        SettingsStore(defaults: defaults).value(for: SettingsKeys.textPreviewForcedFormats)
     }
 
     static func matches(_ url: URL, formats: String) -> Bool {

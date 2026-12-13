@@ -22,7 +22,7 @@ final class ComparisonExtrasTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: url), try ComparisonTextDecoder.encode("改动\nnext\n", format: format))
             let after = try await repo.fileComparison(path: path)
             XCTAssertEqual(after.index.data, initial)
-            try await repo.saveIndex(path: path, text: "索引\n", expected: after.index)
+            _ = try await repo.saveIndex(path: path, text: "索引\n", expected: after.index)
             let indexed = try await repo.fileComparison(path: path)
             XCTAssertEqual(indexed.index.data, try ComparisonTextDecoder.encode("索引\n", format: format))
         }
@@ -104,17 +104,17 @@ final class ComparisonExtrasTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         let deleted = try await repo.fileComparison(path: "script")
         XCTAssertEqual(deleted.head.gitMode, "100755")
-        try await repo.restoreComparedVersion(path: "script", source: deleted.head, expected: deleted, resolve: false)
+        _ = try await repo.restoreComparedVersion(path: "script", source: deleted.head, expected: deleted, resolve: false)
         let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as! NSNumber
         XCTAssertEqual(permissions.intValue & 0o111, 0o111)
         let current = try await repo.fileComparison(path: "script")
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createSymbolicLink(at: file, withDestinationURL: dir.appendingPathComponent("outside"))
-        do { try await repo.restoreComparedVersion(path: "script", source: current.head, expected: current, resolve: false); XCTFail("Must reject symlink substitution") } catch {}
+        do { _ = try await repo.restoreComparedVersion(path: "script", source: current.head, expected: current, resolve: false); XCTFail("Must reject symlink substitution") } catch {}
         try FileManager.default.removeItem(at: file)
         let snapshot = try await repo.fileComparison(path: "script")
         _ = try await GitProcess.run(at: dir, arguments: ["update-ref", "-d", "HEAD"])
-        do { try await repo.restoreComparedVersion(path: "script", source: snapshot.head, expected: snapshot, resolve: false); XCTFail("HEAD change must invalidate the chosen source") } catch {}
+        do { _ = try await repo.restoreComparedVersion(path: "script", source: snapshot.head, expected: snapshot, resolve: false); XCTFail("HEAD change must invalidate the chosen source") } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
     func testModifyDeleteConflictCanRestoreOrDeleteResolution() async throws {
@@ -129,8 +129,8 @@ final class ComparisonExtrasTests: XCTestCase {
             _ = try await GitProcess.run(at: dir, arguments: ["merge", "other"], allowedCodes: [0, 1])
             let snapshot = try await repo.fileComparison(path: "file")
             XCTAssertTrue(snapshot.isConflict)
-            if keep { try await repo.restoreComparedVersion(path: "file", source: snapshot.theirs!, expected: snapshot, resolve: true) }
-            else { try await repo.deleteComparedFile(path: "file", expected: snapshot, resolve: true) }
+            if keep { _ = try await repo.restoreComparedVersion(path: "file", source: snapshot.theirs!, expected: snapshot, resolve: true) }
+            else { _ = try await repo.deleteComparedFile(path: "file", expected: snapshot, resolve: true) }
             let stages = try await GitProcess.run(at: dir, arguments: ["ls-files", "-u"])
             XCTAssertTrue(stages.data.isEmpty)
             XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), keep)

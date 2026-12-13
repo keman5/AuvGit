@@ -7,24 +7,26 @@ struct WorkspaceKeyboardRegion: NSViewRepresentable {
     let action: (ShortcutCommand) -> Bool
     var onWindow: (NSWindow?) -> Void = { _ in }
     var menuAction: ((ShortcutCommand) -> Bool)? = nil
+    @MainActor
     final class RegionView: WindowShortcutView {
         var action: (ShortcutCommand) -> Bool = { _ in false }
         var onWindow: (NSWindow?) -> Void = { _ in }
         var menuAction: ((ShortcutCommand) -> Bool)?
-        private var observer: NSObjectProtocol?
+        private let observers = ObserverTokens()
         override func shortcutWindowDidChange() {
-            DispatchQueue.main.async { [weak self] in guard let self else { return }; onWindow(window) }
-            if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { guard let self else { return }; self.onWindow(self.window) } }
+            observers.remove(for: "shortcut")
             guard window != nil else { return }
-            observer = NotificationCenter.default.addObserver(forName: .auvGitWorkspaceShortcut, object: nil, queue: .main) { [weak self] notification in
-                guard let self, let window = shortcutWindow,
-                      let target = notification.userInfo?["window"] as? NSWindow, target === window,
-                      let raw = notification.object as? String, let command = ShortcutCommand(rawValue: raw) else { return }
-                _ = (menuAction ?? action)(command)
-            }
-        }
-        deinit {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observers.set(NotificationCenter.default.addObserver(forName: .auvGitWorkspaceShortcut, object: nil, queue: .main) { [weak self] notification in
+                let target = notification.userInfo?["window"] as? NSWindow
+                let raw = notification.object as? String
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.shortcutWindow,
+                          let target, target === window,
+                          let raw, let command = ShortcutCommand(rawValue: raw) else { return }
+                    _ = (self.menuAction ?? self.action)(command)
+                }
+            }, for: "shortcut")
         }
         override func handleKeyDown(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
             // SwiftTerm is an NSView, not an NSTextView. A remembered file scope

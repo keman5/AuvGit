@@ -7,6 +7,45 @@ import path from 'node:path';
 const MAX_OUTPUT = 16 * 1024 * 1024;
 const locks = new Map();
 
+// Mirrors the desktop GitError/GitCommandLog redaction and the shared
+// Contracts/error-classification.json fixture: credential-bearing URLs and
+// token parameters must never surface to MCP clients, while the rest of the
+// git message stays readable. Classification lets callers branch on an
+// outside-repository failure without string matching.
+const SECRET_KEYS = '(?:password|passwd|pwd|passphrase|access[_-]?token|refresh[_-]?token|id[_-]?token|token|client[_-]?secret|secret|api[_-]?key|private[_-]?key|auth)';
+export function redactGitMessage(text) {
+  return String(text)
+    // scheme://user:pass@host — userinfo may itself contain '@', so consume
+    // up to the last '@' before the path/query/fragment or whitespace.
+    .replace(/((?:https?|ssh|git|ftp|git\+ssh|ssh\+git):\/\/)[^\s/'"?#]+@/gi, '$1[redacted]@')
+    // ?access_token=... / &token=... style parameters.
+    .replace(new RegExp(`([?&#]${SECRET_KEYS}=)[^&\\s'"]+`, 'gi'), '$1[redacted]')
+    .replace(/(authorization:\s*\S+\s+)\S+/gi, '$1[redacted]')
+    .replace(/(authorization:\s*)(?!\S+\s+\[redacted\])(?!\[redacted\])\S+/gi, '$1[redacted]')
+    .replace(/(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[redacted]')
+    // JSON / env style key-value pairs, quoted value first. The unquoted
+    // form must not re-match an already-redacted value ('[redacted]').
+    .replace(new RegExp(`(?<![A-Za-z0-9_-])(["']?${SECRET_KEYS}["']?[ \\t]*[:=][ \\t]*["'])[^"'\\n]*(["'])`, 'gi'), '$1[redacted]$2')
+    .replace(new RegExp(`(?<![A-Za-z0-9_-])(["']?${SECRET_KEYS}["']?[ \\t]*[:=][ \\t]*)(?!["']?\\[redacted\\])[^\\s,;}\\]]+`, 'gi'), '$1[redacted]')
+    .replace(/(--(?:password|passwd|pwd|token|secret|api[-_]?key|auth)\s+)\S+/gi, '$1[redacted]')
+    // Well-known token shapes.
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{8,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|sk-(?:proj-)?[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})/g, '[redacted]');
+}
+
+export function classifyGitError(message, exitCode) {
+  return exitCode === 128 &&
+    String(message).startsWith('fatal: not a git repository (or any of the parent directories):')
+    ? 'outsideRepository' : 'other';
+}
+
+export function gitError(message, exitCode = null) {
+  const redacted = redactGitMessage(message);
+  const error = new Error(redacted);
+  error.category = classifyGitError(redacted, exitCode);
+  error.exitCode = exitCode;
+  return error;
+}
+
 export function git(repo, args, { allowFailure = false, timeout = 30000, input, binary = false } = {}) {
   return new Promise((resolve, reject) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -29,12 +68,17 @@ export function git(repo, args, { allowFailure = false, timeout = 30000, input, 
         else chunks.push(chunk);
       });
     }
-    child.on('error', error => { clearTimeout(timer); reject(error); });
+    child.on('error', error => {
+      clearTimeout(timer);
+      const wrapped = gitError(error.message);
+      if (error.code !== undefined) wrapped.code = error.code;
+      reject(wrapped);
+    });
     child.on('close', code => {
       clearTimeout(timer);
       const result = { code, stdout: binary ? Buffer.concat(out) : Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') };
       if (failure) reject(failure);
-      else if (code !== 0 && !allowFailure) reject(new Error(result.stderr.trim() || `Git 操作失败 (${code})`));
+      else if (code !== 0 && !allowFailure) reject(gitError(result.stderr.trim() || `Git 操作失败 (${code})`, code));
       else resolve(result);
     });
   });
@@ -143,7 +187,7 @@ export async function diff(repo, { scope = 'working', file, commit } = {}) {
         const stat = await lstat(path.join(repo, file));
         if (stat.isSymbolicLink()) return { repo, scope, file, text: `新符号链接 ${file}\n+${await readlink(path.join(repo, file))}`, truncated: false };
         result = await git(repo, ['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file], { allowFailure: true });
-        if (![0, 1].includes(result.code)) throw new Error(result.stderr || '无法读取新文件。');
+        if (![0, 1].includes(result.code)) throw gitError(result.stderr.trim() || '无法读取新文件。', result.code);
       }
     }
     result ??= await git(repo, ['diff', '--no-ext-diff', '--no-textconv', '--find-renames', ...(scope === 'staged' ? ['--cached'] : []), '--', ...(file ? [file] : [])]);
@@ -198,6 +242,6 @@ export async function mutate(repo, operation, args) {
       if (!available.branches.some(branch => !branch.remote && branch.name === args.name)) throw new Error('请选择已有的本地分支。');
       result = await git(repo, ['switch', '--no-guess', '--', args.name]);
     } else throw new Error('不支持的操作。');
-    return { ...(await status(repo)), notice: result.stdout.trim() || result.stderr.trim() || '操作已完成。' };
+    return { ...(await status(repo)), notice: redactGitMessage(result.stdout.trim() || result.stderr.trim() || '操作已完成。') };
   });
 }

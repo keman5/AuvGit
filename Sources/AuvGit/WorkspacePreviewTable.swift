@@ -3,7 +3,8 @@ import QuickLookUI
 
 /// Quick Look belongs to the file table's responder chain, never to text editors
 /// or the terminal. Keep the system panel's data source alive for its lifetime.
-class WorkspacePreviewTable: NSTableView, QLPreviewPanelDataSource, QLPreviewPanelDelegate, NSViewToolTipOwner {
+@MainActor
+class WorkspacePreviewTable: NSTableView, NSViewToolTipOwner {
     final class FileToolTipOwner: NSObject, NSViewToolTipOwner {
         weak var table: WorkspacePreviewTable?
         init(table: WorkspacePreviewTable) { self.table = table }
@@ -132,14 +133,13 @@ class WorkspacePreviewTable: NSTableView, QLPreviewPanelDataSource, QLPreviewPan
         panel.reloadData()
     }
 
-    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { !previewItems.isEmpty }
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { MainActor.assumeIsolated { !previewItems.isEmpty } }
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = self
-        panel.delegate = self
+        // AppKit calls preview-panel control on the main thread.
+        MainActor.assumeIsolated { panel.dataSource = self; panel.delegate = self }
     }
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = nil
-        panel.delegate = nil
+        MainActor.assumeIsolated { panel.dataSource = nil; panel.delegate = nil }
     }
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewItems.count }
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
@@ -155,3 +155,6 @@ class WorkspacePreviewTable: NSTableView, QLPreviewPanelDataSource, QLPreviewPan
         return false
     }
 }
+
+// Quick Look panel protocols are not main-actor isolated; the table is.
+extension WorkspacePreviewTable: @MainActor QLPreviewPanelDataSource, @MainActor QLPreviewPanelDelegate {}

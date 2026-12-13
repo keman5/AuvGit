@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileObjectRecords } from '../src/file-objects.mjs';
 
 test('tree and index objects match the shared desktop contract', async () => {
-  const path = new URL('../../../Tests/Contracts/repository-file-objects.json', import.meta.url);
+  const path = new URL('../../../Contracts/repository-file-objects.json', import.meta.url);
   const fixture = JSON.parse(await readFile(path, 'utf8'));
   for (const lookup of fixture.cases) {
     const [tree] = fileObjectRecords(lookup.tree, lookup.path);

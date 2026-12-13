@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftUI
 import AuvGitLocalization
 
@@ -14,15 +15,15 @@ enum ComparisonSearch {
         let range: NSRange
         let text: String
     }
-    private static let expressions: NSCache<NSString, NSRegularExpression> = {
-        let cache = NSCache<NSString, NSRegularExpression>(); cache.countLimit = 32; return cache
-    }()
+    // NSRegularExpression matching is thread-safe; the lock only makes the
+    // shared cache itself checked Sendable state (NSCache is not Sendable).
+    private static let expressions = OSAllocatedUnfairLock(initialState: [String: NSRegularExpression]())
     static func expression(for options: ComparisonSearchOptions) throws -> NSRegularExpression {
         let key = "\(options.caseSensitive)|\(options.regularExpression)|" + options.query
-        if let cached = expressions.object(forKey: key as NSString) { return cached }
+        if let cached = expressions.withLock({ $0[key] }) { return cached }
         let pattern = options.regularExpression ? options.query : NSRegularExpression.escapedPattern(for: options.query)
         let expression = try NSRegularExpression(pattern: pattern, options: options.caseSensitive ? [.anchorsMatchLines] : [.anchorsMatchLines, .caseInsensitive])
-        expressions.setObject(expression, forKey: key as NSString)
+        expressions.withLock { cache in if cache.count >= 32 { cache.removeAll() }; cache[key] = expression }
         return expression
     }
     static func matches(in text: String, options: ComparisonSearchOptions) -> Result<[NSRange], Error> {

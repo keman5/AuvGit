@@ -3,10 +3,10 @@ import AppKit
 import GitCore
 
 struct ExternalToolsPreferencesView: View {
-    @AppStorage("externalComparisonExecutable") private var savedExecutable = ExternalComparisonConfiguration.defaultExecutable
+    @SettingsValue(SettingsKeys.externalComparisonExecutable) private var savedExecutable
     @State private var executable = ""
-    @AppStorage("externalComparisonArguments") private var savedArguments = ExternalComparisonConfiguration.compareArguments
-    @AppStorage("externalMergeArguments") private var savedMergeArguments = ExternalComparisonConfiguration.mergeArguments
+    @SettingsValue(SettingsKeys.externalComparisonArguments) private var savedArguments
+    @SettingsValue(SettingsKeys.externalMergeArguments) private var savedMergeArguments
     @State private var mergeArguments = ""
     @State private var arguments = ""
     @State private var validation: String?

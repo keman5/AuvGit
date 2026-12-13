@@ -1,6 +1,7 @@
 import XCTest
 @testable import GitCore
 
+@MainActor
 final class ComparisonAlignmentTests: XCTestCase {
     func testInsertionAndWrappedRowsPreserveFollowingAnchor() {
         let alignment = ComparisonAlignment(texts: ["a\n尾🙂\nz", "a\nx\ny\n尾🙂\nz"])
@@ -88,7 +89,7 @@ extension ComparisonAlignmentTests {
             XCTAssertEqual(y(0, 1), y(1, 1), accuracy: 0.1)
             XCTAssertEqual(y(0, 2), y(1, 3), accuracy: 0.1)
             XCTAssertEqual(y(0, 3), y(1, 4), accuracy: 0.1)
-            XCTAssertEqual(views.map(\.string), strings)
+            XCTAssertEqual(views.map { $0.string }, strings)
         }
     }
     func testSameTextViewsKeepWrappedAlignmentThroughRailsResizeAndSizeToFit() {
@@ -164,7 +165,7 @@ extension ComparisonAlignmentTests {
             }
             XCTAssertEqual(y(0, 3), y(1, 3), accuracy: 0.1)
             XCTAssertEqual(y(0, 3), y(2, 3), accuracy: 0.1)
-            XCTAssertEqual(views.map(\.string), strings)
+            XCTAssertEqual(views.map { $0.string }, strings)
         }
     }
 

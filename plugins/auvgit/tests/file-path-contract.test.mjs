@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { filePath } from '../src/git.mjs';
 
 test('concrete file paths match the shared desktop contract', async () => {
-  const path = new URL('../../../Tests/Contracts/repository-file-paths.json', import.meta.url);
+  const path = new URL('../../../Contracts/repository-file-paths.json', import.meta.url);
   const fixture = JSON.parse(await readFile(path, 'utf8'));
   for (const value of Object.keys(fixture.accepted)) {
     // A backslash is a directory separator on Windows.

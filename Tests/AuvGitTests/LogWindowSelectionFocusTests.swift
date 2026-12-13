@@ -1,6 +1,6 @@
 import AppKit
 import XCTest
-import GitCore
+@testable import GitCore
 @testable import AuvGit
 
 @MainActor
@@ -38,7 +38,7 @@ final class LogWindowSelectionFocusTests: XCTestCase {
         defer { window.close() }
         let deadline = ContinuousClock.now + .seconds(2)
         repeat {
-            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
             NSApp.activate(ignoringOtherApps: true)
             try await Task.sleep(for: .milliseconds(50))
         } while !NSApp.isActive && ContinuousClock.now < deadline

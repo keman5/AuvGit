@@ -2,6 +2,7 @@ import AppKit
 
 /// Read-only panes keep a visible insertion point using native text geometry
 /// without enabling editing commands.
+@MainActor
 enum ComparisonCaret {
     static func isVisible(isSelectable: Bool, isFocused: Bool, isKeyWindow: Bool, selection: NSRange) -> Bool {
         isSelectable && isFocused && isKeyWindow && selection.location != NSNotFound && selection.length == 0

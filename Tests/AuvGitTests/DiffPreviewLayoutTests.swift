@@ -1,4 +1,5 @@
 import XCTest
+import os
 import AppKit
 import SwiftUI
 @testable import GitCore
@@ -58,7 +59,7 @@ final class DiffPreviewLayoutTests: XCTestCase {
         coordinator.wraps = false
         let paragraph = NSMutableParagraphStyle()
         let document = NSAttributedString(string: String(repeating: "unchanged preview text\n", count: 10_000), attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .paragraphStyle: paragraph])
-        var edits = 0
+        let edits = OSAllocatedUnfairLock(initialState: 0)
         var observers: [NSObjectProtocol] = []
         for _ in 0..<2 {
             let scroll = ComparisonOverviewScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
@@ -69,7 +70,7 @@ final class DiffPreviewLayoutTests: XCTestCase {
             text.textStorage?.setAttributedString(document)
             scroll.documentView = text
             coordinator.scrolls.append(scroll)
-            observers.append(NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: text.textStorage, queue: nil) { _ in edits += 1 })
+            observers.append(NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: text.textStorage, queue: nil) { _ in edits.withLock { $0 += 1 } })
         }
         defer { observers.forEach(NotificationCenter.default.removeObserver) }
         let start = Date()
@@ -77,8 +78,8 @@ final class DiffPreviewLayoutTests: XCTestCase {
         let first = Date().timeIntervalSince(start)
         let repeatStart = Date()
         for _ in 0..<10 { coordinator.alignWrappedRows() }
-        print("DIFF_PREVIEW_LAYOUT first=\(first) repeated10=\(Date().timeIntervalSince(repeatStart)) edits=\(edits)")
-        XCTAssertEqual(edits, 0, "Unwrapped lines already share their font height; paragraph rewrites must be avoided")
+        print("DIFF_PREVIEW_LAYOUT first=\(first) repeated10=\(Date().timeIntervalSince(repeatStart)) edits=\(edits.withLock { $0 })")
+        XCTAssertEqual(edits.withLock { $0 }, 0, "Unwrapped lines already share their font height; paragraph rewrites must be avoided")
         for scroll in coordinator.scrolls { XCTAssertGreaterThan(scroll.documentView!.frame.height, scroll.contentSize.height) }
         // A preceding wrapped document can leave alignment spacing behind.
         let text = coordinator.scrolls[0].documentView as! NSTextView

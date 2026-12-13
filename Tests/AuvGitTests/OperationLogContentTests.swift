@@ -8,7 +8,7 @@ final class OperationLogContentTests: XCTestCase {
         let records = (0..<8).map { _ in GitCommandLog.applicationFailure(directory: nil, message: value) }
         let snapshot = OperationLogSnapshot(records: records, exitLabel: "Exit", expiredMessage: "Expired", captureLimitMessage: "Limit")
         let loader = OperationLogContentLoader()
-        let preview = try await loader.preview(snapshot)
+        let preview = try loader.preview(snapshot)
         XCTAssertLessThanOrEqual(preview.text.count, 32_768)
         XCTAssertTrue(preview.truncated)
         XCTAssertTrue(preview.fullOutputAvailable)

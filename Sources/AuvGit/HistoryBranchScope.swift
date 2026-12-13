@@ -12,18 +12,20 @@ struct HistoryBranchScope {
     }
     static let recyclable = "$recyclable"
     static let allStashes = "$allStashes"
-    static let preferenceKey = "history.checkedRefs.v2"
-    static let legacyPreferenceKey = "history.checkedRefs.v1"
+    static let preferenceKey = SettingsKeys.historyCheckedRefs.name
+    static let legacyPreferenceKey = SettingsKeys.historyCheckedRefsLegacy.name
     static func load(repository: URL, defaults: UserDefaults = .standard) -> Set<String>? {
+        let settings = SettingsStore(defaults: defaults)
         let key = RepositoryLocation.key(for: repository)
-        if let values = defaults.dictionary(forKey: preferenceKey)?[key] as? [String] { return Set(values) }
-        if let legacy = defaults.dictionary(forKey: legacyPreferenceKey)?[key] as? [String] { return Set(legacy).union([allStashes]) }
+        if let values = settings.value(for: SettingsKeys.historyCheckedRefs)[key] as? [String] { return Set(values) }
+        if let legacy = settings.value(for: SettingsKeys.historyCheckedRefsLegacy)[key] as? [String] { return Set(legacy).union([allStashes]) }
         return nil
     }
     static func save(_ refs: Set<String>, repository: URL, defaults: UserDefaults = .standard) {
-        var values = defaults.dictionary(forKey: preferenceKey) ?? [:]
+        let settings = SettingsStore(defaults: defaults)
+        var values = settings.value(for: SettingsKeys.historyCheckedRefs)
         values[RepositoryLocation.key(for: repository)] = refs.sorted()
-        defaults.set(values, forKey: preferenceKey)
+        settings.set(values, for: SettingsKeys.historyCheckedRefs)
     }
     static func branchRef(_ branch: GitBranch) -> String { (branch.isRemote ? "refs/remotes/" : "refs/heads/") + branch.name }
     static func remoteBranchNames(in refs: Set<String>, branches: [GitBranch]) -> Set<String> {

@@ -37,10 +37,10 @@ private final class CommitDetailWindowController: NSWindowController, NSWindowDe
 }
 
 private struct CommitDetailView: View {
-    @AppStorage("preferences.dateStyle") private var dateStyle = "datetime"
+    @SettingsValue(SettingsKeys.preferencesDateStyle) private var dateStyle
     let commit: GitCommit
     let repository: GitRepository
-    @AppStorage(L10n.preferenceKey) private var language = AppLanguage.system.rawValue
+    @SettingsValue(SettingsKeys.languagePreference) private var language
     @State private var files: [GitCommitFile] = []
     @State private var selection: String?
     @State private var rangeSelection = ListSelectionState<String>()

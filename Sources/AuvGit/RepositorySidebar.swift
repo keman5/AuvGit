@@ -110,8 +110,8 @@ struct RepositorySidebar: View {
     @State private var branchSelection: String?
     @State private var repositorySelection = RepositorySidebarSelection()
     @State private var contextTarget: RepositoryContextTarget?
-    @AppStorage("sidebar.localBranchesExpanded") private var localBranchesExpanded = true
-    @AppStorage("sidebar.stashesExpanded") private var stashesExpanded = true
+    @SettingsValue(SettingsKeys.sidebarLocalBranchesExpanded) private var localBranchesExpanded
+    @SettingsValue(SettingsKeys.sidebarStashesExpanded) private var stashesExpanded
 
     init(store: RepositoryStore, onAction: @escaping (SidebarAction, String) -> Void,
          onApplyStash: @escaping (GitStash, Bool) -> Void = { _, _ in },

@@ -4,19 +4,19 @@ import Combine
 
 /// Keep the file scope when a toolbar button takes the mouse, but clear it when
 /// another content pane is clicked or keyboard focus moves into that pane.
-final class WorkspaceFileFocus: ObservableObject {
+@MainActor
+final class WorkspaceFileFocus {
     let objectWillChange = ObservableObjectPublisher()
     private(set) var hasFileFocus = false
     private(set) var usesDefaultScope = false
     private var regions: [ObjectIdentifier: WeakRegion] = [:]
-    private var monitor: Any?
+    private let monitor = EventMonitor()
     private struct WeakRegion { weak var view: NSView?; let toolbar: Bool }
     init() {
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+        monitor.set(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
             self?.handle(event); return event
-        }
+        })
     }
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     func register(_ view: NSView, toolbar: Bool) { regions[ObjectIdentifier(view)] = WeakRegion(view: view, toolbar: toolbar) }
     /// Project activation changes command ownership without moving first responder.
     func setDefaultScope(_ enabled: Bool) {
@@ -113,16 +113,20 @@ final class WorkspaceFileFocus: ObservableObject {
     private func updateScope(_ scope: Bool) {
         guard hasFileFocus != scope else { return }
         hasFileFocus = scope
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in self?.objectWillChange.send() }
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in MainActor.assumeIsolated { self?.objectWillChange.send() } }
     }
 }
 
 struct WorkspaceFileFocusRegion: NSViewRepresentable {
     let focus: WorkspaceFileFocus
     var toolbar = false
+    @MainActor
     final class RegionView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     func makeNSView(context: Context) -> NSView { let view = RegionView(); focus.register(view, toolbar: toolbar); return view }
     func updateNSView(_ view: NSView, context: Context) { focus.register(view, toolbar: toolbar) }
 }
+
+// The focus tracker is main-actor isolated; ObservableObject is not.
+extension WorkspaceFileFocus: @MainActor ObservableObject {}

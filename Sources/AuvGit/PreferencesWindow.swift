@@ -5,19 +5,19 @@ import AuvGitLocalization
 func prefsText(_ key: String) -> String { L10n.text(key, table: "Preferences") }
 
 enum AuvGitPreferences {
-    static var restoreRepositories: Bool { UserDefaults.standard.object(forKey: "preferences.restoreRepositories") as? Bool ?? true }
-    static var defaultMode: String { UserDefaults.standard.string(forKey: "preferences.defaultMode") == "history" ? "history" : "workspace" }
-    static var doubleClick: String { UserDefaults.standard.string(forKey: "preferences.doubleClick") ?? "compare" }
-    static var historyPageSize: Int { min(1000, max(25, UserDefaults.standard.object(forKey: "preferences.historyPageSize") as? Int ?? 200)) }
-    static var backgroundRefresh: Bool { UserDefaults.standard.object(forKey: "preferences.backgroundRefresh") as? Bool ?? true }
-    static var pollInterval: Double { min(300, max(30, UserDefaults.standard.object(forKey: "preferences.pollInterval") as? Double ?? 30)) }
+    static var restoreRepositories: Bool { SettingsStore.shared.value(for: SettingsKeys.preferencesRestoreRepositories) }
+    static var defaultMode: String { SettingsStore.shared.value(for: SettingsKeys.preferencesDefaultMode) == "history" ? "history" : "workspace" }
+    static var doubleClick: String { SettingsStore.shared.value(for: SettingsKeys.preferencesDoubleClick) }
+    static var historyPageSize: Int { min(1000, max(25, SettingsStore.shared.value(for: SettingsKeys.preferencesHistoryPageSize))) }
+    static var backgroundRefresh: Bool { SettingsStore.shared.value(for: SettingsKeys.preferencesBackgroundRefresh) }
+    static var pollInterval: Double { min(300, max(30, SettingsStore.shared.value(for: SettingsKeys.preferencesPollInterval))) }
     static func matches(_ path: String, query: String, caseMode: String? = nil) -> Bool {
-        let mode = caseMode ?? UserDefaults.standard.string(forKey: "preferences.filterCase") ?? "insensitive"
+        let mode = caseMode ?? SettingsStore.shared.value(for: SettingsKeys.preferencesFilterCase)
         let exact = mode == "exact" || (mode == "smart" && query != query.lowercased())
         return path.range(of: query, options: exact ? [] : [.caseInsensitive, .diacriticInsensitive]) != nil
     }
     @MainActor static func applyAppearance() {
-        switch UserDefaults.standard.string(forKey: "preferences.theme") ?? "system" {
+        switch SettingsStore.shared.value(for: SettingsKeys.preferencesTheme) {
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: NSApp.appearance = nil
@@ -25,7 +25,7 @@ enum AuvGitPreferences {
     }
 }
 func preferencesDate(_ date: Date, style: String? = nil) -> String {
-    switch style ?? UserDefaults.standard.string(forKey: "preferences.dateStyle") ?? "datetime" {
+    switch style ?? SettingsStore.shared.value(for: SettingsKeys.preferencesDateStyle) {
     case "relative":
         let formatter = RelativeDateTimeFormatter(); formatter.locale = L10n.locale; return formatter.localizedString(for: date, relativeTo: Date())
     case "date": return date.formatted(Date.FormatStyle(date: .numeric, time: .omitted).locale(L10n.locale))
@@ -39,16 +39,16 @@ struct PreferencesWindow: View {
     @State private var selected = "General"
     @State private var query = ""
     @State private var clearAction: String?
-    @AppStorage(L10n.preferenceKey) private var language = "system"
-    @AppStorage("preferences.restoreRepositories") private var restore = true
-    @AppStorage("preferences.defaultMode") private var defaultMode = "workspace"
-    @AppStorage("preferences.theme") private var theme = "system"
-    @AppStorage("preferences.doubleClick") private var doubleClick = "compare"
-    @AppStorage("preferences.filterCase") private var filterCase = "insensitive"
-    @AppStorage("preferences.historyPageSize") private var pageSize = 200
-    @AppStorage("preferences.dateStyle") private var dateStyle = "datetime"
-    @AppStorage("preferences.backgroundRefresh") private var background = true
-    @AppStorage("preferences.pollInterval") private var interval = 30.0
+    @SettingsValue(SettingsKeys.languagePreference) private var language
+    @SettingsValue(SettingsKeys.preferencesRestoreRepositories) private var restore
+    @SettingsValue(SettingsKeys.preferencesDefaultMode) private var defaultMode
+    @SettingsValue(SettingsKeys.preferencesTheme) private var theme
+    @SettingsValue(SettingsKeys.preferencesDoubleClick) private var doubleClick
+    @SettingsValue(SettingsKeys.preferencesFilterCase) private var filterCase
+    @SettingsValue(SettingsKeys.preferencesHistoryPageSize) private var pageSize
+    @SettingsValue(SettingsKeys.preferencesDateStyle) private var dateStyle
+    @SettingsValue(SettingsKeys.preferencesBackgroundRefresh) private var background
+    @SettingsValue(SettingsKeys.preferencesPollInterval) private var interval
     private let categories = ["General", "Appearance", "Editor", "History", "Commands and Git", "Network and Authentication", "External Tools", "Keyboard Shortcuts", "Git Flow and Hosting", "Updates", "Privacy", "Advanced"]
     private var searchTerms: [String: [String]] {
         ["General": ["Startup", "Reopen last repositories", "Default view for new repositories", "Double-click changed file", "Path filter case", "Smart case"],

@@ -26,7 +26,7 @@ final class PartialStagingTests: XCTestCase {
         XCTAssertEqual(state.index.data, Data(expected.utf8)); XCTAssertTrue(state.worktree.text?.contains("not selected") == true)
         let mode = try await GitProcess.run(at: dir, arguments: ["ls-files", "--stage", "--", "crlf"]).text
         XCTAssertTrue(mode.hasPrefix("100644 "), "selected content must not stage chmod")
-        try await repo.saveIndex(path: "crlf", text: "saved\r\nindex\r\n", expected: state.index)
+        _ = try await repo.saveIndex(path: "crlf", text: "saved\r\nindex\r\n", expected: state.index)
         state = try await repo.fileComparison(path: "crlf"); XCTAssertEqual(state.index.data, Data("saved\r\nindex\r\n".utf8))
         let newFile = dir.appendingPathComponent("no final newline")
         try Data("first\nlast".utf8).write(to: newFile)
@@ -120,7 +120,7 @@ final class PartialStagingTests: XCTestCase {
         let noNewline = try await repo.partialStaging(path: path, unstage: false)
         try await repo.applyPartialStaging(noNewline, selectedLines: Set(noNewline.hunks.flatMap(\.lines).filter(\.isChange).map(\.id)))
         state = try await repo.fileComparison(path: path); XCTAssertEqual(state.index.text, "a\nb\nC")
-        try await repo.saveIndex(path: path, text: "edited index\n", expected: state.index)
+        _ = try await repo.saveIndex(path: path, text: "edited index\n", expected: state.index)
         state = try await repo.fileComparison(path: path); XCTAssertEqual(state.index.text, "edited index\n"); XCTAssertEqual(state.worktree.text, "a\nb\nC")
     }
 }

@@ -8,7 +8,7 @@ enum EightPointWindowShell {
     private static var controllers: [ObjectIdentifier: NSWindowController] = [:]
     private static var requestedMode: String? {
         if let index = CommandLine.arguments.firstIndex(of: "--window-frame") ?? CommandLine.arguments.firstIndex(of: "--window-frame-prototype"), CommandLine.arguments.indices.contains(index + 1) { return CommandLine.arguments[index + 1] }
-        return UserDefaults.standard.string(forKey: "window.frameMode") ?? UserDefaults.standard.string(forKey: "window.framePrototype") ?? "borderless"
+        return SettingsStore.shared.optionalValue(for: SettingsKeys.windowFrameMode) ?? SettingsStore.shared.optionalValue(for: SettingsKeys.windowFramePrototype) ?? SettingsKeys.windowFrameMode.defaultValue
     }
     static var usesBorderlessMode: Bool { requestedMode == "borderless" }
     static func install(on window: NSWindow, content: ((BorderlessToolbarModel) -> NSView)?) {
@@ -32,7 +32,7 @@ enum EightPointWindowShell {
                 if let window { installed.remove(window) }
             }
             controllers[key] = controller
-            let saved = UserDefaults.standard.string(forKey: BorderlessShellController.framePreference).flatMap { WindowShellGeometry.restore(NSRectFromString($0), minimum: shell.minSize, screens: NSScreen.screens.map(\.visibleFrame)) }
+            let saved = SettingsStore.shared.optionalValue(for: SettingsKeys.windowShellFrame).flatMap { WindowShellGeometry.restore(NSRectFromString($0), minimum: shell.minSize, screens: NSScreen.screens.map(\.visibleFrame)) }
             shell.setFrame(saved ?? window.frame, display: false)
             window.orderOut(nil)
             controller.showWindow(nil); shell.makeKeyAndOrderFront(nil)
@@ -42,14 +42,13 @@ enum EightPointWindowShell {
 
 private final class BorderlessShellController: NSWindowController, NSWindowDelegate {
     private weak var original: NSWindow?
-    static let framePreference = "window.shellFrame.v1"
     private var transitioningFullScreen = false
     private let closed: () -> Void
     init(window: NSWindow, original: NSWindow, closed: @escaping () -> Void) { self.original = original; self.closed = closed; super.init(window: window); window.delegate = self }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     private func saveFrame() {
         guard !transitioningFullScreen, let window, !window.styleMask.contains(.fullScreen) else { return }
-        UserDefaults.standard.set(NSStringFromRect(window.frame), forKey: Self.framePreference)
+        SettingsStore.shared.set(NSStringFromRect(window.frame), for: SettingsKeys.windowShellFrame)
     }
     func windowDidMove(_ notification: Notification) { saveFrame() }
     func windowDidResize(_ notification: Notification) { saveFrame() }

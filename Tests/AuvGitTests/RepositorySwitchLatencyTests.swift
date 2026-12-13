@@ -281,9 +281,9 @@ final class RepositorySwitchLatencyTests: XCTestCase {
         defer { if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
         try Data().write(to: second.appendingPathComponent(".git/block-status"))
         var clearedList = false
-        let subscriptions = [store.$files.dropFirst().sink { if $0.isEmpty { clearedList = true } },
-                             store.$branches.dropFirst().sink { if $0.isEmpty { clearedList = true } },
-                             store.$commits.dropFirst().sink { if $0.isEmpty { clearedList = true } }]
+        let subscriptions = [store.workspaceState.filesChanged.sink { if $0.isEmpty { clearedList = true } },
+                             store.branchState.branchesChanged.sink { if $0.isEmpty { clearedList = true } },
+                             store.historyState.commitsChanged.sink { if $0.isEmpty { clearedList = true } }]
         defer { subscriptions.forEach { $0.cancel() } }
         let opening = Task { await store.open(second) }
         let blocked = second.appendingPathComponent(".git/status-blocked"), deadline = Date().addingTimeInterval(5)

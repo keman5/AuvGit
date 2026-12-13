@@ -72,8 +72,9 @@ enum OperationFailure {
         return nil
     }
 
-    private static let branchCreated = #/^Branch created: (.+)\. Could not switch; your changes are preserved\.\n([\s\S]+)$/#
-    private static let formats: [(Regex<AnyRegexOutput>, String)] = [
+    // Regex is not Sendable; build patterns on use instead of sharing static state.
+    private static var branchCreated: Regex<(Substring, Substring, Substring)> { #/^Branch created: (.+)\. Could not switch; your changes are preserved\.\n([\s\S]+)$/# }
+    private static var formats: [(Regex<AnyRegexOutput>, String)] { [
         (Regex(#/^Could not read the remote credential in macOS Keychain \((-?[0-9]+)\)\.$/#), "Could not read the remote credential in macOS Keychain (%@)."),
         (Regex(#/^Could not save the remote credential in macOS Keychain \((-?[0-9]+)\)\.$/#), "Could not save the remote credential in macOS Keychain (%@)."),
         (Regex(#/^Could not delete the remote credential in macOS Keychain \((-?[0-9]+)\)\.$/#), "Could not delete the remote credential in macOS Keychain (%@)."),
@@ -91,5 +92,5 @@ enum OperationFailure {
         (Regex(#/^Unknown or duplicate commit on todo line ([0-9]+)$/#), "Unknown or duplicate commit on todo line %@"),
         (Regex(#/^Unexpected arguments on todo line ([0-9]+)$/#), "Unexpected arguments on todo line %@"),
         (Regex(#/^Unknown rebase instruction on todo line ([0-9]+)$/#), "Unknown rebase instruction on todo line %@"),
-    ]
+    ] }
 }

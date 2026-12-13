@@ -1,5 +1,5 @@
 import XCTest
-import GitCore
+@testable import GitCore
 @testable import AuvGit
 
 @MainActor

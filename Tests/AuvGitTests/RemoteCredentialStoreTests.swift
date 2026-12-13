@@ -1,12 +1,14 @@
 import XCTest
+import os
 @testable import AuvGit
 @testable import GitCore
 
-private final class MemoryRemoteKeychain: RemoteKeychainClient {
-    var values: [String: String] = [:]
-    func read(service: String, account: String) throws -> String? { values[service + "\0" + account] }
-    func write(_ value: String, service: String, account: String) throws { values[service + "\0" + account] = value }
-    func delete(service: String, account: String) throws { values.removeValue(forKey: service + "\0" + account) }
+private final class MemoryRemoteKeychain: RemoteKeychainClient, Sendable {
+    private let storage = OSAllocatedUnfairLock(initialState: [String: String]())
+    var values: [String: String] { storage.withLock { $0 } }
+    func read(service: String, account: String) throws -> String? { storage.withLock { $0[service + "\0" + account] } }
+    func write(_ value: String, service: String, account: String) throws { storage.withLock { $0[service + "\0" + account] = value } }
+    func delete(service: String, account: String) throws { storage.withLock { _ = $0.removeValue(forKey: service + "\0" + account) } }
 }
 
 final class RemoteCredentialStoreTests: XCTestCase {

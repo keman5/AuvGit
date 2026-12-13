@@ -1,0 +1,35 @@
+{
+  "description": "A comparison save is allowed only against the exact snapshot that was loaded. Any change below invalidates the loaded token/snapshot; the draft must be preserved and the file reloaded before saving.",
+  "scenarios": [
+    {
+      "id": "unchanged",
+      "change": "none",
+      "saveAllowed": true,
+      "sourceRevisionsMatch": true
+    },
+    {
+      "id": "external-worktree-edit",
+      "change": "worktreeContent",
+      "saveAllowed": false,
+      "sourceRevisionsMatch": true
+    },
+    {
+      "id": "external-index-mode-change",
+      "change": "indexMode",
+      "saveAllowed": false,
+      "sourceRevisionsMatch": false
+    },
+    {
+      "id": "external-head-content-change",
+      "change": "headContent",
+      "saveAllowed": false,
+      "sourceRevisionsMatch": false
+    },
+    {
+      "id": "external-conflict-stage-change",
+      "change": "conflictStage",
+      "saveAllowed": false,
+      "sourceRevisionsMatch": false
+    }
+  ]
+}

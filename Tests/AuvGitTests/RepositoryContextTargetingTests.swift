@@ -16,7 +16,7 @@ final class RepositoryContextTargetingTests: XCTestCase {
         await store.open(active)
         let before = store.repository
         let success = await store.performRepositoryContextOperation("Edit Ignore File", path: clicked.path) { repository in
-            try await repository.saveGitignore(text: "clicked-only\n", expected: nil)
+            try repository.saveGitignore(text: "clicked-only\n", expected: nil)
         }
         XCTAssertTrue(success)
         XCTAssertTrue(store.repository === before)

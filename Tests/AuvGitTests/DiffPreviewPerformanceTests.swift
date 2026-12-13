@@ -6,6 +6,51 @@ import GitCore
 
 @MainActor
 final class DiffPreviewPerformanceTests: XCTestCase {
+    func testLargeRewritePreview() async throws {
+        _ = NSApplication.shared
+        let patch: String
+        if let path = ProcessInfo.processInfo.environment["AUVGIT_MATRIX_PATCH"] {
+            patch = try String(contentsOfFile: path, encoding: .utf8)
+        } else {
+            let row = String(repeating: "column,", count: 48)
+            let old = (1...9522).map { "-\($0),old,\(row)\n" }.joined()
+            let new = (1...9522).map { "+\($0),new,\(row)\n" }.joined()
+            patch = "@@ -1,9522 +1,9522 @@\n" + old + new
+        }
+        let cache = ComparisonPatchCache()
+        let start = ContinuousClock.now
+        await cache.load(patch)
+        let renderStart = ContinuousClock.now
+        let first = try XCTUnwrap(cache.value(for: patch))
+        let surface = DiffTextSurface(diff: first, sourceText: patch, languagePath: "matrix.csv",
+            documentIdentity: "matrix", sideBySide: true, selectedHunk: 0, dark: false,
+            wraps: true, lineNumbers: true, synchronized: true, fontSize: 12, compact: false,
+            searchOptions: ComparisonSearchOptions(), searchStep: 0, matchCount: .constant(0),
+            matchIndex: .constant(0), searchError: .constant(nil), scrollsToFirstChange: true, onFirstScroll: {})
+        let host = NSHostingView(rootView: surface)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 700),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        print("Matrix pages \(cache.count), parse \(start.duration(to: renderStart)), layout \(renderStart.duration(to: .now))")
+        XCTAssertEqual(textViews(host).filter { !$0.string.isEmpty }.count, 2)
+        XCTAssertGreaterThan(cache.count, 1)
+        var numbers: [Int] = []
+        for index in 0..<cache.count {
+            cache.select(index)
+            let page = try XCTUnwrap(cache.value(for: patch))
+            XCTAssertEqual(page.hunks.count, 1)
+            XCTAssertLessThan(page.lines.count, 403)
+            let old = page.lines.compactMap(\.oldNumber)
+            XCTAssertEqual(old, page.lines.compactMap(\.newNumber))
+            numbers += old
+        }
+        XCTAssertEqual(numbers, Array(1...9522))
+    }
+
     func testMissingPreviewRowsKeepSingleContiguousRedPlaceholder() throws {
         _ = NSApplication.shared
         let patch = "@@ -1,2 +1,5 @@\n head\n+one\n+two\n+three\n tail\n"
@@ -184,8 +229,8 @@ final class DiffPreviewPerformanceTests: XCTestCase {
             text.textStorage?.setAttributedString(NSAttributedString(string: (0..<100).map { _ in column == 0 ? "short\n" : String(repeating: "wrapped code ", count: 18) + "\n" }.joined(), attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .paragraphStyle: paragraph]))
             scroll.documentView = text; scroll.contentView.postsBoundsChangedNotifications = true
             coordinator.scrolls.append(scroll)
-            coordinator.observers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak coordinator, weak scroll] _ in
-                if let scroll { coordinator?.synchronizeScroll(from: scroll) }
+            coordinator.observers.add(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak coordinator, weak scroll] _ in
+                MainActor.assumeIsolated { if let scroll { coordinator?.synchronizeScroll(from: scroll) } }
             })
         }
         coordinator.alignWrappedRows()

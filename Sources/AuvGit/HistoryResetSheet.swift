@@ -41,7 +41,21 @@ extension RepositoryStore {
         }
         if let workspaceStatusFailure { throw GitError(workspaceStatusFailure) }
         let started = operation(historyActionText(request.advanced ? "resetAdvanced" : "reset"),
-                                waitForBackgroundSync: false, onFailure: onFailure, onSuccess: onSuccess) { repository in
+                                waitForBackgroundSync: false, onFailure: onFailure, onSuccess: onSuccess,
+                                precondition: { repository in
+                                    // Re-check the confirmed HEAD at execution time;
+                                    // reset(expected:) checks again inside GitCore.
+                                    let current = try await repository.resetContext()
+                                    guard current.head == context.head, current.reference == context.reference else {
+                                        throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
+                                    }
+                                },
+                                verify: { repository in
+                                    let current = try await repository.resetContext()
+                                    guard current.head == request.commit.hash else {
+                                        throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
+                                    }
+                                }) { repository in
             _ = try await repository.reset(to: request.commit.hash, mode: mode, expected: context)
         }
         guard started else { throw GitError(L10n.text("busy", table: "HistoryReset")) }

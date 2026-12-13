@@ -1,6 +1,7 @@
 import AppKit
 
 /// Real controls in a dedicated display rail; no glyphs enter the document.
+@MainActor
 final class ComparisonActionRail: NSView {
     struct Entry {
         let text: NSTextView
@@ -24,7 +25,7 @@ final class ComparisonActionRail: NSView {
     private var geometryIndex: [(index: Int, lower: CGFloat, upper: CGFloat)] = []
     private var geometryPrefixUpper: [CGFloat] = []
     private var geometryKeys: [GeometryKey] = []
-    private var storageObservers: [NSObjectProtocol] = []
+    private let storageObservers = ObserverTokens()
     private var geometryInvalid = true
     private struct GeometryKey: Equatable {
         let identity: ObjectIdentifier
@@ -37,7 +38,6 @@ final class ComparisonActionRail: NSView {
     private var geometryTexts: [NSTextView] = []
     private var connectors: [(NSBezierPath, NSColor)] = []
     override var isFlipped: Bool { true }
-    deinit { storageObservers.forEach(NotificationCenter.default.removeObserver) }
     /// Call when custom paragraph/layout metrics change without editing storage.
     func invalidateDocumentGeometry() { geometryInvalid = true }
     func setEntries(_ value: [Entry]) {
@@ -55,12 +55,12 @@ final class ComparisonActionRail: NSView {
             identities.insert(ObjectIdentifier($0)).inserted
         }
         if texts.map(ObjectIdentifier.init) != geometryTexts.map(ObjectIdentifier.init) {
-            storageObservers.forEach(NotificationCenter.default.removeObserver); storageObservers.removeAll()
+            storageObservers.removeAll()
             geometryTexts = texts
             for text in geometryTexts {
                 if let storage = text.textStorage {
-                    storageObservers.append(NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: nil) { [weak self] _ in
-                        self?.geometryInvalid = true
+                    storageObservers.add(NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.geometryInvalid = true }
                     })
                 }
             }

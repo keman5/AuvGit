@@ -143,7 +143,7 @@ final class RepositoryQuietRefreshTests: XCTestCase {
         UserDefaults.standard.set(wrapper.path, forKey: key)
         defer { if let previous { UserDefaults.standard.set(previous, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
         var publishedBeforeMetadata = false
-        let observation = store.$files.dropFirst().sink { files in
+        let observation = store.workspaceState.filesChanged.sink { files in
             guard files.first(where: { $0.path == "file.txt" })?.isStaged == true else { return }
             publishedBeforeMetadata = !FileManager.default.fileExists(atPath: finished.path)
             _ = FileManager.default.createFile(atPath: release.path, contents: Data())
@@ -175,7 +175,7 @@ final class RepositoryQuietRefreshTests: XCTestCase {
         let commits = store.commits, generation = store.filesGeneration
         store.historySearch = "keep this filter"
         var busyTransitions: [Bool] = []
-        let observation = store.$isBusy.dropFirst().sink { busyTransitions.append($0) }
+        let observation = store.operationState.isBusyChanged.sink { busyTransitions.append($0) }
         defer { observation.cancel() }
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
         try "second content with same M status\n".write(to: file, atomically: true, encoding: .utf8)

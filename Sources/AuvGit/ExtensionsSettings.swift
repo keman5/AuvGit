@@ -7,7 +7,7 @@ struct ExtensionsSettings: View {
     var page: Page = .all
     @ObservedObject var store: RepositoryStore
     @ObservedObject private var shortcuts = KeyboardShortcuts.shared
-    @AppStorage("updates.manifest") private var manifestURL = ""
+    @SettingsValue(SettingsKeys.updatesManifest) private var manifestURL
     @State private var kind = GitFlowKind.feature
     @State private var flowName = ""
     @State private var mainBranch = "main"

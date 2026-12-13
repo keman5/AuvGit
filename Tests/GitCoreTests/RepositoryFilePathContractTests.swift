@@ -9,8 +9,8 @@ final class RepositoryFilePathContractTests: XCTestCase {
     }
 
     func testConcreteFilePathsMatchTheSharedPluginContract() throws {
-        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let fixtureURL = tests.appendingPathComponent("Contracts/repository-file-paths.json")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixtureURL = root.appendingPathComponent("Contracts/repository-file-paths.json")
         let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: fixtureURL))
         for (path, expected) in fixture.accepted {
             XCTAssertEqual(try RepositoryFilePath.components(path), expected, path.debugDescription)

@@ -11,9 +11,7 @@ struct RepositorySyncState: Equatable {
 /// Each workspace shares this catalog and its status across sidebar views.
 @MainActor
 final class RepositorySidebarState: ObservableObject {
-    private static let recentKey = "recentRepositories"
-    private static let ordinaryKey = "ordinaryProjects"
-    private let defaults: UserDefaults
+    private let settings: SettingsStore
     private let persistsRecents: Bool
 
     @Published var recentPaths: [String]
@@ -29,10 +27,10 @@ final class RepositorySidebarState: ObservableObject {
     }
 
     init(defaults: UserDefaults = .standard, persistsRecents: Bool) {
-        self.defaults = defaults
+        self.settings = SettingsStore(defaults: defaults)
         self.persistsRecents = persistsRecents
-        recentPaths = defaults.stringArray(forKey: Self.recentKey) ?? []
-        ordinaryPaths = Set(defaults.stringArray(forKey: Self.ordinaryKey) ?? [])
+        recentPaths = settings.value(for: SettingsKeys.recentRepositories)
+        ordinaryPaths = Set(settings.value(for: SettingsKeys.ordinaryProjects))
     }
 
     func registerRecentPaths(_ paths: [String]) -> [String] {
@@ -60,8 +58,8 @@ final class RepositorySidebarState: ObservableObject {
         recentPaths = []
         remoteChecks = [:]
         ordinaryPaths = []
-        defaults.removeObject(forKey: Self.recentKey)
-        defaults.removeObject(forKey: Self.ordinaryKey)
+        settings.remove(SettingsKeys.recentRepositories)
+        settings.remove(SettingsKeys.ordinaryProjects)
     }
 
     func isOrdinaryProject(_ path: String) -> Bool { ordinaryPaths.contains(path) }
@@ -75,11 +73,11 @@ final class RepositorySidebarState: ObservableObject {
     }
 
     private func saveOrdinaryPaths() {
-        if persistsRecents { defaults.set(ordinaryPaths.sorted(), forKey: Self.ordinaryKey) }
+        if persistsRecents { settings.set(ordinaryPaths.sorted(), for: SettingsKeys.ordinaryProjects) }
     }
 
     private func saveRecents() {
-        if persistsRecents { defaults.set(recentPaths, forKey: Self.recentKey) }
+        if persistsRecents { settings.set(recentPaths, for: SettingsKeys.recentRepositories) }
     }
 
     func updateChangeCount(_ count: Int, path: String) {

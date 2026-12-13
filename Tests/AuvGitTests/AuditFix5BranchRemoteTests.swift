@@ -1,12 +1,14 @@
 import XCTest
+import os
 import GitCore
 @testable import AuvGit
 
-private final class AuditFix5MemoryKeychain: RemoteKeychainClient {
-    var values: [String: String] = [:]
-    func read(service: String, account: String) throws -> String? { values[service + "\0" + account] }
-    func write(_ value: String, service: String, account: String) throws { values[service + "\0" + account] = value }
-    func delete(service: String, account: String) throws { values.removeValue(forKey: service + "\0" + account) }
+private final class AuditFix5MemoryKeychain: RemoteKeychainClient, Sendable {
+    private let storage = OSAllocatedUnfairLock(initialState: [String: String]())
+    var values: [String: String] { storage.withLock { $0 } }
+    func read(service: String, account: String) throws -> String? { storage.withLock { $0[service + "\0" + account] } }
+    func write(_ value: String, service: String, account: String) throws { storage.withLock { $0[service + "\0" + account] = value } }
+    func delete(service: String, account: String) throws { storage.withLock { _ = $0.removeValue(forKey: service + "\0" + account) } }
 }
 
 @MainActor
@@ -67,13 +69,13 @@ final class AuditFix5BranchRemoteTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         var starts = 0
-        let operation = RepositoryCreationOperation(store: store) { _, _, target, _, _ in
+        let operation = RepositoryCreationOperation(store: store, createRepository: { _, _, target, _, _ in
             starts += 1
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             try Data("partial".utf8).write(to: target.appendingPathComponent("partial"))
             try await Task.sleep(for: .seconds(30))
             return GitRepository(url: target)
-        }
+        })
         store.creationOperation = operation
         operation.clone = true
         operation.source = source.url.path

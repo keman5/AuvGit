@@ -49,7 +49,7 @@ struct WorkspaceTree: View {
                 Button { loadIgnored() } label: { Image(systemName: "eye.slash") }
                     .help(compareText("Ignored Files")).accessibilityLabel(compareText("Ignored Files"))
                 Menu {
-                    ForEach(trashed.indices, id: \.self) { index in Button(trashed[index].originalPath) { perform { try await repository.restoreWorkspaceFile(trashed[index]); trashed.remove(at: index) } } }
+                    ForEach(trashed.indices, id: \.self) { index in Button(trashed[index].originalPath) { perform { try repository.restoreWorkspaceFile(trashed[index]); trashed.remove(at: index) } } }
                 } label: { Image(systemName: "ellipsis") }
                     .menuIndicator(.hidden).menuStyle(.borderlessButton).frame(width: 24)
                     .help(compareText("Restore from Trash")).accessibilityLabel(compareText("Restore from Trash")).disabled(trashed.isEmpty)
@@ -122,7 +122,7 @@ struct WorkspaceTree: View {
                             mutationBusy = true; setBusy(true)
                             Task {
                                 defer { mutationBusy = false; setBusy(false) }
-                                do { try await repository.saveGitignore(text: ignoreDraft, expected: expectedIgnore); editorError = nil; showIgnoreEditor = false; changed() }
+                                do { try repository.saveGitignore(text: ignoreDraft, expected: expectedIgnore); editorError = nil; showIgnoreEditor = false; changed() }
                                 catch { editorError = compareText(OperationFailure.message(error, repository: repository.url)) }
                             }
                         }.disabled(mutationBusy || isBusy)
@@ -182,9 +182,9 @@ struct WorkspaceTree: View {
         mutationBusy = true; setBusy(true)
         Task { defer { mutationBusy = false; setBusy(false) }; do { try await action(); saveTrash(); error = nil; changed() } catch { self.error = compareText(OperationFailure.message(error, repository: repository.url)) } }
     }
-    private var trashKey: String { "AuvGit.TrashRecords." + repository.url.standardizedFileURL.path }
-    private func loadTrash() { if let data = UserDefaults.standard.data(forKey: trashKey), let records = try? JSONDecoder().decode([TrashedRepositoryFile].self, from: data) { trashed = records.filter { FileManager.default.fileExists(atPath: $0.trashURL.path) }; saveTrash() } }
-    private func saveTrash() { if let data = try? JSONEncoder().encode(trashed) { UserDefaults.standard.set(data, forKey: trashKey) } }
+    private var trashKey: SettingsKey<Data> { SettingsKeys.trashRecords(repositoryPath: repository.url.standardizedFileURL.path) }
+    private func loadTrash() { if let data = SettingsStore.shared.optionalData(for: trashKey), let records = try? JSONDecoder().decode([TrashedRepositoryFile].self, from: data) { trashed = records.filter { FileManager.default.fileExists(atPath: $0.trashURL.path) }; saveTrash() } }
+    private func saveTrash() { if let data = try? JSONEncoder().encode(trashed) { SettingsStore.shared.set(data, for: trashKey) } }
     private func changed() { NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repository.url) }
     private func loadIgnored() {
         let owner = stateID

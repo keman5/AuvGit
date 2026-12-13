@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
-import GitCore
+@testable import GitCore
 @testable import AuvGit
 
 /// Render the real workspace without ordering or activating a window.

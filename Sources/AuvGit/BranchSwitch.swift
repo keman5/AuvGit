@@ -38,9 +38,8 @@ enum BranchSwitch {
             guard message.contains("would be overwritten by checkout"),
                   isCurrentRepository(), !(try await repository.status()).contains(where: \.isConflict) else { throw error }
             for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"] {
-                let path = try await repository.workflowRead(["rev-parse", "--git-path", state]).trimmingCharacters(in: .newlines)
-                let location = path.hasPrefix("/") ? path : repository.url.appendingPathComponent(path).path
-                guard !FileManager.default.fileExists(atPath: location) else { throw error }
+                let location = try await repository.gitPath(state)
+                guard !FileManager.default.fileExists(atPath: location.path) else { throw error }
             }
             let source = try await repository.currentBranch()
             let previousStash = try? await repository.workflowRevision("refs/stash")

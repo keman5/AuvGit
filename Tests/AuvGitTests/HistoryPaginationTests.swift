@@ -118,7 +118,7 @@ final class HistoryPaginationTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: started))
         try await change()
         try Data().write(to: release)
-        await page.value
+        _ = await page.value
     }
 
     func testPaginationRestartsAfterExternalCommitMovesTheBranch() async throws {

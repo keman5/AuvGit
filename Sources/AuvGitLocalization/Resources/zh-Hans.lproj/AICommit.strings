@@ -67,3 +67,5 @@
 "AI output does not match the requested commit format" = "AI 生成的内容不符合提交格式，草稿已保留";
 "Workspace keeps changing; try again when it settles" = "工作区持续变化，请等它稳定后再试";
 "Workspace scope: contents of %ld untracked file(s) will be sent to your AI service." = "工作区范围：%ld 个未跟踪文件的内容将发送到你的 AI 服务。";
+"Keychain access was denied. Allow access in the system prompt, or re-save the API key in AI settings." = "钥匙串访问被拒绝。请在系统弹窗中允许访问，或在 AI 设置中重新保存 API 密钥。";
+"Could not read the API key from Keychain. Re-save the key in AI settings." = "无法从钥匙串读取 API 密钥。请在 AI 设置中重新保存密钥。";

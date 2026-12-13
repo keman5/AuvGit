@@ -194,24 +194,25 @@ private struct CompactBandFrames: PreferenceKey {
 }
 
 /// Each compact pane owns a viewport; only its code offset follows its peers.
+@MainActor
 final class CompactHorizontalSynchronization: ObservableObject {
     private final class WeakScroll { weak var value: NSScrollView?; init(_ value: NSScrollView) { self.value = value } }
     private var scrolls: [Int: WeakScroll] = [:]
-    private var observers: [Int: NSObjectProtocol] = [:]
+    private let observers = ObserverTokens()
     private var syncing = false
-    deinit { for token in observers.values { NotificationCenter.default.removeObserver(token) } }
     func register(_ scroll: NSScrollView, pane: Int) {
         guard scrolls[pane]?.value !== scroll else { return }
-        if let token = observers.removeValue(forKey: pane) { NotificationCenter.default.removeObserver(token) }
         scrolls[pane] = WeakScroll(scroll); scroll.contentView.postsBoundsChangedNotifications = true
-        observers[pane] = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self, weak scroll] _ in
-            guard let self, let scroll, !self.syncing else { return }
-            self.syncing = true; defer { self.syncing = false }
-            for other in self.scrolls.values.compactMap(\.value) where other !== scroll {
-                let clip = other.contentView
-                clip.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: clip.bounds.minY))
-                other.reflectScrolledClipView(clip)
+        observers.set(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self, weak scroll] _ in
+            MainActor.assumeIsolated {
+                guard let self, let scroll, !self.syncing else { return }
+                self.syncing = true; defer { self.syncing = false }
+                for other in self.scrolls.values.compactMap(\.value) where other !== scroll {
+                    let clip = other.contentView
+                    clip.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: clip.bounds.minY))
+                    other.reflectScrolledClipView(clip)
+                }
             }
-        }
+        }, for: String(pane))
     }
 }

@@ -358,3 +358,4 @@
 "The selected files changed since this was confirmed. Review them and try again." = "確認後に選択ファイルが変わりました。確認してからもう一度お試しください。";
 "Too many overlap candidates (limit 80)" = "重なり候補が多すぎます（上限 80）。";
 "Update-ref cannot move a checked-out branch" = "update-ref ではチェックアウト中のブランチを移動できません。";
+"Custom Git transports such as ext:: are not allowed." = "ext:: などのカスタム transport は使えません。";

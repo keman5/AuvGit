@@ -99,20 +99,21 @@ struct TerminalShortcutMonitor: NSViewRepresentable {
     func makeNSView(context: Context) -> ShortcutView { ShortcutView(isActive: isActive, toggle: toggle) }
     func updateNSView(_ view: ShortcutView, context: Context) { view.toggle = toggle; view.isActive = isActive }
     static func dismantleNSView(_ view: ShortcutView, coordinator: ()) { view.removeMonitor() }
+    @MainActor
     final class ShortcutView: NSView {
         var toggle: () -> Void
         var isActive: Bool
-        private var monitor: Any?
+        private let monitor = EventMonitor()
         init(isActive: Bool = true, toggle: @escaping () -> Void) { self.isActive = isActive; self.toggle = toggle; super.init(frame: .zero) }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             removeMonitor()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            monitor.set(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self else { return event }
                 return self.handle(event)
-            }
+            })
         }
         func handle(_ event: NSEvent) -> NSEvent? {
             guard isActive, let window, event.window === window, !window.hasActiveSheet else { return event }
@@ -124,7 +125,6 @@ struct TerminalShortcutMonitor: NSViewRepresentable {
             toggle()
             return nil
         }
-        func removeMonitor() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
-        deinit { removeMonitor() }
+        func removeMonitor() { monitor.remove() }
     }
 }

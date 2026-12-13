@@ -3,6 +3,7 @@ import SwiftUI
 import SwiftTerm
 import GitCore
 
+@MainActor
 final class RepositoryTerminalView: LocalProcessTerminalView {
     var acceptsInput: () -> Bool = { false }
     override func viewDidMoveToWindow() {
@@ -33,7 +34,8 @@ final class RepositoryTerminalView: LocalProcessTerminalView {
     }
 }
 
-final class TerminalSession: ObservableObject, LocalProcessTerminalViewDelegate {
+@MainActor
+final class TerminalSession: ObservableObject {
     let directory: URL
     let view: RepositoryTerminalView
     @Published private(set) var exited = false
@@ -86,20 +88,22 @@ final class TerminalSession: ObservableObject, LocalProcessTerminalViewDelegate 
     }
 }
 
+@MainActor
 final class TerminalSessions: ObservableObject {
     @Published private(set) var sessions: [String: TerminalSession] = [:]
     @Published var visible = false
     @Published private(set) var focusGeneration = 0
-    private var terminationObserver: NSObjectProtocol?
+    private let observers = ObserverTokens()
 
     init() {
-        terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.closeAll(immediately: true)
-        }
+        observers.add(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeAll(immediately: true) }
+        })
     }
     deinit {
-        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
-        for session in sessions.values { session.stop(immediately: true) }
+        // Sessions are main-actor isolated; stop them there. The will-terminate
+        // observer above is the normal shutdown path.
+        if Thread.isMainThread { MainActor.assumeIsolated { for session in sessions.values { session.stop(immediately: true) } } }
     }
     func session(for directory: URL?) -> TerminalSession? {
         directory.flatMap { sessions[TerminalConfiguration.identity(for: $0)] }
@@ -142,3 +146,6 @@ final class TerminalSessions: ObservableObject {
         sessions.removeAll()
     }
 }
+
+// SwiftTerm's delegate protocol is not main-actor isolated; the session is.
+extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {}
