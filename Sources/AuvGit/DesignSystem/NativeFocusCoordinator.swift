@@ -201,8 +201,9 @@ final class NativeFocusCoordinator: ObservableObject {
             let editable = window.contentView.flatMap { input(in: $0) }
             let button = window.defaultButtonCell?.controlView.flatMap { isAvailable($0, in: window) ? $0 : nil }
             let fallback = window.contentView?.nextValidKeyView
-            if let view = button ?? initial ?? editable ?? fallback, isAvailable(view, in: window) {
-                appearance?.beginNavigation()
+            if let view = initial ?? button ?? editable ?? fallback, isAvailable(view, in: window) {
+                if initial != nil { appearance?.preserveExplicitFocus() }
+                else { appearance?.beginNavigation() }
                 window.initialFirstResponder = view
                 if window.makeFirstResponder(view) {
                     if !presentationFocused, let field = view as? NSTextField { field.selectText(nil) }

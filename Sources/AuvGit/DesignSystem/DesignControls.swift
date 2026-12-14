@@ -9,11 +9,13 @@ func designText(_ key: String) -> String { L10n.text(key, table: "DesignWorkflow
 struct ToolbarRowButtonStyle: ButtonStyle {
     var height: CGFloat = 24
     var minimumWidth: CGFloat = 24
+    var drawsKeyboardFocus = true
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.frame(minWidth: minimumWidth).frame(height: height)
             .contentShape(Rectangle())
             .modifier(AuvGitControlFeedback(pressed: configuration.isPressed))
+            .modifier(AuvGitButtonFocus(drawsOutline: drawsKeyboardFocus))
             .opacity(isEnabled ? 1 : 0.45)
     }
 }
@@ -26,7 +28,32 @@ struct ComparisonToolbarButtonStyle: ButtonStyle {
         configuration.label.frame(width: 22, height: 24).fixedSize()
             .contentShape(Rectangle())
             .modifier(AuvGitControlFeedback(pressed: configuration.isPressed))
+            .modifier(AuvGitButtonFocus())
             .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+private struct AuvGitButtonFocus: ViewModifier {
+    var drawsOutline = true
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.isFocused) private var focused
+    @Environment(\.nativeFocusScope) private var scope
+
+    func body(content: Content) -> some View {
+        content.focusEffectDisabled()
+            .auvGitButtonFocusOutline(drawsOutline && enabled && focused && scope?.showsKeyboardFocus == true)
+    }
+}
+
+extension View {
+    func auvGitButtonFocusOutline(_ visible: Bool) -> some View {
+        overlay {
+            if visible {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 1.5)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -55,6 +82,7 @@ struct AuvGitCommitButtonStyle: ButtonStyle {
             .background(enabled ? Color.accentColor : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(enabled && configuration.isPressed ? 0.14 : 0)))
             .contentShape(RoundedRectangle(cornerRadius: 6))
+            .modifier(AuvGitButtonFocus())
     }
 }
 

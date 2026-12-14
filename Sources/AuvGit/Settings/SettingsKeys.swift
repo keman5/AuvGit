@@ -63,7 +63,7 @@ enum SettingsKeys {
     static var historyCheckedRefs: SettingsKey<[String: Any]> { SettingsKey<[String: Any]>("history.checkedRefs.v2", default: [:]) }
     /// Pre-v2 scope payload, read-only fallback in HistoryBranchScope.load.
     static var historyCheckedRefsLegacy: SettingsKey<[String: Any]> { SettingsKey<[String: Any]>("history.checkedRefs.v1", default: [:]) }
-    static let logComparisonHeight = SettingsKey("log.comparisonHeight.v1", default: 300.0)
+    static let logComparisonHeight = SettingsKey("log.comparisonHeight.v1", default: 360.0)
 
     // AI commit
     static let aiCommitProvider = SettingsKey("aiCommit.provider", default: "codex")

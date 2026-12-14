@@ -13,29 +13,74 @@ extension MainWindow {
             if usesBorderlessToolbar, let model = shellToolbarModel {
                 BorderlessToolbarView(model: model, commands: shellCommands) { command, text in
                     shellCommandControl(command, showsText: text)
-                }.background(WorkspaceFileFocusRegion(focus: fileFocus, toolbar: true).allowsHitTesting(false).accessibilityHidden(true))
-            }
-            if retainsPanels {
-                VSplitView {
-                    HSplitView {
-                        sidebar.frame(minWidth: 190, idealWidth: 225, maxWidth: 245)
-                        if store.repository != nil || store.pendingRepositoryPath != nil { workspace.frame(minWidth: 640) }
-                        else { welcome.frame(maxWidth: .infinity, maxHeight: .infinity) }
-                    }.frame(minHeight: terminals.visible ? 464 : 450)
-                    if terminals.visible, let directory = store.repositoryURL {
-                        TerminalPane(terminals: terminals, store: store, directory: directory)
-                            .frame(minHeight: 160, idealHeight: 240)
-                            .id(TerminalConfiguration.identity(for: directory))
-                    }
                 }
-            } else { Color.clear.frame(minHeight: 450) }
-            Divider()
+                .background(WorkspaceFileFocusRegion(focus: fileFocus, toolbar: true).allowsHitTesting(false).accessibilityHidden(true))
+                .padding(.leading, AuvGitStyle.windowButtonsWidth + 6)
+                .padding(.trailing, 8)
+                .padding(.vertical, 3)
+            }
+
+            AuvGitSplit {
+                if retainsPanels {
+                    sidebar
+                        .background(AuvGitNavigationSurface(sidebar: true))
+                        .frame(minWidth: 155, idealWidth: 185, maxWidth: 225)
+                }
+            } second: {
+                Group {
+                    if retainsPanels { workspaceContent } else { Color.clear }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+                .frame(minWidth: 640)
+            }
+            .frame(maxHeight: .infinity)
+
+            workspaceStatusBar
+                .padding(.horizontal, AuvGitStyle.horizontalInset)
+                .frame(height: 30)
+                .background(AuvGitStyle.chrome)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(AuvGitStyle.border).frame(height: 0.5).allowsHitTesting(false)
+                }
+        }
+        .background(AuvGitStyle.window)
+        .controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6))
+        .frame(minHeight: terminals.visible ? 750 : 680)
+        .navigationTitle(workspaceTitle)
+        .background(TerminalShortcutMonitor(isActive: store.workspaceProjects == nil || store.workspaceProjects?.active === store) {
+            terminals.toggle(for: store.repositoryURL, store: store)
+        }.frame(width: 0, height: 0))
+        .background(WorkspaceKeyboardRegion(action: { workspaceShortcut($0) }, onWindow: { window in
+            shortcutWindow = window
+            if handlesStoreEvents, let window { NativeFocusAppearance.forWindow(window).defaultFileScope = fileFocus }
+        }, menuAction: { workspaceShortcut($0, fromMenu: true) }).allowsHitTesting(false).accessibilityHidden(true))
+    }
+    private var workspaceTitle: String {
+        store.highlightedRepositoryPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "AuvGit"
+    }
+    private var workspaceContent: some View {
+        AuvGitSplit(axis: .vertical) {
+            Group {
+                if store.repository != nil || store.pendingRepositoryPath != nil { workspace }
+                else { welcome.auvGitPanel() }
+            }.frame(minHeight: terminals.visible ? 464 : 450)
+        } second: {
+            if terminals.visible, let directory = store.repositoryURL {
+                TerminalPane(terminals: terminals, store: store, directory: directory)
+                    .auvGitPanel()
+                    .frame(minHeight: 160, idealHeight: 240)
+                    .id(TerminalConfiguration.identity(for: directory))
+            }
+        }
+    }
+    private var workspaceStatusBar: some View {
             HStack(spacing: 8) {
                 if store.isBusy || store.creationOperation.busy { ProgressView().controlSize(.mini) }
                 else { Circle().fill(store.error == nil ? Color.green : .orange).frame(width: 6, height: 6) }
                 Text(L10n.text("stagedRatio", table: "Main", arguments: [store.stagedCount, store.files.count]))
                     .monospacedDigit().fixedSize(horizontal: true, vertical: false).layoutPriority(1)
-                Divider().frame(height: 14)
+                Text("·").accessibilityHidden(true)
                 Button { showActivity = true } label: {
                     Text(footerStatusText).lineLimit(1).truncationMode(.tail)
                         .frame(minHeight: 24, alignment: .leading).contentShape(Rectangle())
@@ -58,19 +103,7 @@ extension MainWindow {
                 }
                 Button { terminals.toggle(for: store.repositoryURL, store: store) } label: { Image(systemName: "terminal").frame(width: 24, height: 24).contentShape(Rectangle()) }.buttonStyle(ToolbarRowButtonStyle()).help(terminalText("toggle")).accessibilityLabel(terminalText("toggle")).disabled(store.repository == nil)
                 Button { showActivity = true } label: { Image(systemName: "list.bullet.rectangle").frame(width: 24, height: 24).contentShape(Rectangle()) }.buttonStyle(ToolbarRowButtonStyle()).help(mainText("activity")).accessibilityLabel(mainText("activity"))
-            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, AuvGitStyle.horizontalInset).frame(height: 28).auvGitChrome()
-        }
-        .background(AuvGitStyle.canvas)
-        .controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6))
-        .frame(minHeight: terminals.visible ? 750 : 680)
-        .navigationTitle(store.highlightedRepositoryPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "AuvGit")
-        .background(TerminalShortcutMonitor(isActive: store.workspaceProjects == nil || store.workspaceProjects?.active === store) {
-            terminals.toggle(for: store.repositoryURL, store: store)
-        }.frame(width: 0, height: 0))
-        .background(WorkspaceKeyboardRegion(action: { workspaceShortcut($0) }, onWindow: { window in
-            shortcutWindow = window
-            if handlesStoreEvents, let window { NativeFocusAppearance.forWindow(window).defaultFileScope = fileFocus }
-        }, menuAction: { workspaceShortcut($0, fromMenu: true) }).allowsHitTesting(false).accessibilityHidden(true))
+            }.font(.system(size: 11)).foregroundStyle(.secondary)
     }
     @ViewBuilder var toolbarContent: some View {
         if usesBorderlessToolbar { installedContent }
@@ -178,7 +211,7 @@ extension MainWindow {
                         .disabled(store.repository == nil || store.isBusy)
                 }.compactMainToolbarItem().defaultCustomization(.hidden)
                 ToolbarItem(id: "search") {
-                    Button { showWorkspaceSearch = true } label: { toolbarLabel(designWorkspaceText("Search files, commits, branches…"), systemImage: "magnifyingglass") }
+                    Button { showWorkspaceSearch = true } label: { toolbarLabel(designWorkspaceText("Search"), systemImage: "magnifyingglass") }
                         .buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32))
                         .disabled(store.repository == nil)
                 }.compactMainToolbarItem().defaultCustomization(.hidden)
@@ -187,7 +220,7 @@ extension MainWindow {
                         Button(workflowText("Repository Tools")) { showTools = true }
                         Button(workflowText("Network")) { showNetwork = true }
                         Button(workflowText("Tag Management")) { showTags = true }
-                        Button(designWorkspaceText("Search files, commits, branches…")) { showWorkspaceSearch = true }
+                        Button(designWorkspaceText("Search")) { showWorkspaceSearch = true }
                         Divider()
                         Button(refinementText("Open in Finder")) {
                             if let repository = store.repository { NSWorkspace.shared.open(repository.url) }
@@ -217,9 +250,9 @@ extension MainWindow {
         let values: [(String, String, String, Bool)] = [
             ("pull", mainText("pull"), "arrow.down.to.line", toolbarReady),
             ("push", mainText("push"), "arrow.up.to.line", toolbarReady),
-            ("stage", mainText(toolbarSelection.isEmpty ? "stageAll" : "stage"), "plus.circle", toolbarCanStage),
-            ("unstage", mainText(toolbarSelection.isEmpty ? "unstageAll" : "unstage"), "minus.circle", toolbarCanUnstage),
-            ("discard", refinementText(toolbarSelection.isEmpty ? "Discard All" : "Discard"), "arrow.uturn.backward", toolbarCanDiscard),
+            ("stage", mainText("stage"), "plus.circle", toolbarCanStage),
+            ("unstage", mainText("unstage"), "minus.circle", toolbarCanUnstage),
+            ("discard", refinementText("Discard"), "arrow.uturn.backward", toolbarCanDiscard),
             ("stash", mainText("stash"), "archivebox", toolbarReady && !store.files.isEmpty),
             ("applyStash", refinementText("Apply"), "archivebox.fill", toolbarReady && !store.stashes.isEmpty),
             ("refresh", mainText("refresh"), "arrow.clockwise", toolbarReady),
@@ -230,11 +263,18 @@ extension MainWindow {
             ("commit", mainText("commit"), "checkmark.square", toolbarReady),
             ("newBranch", mainText("newBranch"), "arrow.triangle.branch", toolbarReady),
             ("network", workflowText("Network"), "point.3.connected.trianglepath.dotted", toolbarReady),
-            ("tags", workflowText("Tag Management"), "tag", toolbarReady),
-            ("search", designWorkspaceText("Search files, commits, branches…"), "magnifyingglass", store.repository != nil),
+            ("tags", logText("Tags"), "tag", toolbarReady),
+            ("search", designWorkspaceText("Search"), "magnifyingglass", store.repository != nil),
             ("language", mainText("language"), "globe", true)
         ]
-        return values.map { id, title, symbol, enabled in ShellToolbarCommand(id: id, title: title, symbol: symbol, enabled: enabled, action: { performToolbarCommand(id) }) }
+        let scopeHelp: [String: String] = toolbarSelection.isEmpty ? [
+            "stage": mainText("stageAll"), "unstage": mainText("unstageAll"),
+            "discard": refinementText("Discard All")
+        ] : [:]
+        return values.map { id, title, symbol, enabled in
+            ShellToolbarCommand(id: id, title: title, symbol: symbol, enabled: enabled,
+                                action: { performToolbarCommand(id) }, help: scopeHelp[id])
+        }
     }
     @ViewBuilder func shellCommandControl(_ command: ShellToolbarCommand, showsText: Bool) -> some View {
         if command.id == "applyStash" {
@@ -248,7 +288,7 @@ extension MainWindow {
                 Button(workflowText("Repository Tools")) { showTools = true }
                 Button(workflowText("Network")) { showNetwork = true }
                 Button(workflowText("Tag Management")) { showTags = true }
-                Button(designWorkspaceText("Search files, commits, branches…")) { showWorkspaceSearch = true }
+                Button(designWorkspaceText("Search")) { showWorkspaceSearch = true }
                 Divider()
                 Button(refinementText("Open in Finder")) {
                     if let repository = store.repository { NSWorkspace.shared.open(repository.url) }
@@ -262,6 +302,22 @@ extension MainWindow {
             Menu { ForEach(AppLanguage.allCases) { language in Button(language.nativeName) { languageCode = language.rawValue } } }
                 label: { shellCommandLabel(command, showsText: showsText) }
                 .menuStyle(.borderlessButton).frame(height: 28)
+        } else if command.id == "search" {
+            Button(action: command.action) {
+                HStack(spacing: 6) {
+                    Image(systemName: command.symbol)
+                    if showsText {
+                        Text(command.title).lineLimit(1)
+                        Text(shortcuts.binding(.findObject).displayString)
+                            .font(.system(size: 10, design: .monospaced))
+                            .padding(.horizontal, 4).padding(.vertical, 2)
+                            .background(AuvGitStyle.controlFill, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }.font(.system(size: 12)).foregroundStyle(.secondary)
+                    .padding(.horizontal, showsText ? 8 : 2).frame(height: 28)
+                    .contentShape(Rectangle())
+            }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32))
+                .accessibilityLabel(command.title)
         } else { Button(action: command.action) { shellCommandLabel(command, showsText: showsText) }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32)).accessibilityLabel(command.title) }
     }
     func shellCommandLabel(_ command: ShellToolbarCommand, showsText: Bool) -> some View {
@@ -271,11 +327,20 @@ extension MainWindow {
                     .frame(width: 20, height: 23).accessibilityHidden(true)
             } else {
                 Image(nsImage: RepositoryOperationIcon.toolbarImage(symbol: command.symbol, colorScheme: toolbarColorScheme))
-                    .resizable().scaledToFit().frame(width: command.id == "create" ? 20 : 24, height: command.id == "create" ? 19 : 23)
+                    .resizable().scaledToFit().frame(width: 19, height: 19)
                     .accessibilityHidden(true)
             }
             if showsText { Text(command.title).font(AuvGitStyle.captionMediumFont).lineLimit(1) }
-        }.frame(minWidth: 32).frame(width: showsText ? nil : 32, height: 28).contentShape(Rectangle())
+            if showsText, let count = toolbarSyncCount(command.id), count > 0 {
+                AuvGitBadge(String(count), tint: AuvGitStyle.selectionInk)
+            }
+        }.padding(.horizontal, showsText ? 5 : 0)
+            .frame(minWidth: 32).frame(width: showsText ? nil : 32, height: 28).contentShape(Rectangle())
+    }
+    private func toolbarSyncCount(_ id: String) -> Int? {
+        guard id == "pull" || id == "push",
+              let current = store.branches.first(where: { $0.isCurrent && !$0.isRemote }) else { return nil }
+        return id == "pull" ? current.behind : current.ahead
     }
     func performToolbarCommand(_ id: String) {
         switch id {

@@ -114,7 +114,7 @@ extension DialogAppearanceTests {
                     app.sendEvent(key(visible, code: 48, characters: "\t"))
                     if step == 0 { XCTAssertEqual((visible.firstResponder as? NSButton)?.title, networkText("fetch")) }
                     reached.insert(try XCTUnwrap(visible.firstResponder as? NSButton).title)
-                    XCTAssertNotEqual((visible.firstResponder as? NSButton)?.focusRingType, NSFocusRingType.none)
+                    XCTAssertEqual((visible.firstResponder as? KeyViewProxy.Button)?.focusRingType, NSFocusRingType.none)
                     NativeFocusAppearance.forWindow(visible).apply()
                     XCTAssertEqual(primary.layer?.borderWidth ?? 0, 0, "Tab must leave only the actual keyboard focus ring")
                     XCTAssertFalse(primary.showsDefaultActionFocus)

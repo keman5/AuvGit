@@ -14,13 +14,14 @@ protocol NativeSelectionCellStyling: AnyObject {
 /// Propagate native selection while AppKit is still tracking the mouse.
 @MainActor
 class NativeSelectionRowView: NSTableRowView {
+    var usesSoftSelection = false
     override var isEmphasized: Bool {
         get { true }
         set { super.isEmphasized = true }
     }
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor(AuvGitStyle.blue).setFill()
-        bounds.fill()
+        (usesSoftSelection ? AuvGitStyle.selectionFill : NSColor(AuvGitStyle.blue)).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 7, yRadius: 7).fill()
     }
     override var isSelected: Bool {
         didSet { refreshSelection() }
@@ -33,9 +34,19 @@ class NativeSelectionRowView: NSTableRowView {
         needsDisplay = true
         for view in subviews {
             if let cell = view as? NativeSelectionCellStyling { cell.nativeSelection = isSelected }
-            if let cell = view as? NSTableCellView { cell.backgroundStyle = isSelected ? .emphasized : .normal }
+            if let cell = view as? NSTableCellView {
+                cell.backgroundStyle = isSelected && !usesSoftSelection ? .emphasized : .normal
+            }
             view.needsDisplay = true
         }
+    }
+}
+
+/// The pale selection in the workspace tables uses the regular text and icon colors.
+class WorkspaceFileTableCell: NSTableCellView {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { .normal }
+        set { super.backgroundStyle = .normal }
     }
 }
 

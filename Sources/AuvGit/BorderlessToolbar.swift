@@ -10,15 +10,18 @@ struct ShellToolbarCommand: Identifiable {
     let symbol: String
     let enabled: Bool
     let action: () -> Void
+    var help: String? = nil
 }
 
 /// NSToolbar owns configuration only; the shell owns every visible control.
 @MainActor
 final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegate {
-    static let defaults = ["pull", "push", "flexibleSpace", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "refresh", "create", "tools"]
+    private static let previousDefaults = ["pull", "push", "flexibleSpace", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "refresh", "create", "tools"]
+    private static let tahoeDefaults = ["pull", "push", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "search", "refresh", "create", "tools"]
+    static let defaults = ["pull", "push", "flexibleSpace", "stage", "unstage", "discard", "stash", "applyStash", "flexibleSpace", "search", "refresh", "create", "tools"]
     static let commandIDs = ["pull", "push", "stage", "unstage", "discard", "stash", "applyStash", "refresh", "create", "tools", "open", "fetch", "commit", "newBranch", "network", "tags", "search", "language"]
     @Published private(set) var identifiers: [String] = []
-    @Published var showsText = false { didSet { toolbar.displayMode = showsText ? .iconAndLabel : .iconOnly; persist() } }
+    @Published var showsText = true { didSet { toolbar.displayMode = showsText ? .iconAndLabel : .iconOnly; persist() } }
     @Published var commands: [ShellToolbarCommand] = []
     let toolbar = NSToolbar(identifier: "AuvGit.borderlessToolbar.v1")
     init(original: NSToolbar?) {
@@ -33,14 +36,14 @@ final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegat
             let raw = item.itemIdentifier.rawValue
             return Self.commandIDs.first { raw == $0 || raw.hasSuffix("." + $0) || raw.hasSuffix("-" + $0) || raw.hasSuffix("/" + $0) }
         } ?? []
-        if let stored = saved["items"] as? [String], stored == Self.defaults + ["search"] {
-            // The previous toolbar revision appended search automatically. Migrate that
-            // generated preference back to the original default layout once.
+        let stored = saved["items"] as? [String]
+        if stored == Self.previousDefaults || stored == Self.previousDefaults + ["search"] || stored == Self.tahoeDefaults {
             identifiers = Self.defaults
+            showsText = saved["showsText"] as? Bool ?? true
         } else {
-            identifiers = saved["items"] as? [String] ?? (seed.isEmpty ? Self.defaults : seed)
+            identifiers = stored ?? (seed.isEmpty ? Self.defaults : seed)
+            showsText = saved["showsText"] as? Bool ?? (seed.isEmpty || original?.displayMode == .iconAndLabel)
         }
-        showsText = saved["showsText"] as? Bool ?? (original?.displayMode == .iconAndLabel)
         synchronize()
     }
     private func identifier(_ value: String) -> NSToolbarItem.Identifier {
@@ -50,7 +53,7 @@ final class BorderlessToolbarModel: NSObject, ObservableObject, NSToolbarDelegat
     func insert(_ id: String) { guard id == "space" || id == "flexibleSpace" || !identifiers.contains(id) else { return }; identifiers.append(id); synchronize() }
     func remove(at index: Int) { guard identifiers.indices.contains(index) else { return }; identifiers.remove(at: index); synchronize() }
     func move(_ index: Int, by distance: Int) { let target = index + distance; guard identifiers.indices.contains(index), identifiers.indices.contains(target) else { return }; identifiers.swapAt(index, target); synchronize() }
-    func reset() { identifiers = Self.defaults; showsText = false; synchronize() }
+    func reset() { identifiers = Self.defaults; showsText = true; synchronize() }
     private func synchronize() {
         while !toolbar.items.isEmpty { toolbar.removeItem(at: 0) }
         for (index, id) in identifiers.enumerated() { toolbar.insertItem(withItemIdentifier: identifier(id), at: index) }
@@ -74,35 +77,65 @@ struct BorderlessToolbarView<CommandContent: View>: View {
     @State private var customizing = false
     @State private var selectedPaletteRows: Set<Int> = []
     private let customizationWidth: CGFloat = 32
-    private let spacing: CGFloat = 5
+    private let spacing: CGFloat = 7
+    private static var actionGroups: [[String]] {
+        [["pull", "push", "fetch"], ["stage", "unstage", "discard"], ["stash", "applyStash"],
+         ["refresh", "create", "tools", "open", "network", "tags", "language", "commit", "newBranch"]]
+    }
+    private var islands: [[String]] {
+        var groups: [[String]] = []
+        for id in model.identifiers {
+            if let group = Self.actionGroups.first(where: { $0.contains(id) }),
+               let last = groups.last?.last, group.contains(last) {
+                groups[groups.count - 1].append(id)
+            } else {
+                groups.append([id])
+            }
+        }
+        return groups
+    }
     var body: some View {
         HStack(spacing: spacing) {
             GeometryReader { geometry in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    ShellToolbarLayout(viewportWidth: geometry.size.width, trailingWidth: customizationWidth + spacing, spacing: spacing) {
-                        ForEach(Array(model.identifiers.enumerated()), id: \.offset) { _, id in
-                            if id == "flexibleSpace" {
+                    ShellToolbarLayout(viewportWidth: geometry.size.width, trailingWidth: customizationWidth + 6 + spacing, spacing: spacing) {
+                        ForEach(Array(islands.enumerated()), id: \.offset) { _, ids in
+                            if ids == ["flexibleSpace"] {
                                 Color.clear.frame(width: 12, height: 24)
                                     .layoutValue(key: ShellToolbarFlexibleSpace.self, value: true)
-                            } else if id == "space" {
+                            } else if ids == ["space"] {
                                 Color.clear.frame(width: 18, height: 24)
-                            } else if let command = commands.first(where: { $0.id == id }) {
-                                commandContent(command, model.showsText)
-                                    .help(command.title).accessibilityLabel(command.title).disabled(!command.enabled)
+                            } else {
+                                island(ids)
                             }
                         }
-                    }.frame(minHeight: geometry.size.height)
+                    }.padding(.vertical, 3).frame(minHeight: geometry.size.height)
                 }
             }
-            Button { customizing = true } label: {
-                Image(systemName: "slider.horizontal.3").frame(width: customizationWidth, height: 28).contentShape(Rectangle())
-            }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: customizationWidth)).help(shellToolbarText("customize"))
-        }.padding(.horizontal, 10).frame(minHeight: 36).background(AuvGitNavigationSurface())
-            .frame(height: 36)
-            .overlay(alignment: .bottom) { Rectangle().fill(AuvGitStyle.border).frame(height: 0.5) }
+            AuvGitToolbarIsland {
+                Button { customizing = true } label: {
+                    Image(systemName: "slider.horizontal.3").frame(width: customizationWidth, height: 28).contentShape(Rectangle())
+                }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: customizationWidth))
+                    .help(shellToolbarText("customize")).accessibilityLabel(shellToolbarText("customize"))
+                    .padding(3)
+            }
+        }.padding(.horizontal, 2).frame(height: 40)
             .contextMenu { Button(shellToolbarText("customize")) { customizing = true }; Toggle(shellToolbarText("iconAndText"), isOn: $model.showsText) }
             .auvGitSheet(isPresented: $customizing) { palette }
             .onAppear { model.setCommands(commands) }
+    }
+    private func island(_ ids: [String]) -> some View {
+        AuvGitToolbarIsland {
+            HStack(spacing: 2) {
+                ForEach(ids, id: \.self) { id in
+                    if let command = commands.first(where: { $0.id == id }) {
+                        commandContent(command, model.showsText)
+                            .help(command.help ?? command.title).accessibilityLabel(command.help ?? command.title)
+                            .disabled(!command.enabled)
+                    }
+                }
+            }.padding(3)
+        }
     }
     private var palette: some View {
         VStack(alignment: .leading, spacing: 12) {

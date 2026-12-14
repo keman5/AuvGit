@@ -71,6 +71,7 @@ final class WorkspaceSplitLayoutTests: XCTestCase {
         split.setFrameSize(NSSize(width: 900, height: 700))
         split.layout()
         XCTAssertEqual(split.subviews[0].frame.height, 340, accuracy: 0.01)
+        XCTAssertEqual(split.subviews[2].frame.height, 180, accuracy: 0.01)
 
         split.setPosition(220, ofDividerAt: 0)
         XCTAssertEqual(split.subviews[0].frame.height, 220, accuracy: 0.01)

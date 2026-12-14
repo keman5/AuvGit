@@ -58,25 +58,38 @@ private struct RepositoryRowIcon: View {
             .overlay(alignment: .bottomTrailing) {
                 if symbol != "folder" {
                     Image(systemName: symbol).font(.system(size: 8, weight: .semibold))
-                        .padding(1).background(selected ? AuvGitStyle.blue : AuvGitStyle.sidebar, in: Circle())
+                        .padding(1).background(AuvGitStyle.sidebar, in: Circle())
                 }
             }
-            .foregroundStyle(selected ? Color.white : hasConflict ? Color.orange : hasSync ? AuvGitStyle.blue : Color.secondary)
+            .foregroundStyle(hasConflict ? Color.orange : (selected || hasSync) ? AuvGitStyle.selectionInk : Color.secondary)
     }
 }
 
 private struct RepositoryRowLoadingIndicator: View {
-    @Environment(\.repositoryRowSelected) private var selected
+    let selected: Bool
     var label: String? = nil
 
     var body: some View {
-        let indicator = ProgressView()
-            .controlSize(.mini)
-            .tint(selected ? Color.white : Color.secondary)
+        let segmentCount = 12
+        let indicator = TimelineView(.periodic(from: .now, by: 1 / Double(segmentCount))) { context in
+            let step = Int(context.date.timeIntervalSinceReferenceDate * Double(segmentCount)) % segmentCount
+            ZStack {
+                ForEach(0..<segmentCount, id: \.self) { segment in
+                    let distance = (step - segment + segmentCount) % segmentCount
+                    Capsule()
+                        .fill(selected ? Color.white : Color.gray)
+                        .frame(width: 1.5, height: 3.5)
+                        .offset(y: -4.5)
+                        .rotationEffect(.degrees(Double(segment) * 360 / Double(segmentCount)))
+                        .opacity(1 - 0.8 * Double(distance) / Double(segmentCount - 1))
+                }
+            }
+        }
+        .frame(width: 20, height: 20)
         if let label {
-            indicator.help(label).accessibilityLabel(label)
+            indicator.help(label).accessibilityElement(children: .ignore).accessibilityLabel(label)
         } else {
-            indicator
+            indicator.accessibilityHidden(true)
         }
     }
 }
@@ -88,8 +101,8 @@ private struct RepositoryRowButtonStyle: ButtonStyle {
         let highlighted = selected || (allowsSelection && configuration.isPressed)
         configuration.label
             .environment(\.repositoryRowSelected, highlighted)
-            .foregroundStyle(highlighted ? Color.white : Color.primary)
-            .background(highlighted ? AuvGitStyle.blue : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .foregroundStyle(highlighted ? AuvGitStyle.selectionInk : Color.primary)
+            .background(highlighted ? Color(nsColor: AuvGitStyle.selectionFill) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -131,8 +144,9 @@ struct RepositorySidebar: View {
         RepositorySidebarSplit(repositories: repositoryPane, branches: branchPane,
                                repositoryViewport: store.workspaceProjects?.repositoryListViewport,
                                isActiveProject: isActiveProject)
+        .padding(.horizontal, 6)
+        .padding(.bottom, 6)
         .controlSize(.small)
-        .background(AuvGitNavigationSurface(sidebar: true))
         .auvGitSheet(item: $contextTarget) { target in RepositoryContextEditor(store: store, target: target) }
         .auvGitSheet(isPresented: Binding(get: { rebaseReference != nil }, set: { if !$0 { rebaseReference = nil } })) {
             RebaseWorkflowView(store: store, onClose: { rebaseReference = nil }, initialBase: rebaseReference ?? "HEAD~1")
@@ -164,7 +178,8 @@ struct RepositorySidebar: View {
                         Image(systemName: "plus").font(.system(size: 11, weight: .medium))
                     }.buttonStyle(ToolbarRowButtonStyle())
                         .help(L10n.text("open", table: "Main")).accessibilityLabel(L10n.text("open", table: "Main")).disabled(!store.canOpenRepository)
-                }.padding(.horizontal, 10).frame(height: AuvGitStyle.sectionHeight)
+                }.padding(.horizontal, AuvGitStyle.horizontalInset)
+                    .frame(height: AuvGitStyle.sectionHeight).auvGitSectionChrome()
                 ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -184,7 +199,7 @@ struct RepositorySidebar: View {
                         proxy.scrollTo(path, anchor: .center)
                     }
                 }
-            }.frame(minHeight: 130, idealHeight: 300)
+            }.auvGitPanel().frame(minHeight: 130, idealHeight: 300)
             .onChange(of: store.highlightedRepositoryPath) { _, path in
                 repositorySelection.synchronize(primary: path, orderedIDs: sidebarState.recentPaths, reactivating: false)
             }
@@ -196,18 +211,13 @@ struct RepositorySidebar: View {
     }
     private var branchPane: some View {
         VStack(spacing: 0) {
-                HStack {
-                    AuvGitSectionLabel(title: interactionText("Branches"), systemImage: "arrow.triangle.branch")
-                    Spacer()
-                    AuvGitBadge(String(store.branches.count), tint: .secondary)
-                }.padding(.horizontal, 10).frame(height: AuvGitStyle.sectionHeight)
+                AuvGitPaneHeader(title: interactionText("Branches"), systemImage: "arrow.triangle.branch", count: store.branches.count)
                 NativeBranchTable(branches: store.branches, remoteNames: store.remoteNames, stashes: store.stashes,
                     repositoryPath: store.repositoryURL?.path, repositoryIdentity: store.repository.map { ObjectIdentifier($0) }, currentBranch: store.branch, isBusy: store.isBusy,
                     localExpanded: $localBranchesExpanded, stashesExpanded: $stashesExpanded, selection: $branchSelection,
                     onAction: onAction, onRenameStash: prepareStashRename, onShortcut: handleShortcut, onApplyStash: onApplyStash, onDropStashes: onDropStashes)
                     .background { if let branchFocus { WorkspaceFileFocusRegion(focus: branchFocus).allowsHitTesting(false).accessibilityHidden(true) } }
-            }.frame(minHeight: 170)
-                .overlay(alignment: .top) { Rectangle().fill(AuvGitStyle.border).frame(height: 0.5) }
+            }.auvGitPanel().frame(minHeight: 170)
     }
 
     private func prepareStashRename(_ stash: GitStash) {
@@ -265,10 +275,10 @@ struct RepositorySidebar: View {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
                 if store.workspaceProjects?.isBusy(path: path) == true {
-                    RepositoryRowLoadingIndicator()
+                    RepositoryRowLoadingIndicator(selected: active)
                 } else if sidebarState.checkingRemotePath == path {
                     let checking = sidebarRefinementText("Checking remote")
-                    RepositoryRowLoadingIndicator(label: checking)
+                    RepositoryRowLoadingIndicator(selected: active, label: checking)
                 }
                 if hasPull {
                     syncBadge("↓", count: behind, help: sidebarRefinementText("pull", behind))
@@ -279,7 +289,8 @@ struct RepositorySidebar: View {
                 if let count = sidebarState.changeCounts[path], count > 0 {
                     Text(String(count)).font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background((active ? Color.white : Color.secondary).opacity(0.14), in: RoundedRectangle(cornerRadius: 5))
+                        .foregroundStyle(active ? Color.white : Color.secondary)
+                        .background(active ? Color(nsColor: AuvGitStyle.selectionColor) : AuvGitStyle.controlFill, in: Capsule())
                 }
             }.padding(.horizontal, 8).frame(height: 28).frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

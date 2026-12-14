@@ -60,22 +60,20 @@ extension WorkspaceNativeFilesTableTests {
         XCTAssertTrue(restored.icon.image === lightImage)
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         let selected = try XCTUnwrap(coordinator.tableView(table, viewFor: name, row: 0) as? WorkspaceNativeFilesTable.Cell)
-        XCTAssertEqual(selected.label.textColor, .white)
-        XCTAssertFalse(selected.icon.image === lightImage)
+        XCTAssertEqual(selected.label.textColor, .labelColor)
+        XCTAssertTrue(selected.icon.image === lightImage)
         table.deselectAll(nil)
         let reused = try XCTUnwrap(coordinator.tableView(table, viewFor: name, row: 0) as? WorkspaceNativeFilesTable.Cell)
         XCTAssertEqual(reused.label.textColor, .labelColor)
         XCTAssertTrue(reused.icon.image === lightImage)
         let badge = try XCTUnwrap(coordinator.tableView(table, viewFor: status, row: 0) as? WorkspaceNativeFilesTable.Cell)
         XCTAssertEqual(badge.label.textColor, .systemOrange)
-        restored.nativeSelection = nil
         restored.backgroundStyle = .emphasized
-        XCTAssertFalse(restored.icon.image === lightImage)
+        XCTAssertTrue(restored.icon.image === lightImage)
         restored.backgroundStyle = .normal
         XCTAssertTrue(restored.icon.image === lightImage)
-        badge.nativeSelection = nil
         badge.backgroundStyle = .emphasized
-        XCTAssertEqual(badge.label.textColor, .white)
+        XCTAssertEqual(badge.label.textColor, .systemOrange)
         badge.backgroundStyle = .normal
         XCTAssertEqual(badge.label.textColor, .systemOrange)
         badge.frame = NSRect(x: 0, y: 0, width: coordinator.statusWidth, height: 22)

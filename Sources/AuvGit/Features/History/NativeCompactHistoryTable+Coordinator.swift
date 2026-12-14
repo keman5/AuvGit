@@ -41,7 +41,7 @@ extension NativeCompactHistoryTable {
             cell.configure(parent: parent, index: row)
             return cell
         }
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CompactHistoryRowView() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CompactHistoryRowView(frame: .zero) }
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !updatingSelection, let table else { return }
             let ids = Set(table.selectedRowIndexes.compactMap { parent.rowIDs.indices.contains($0) ? parent.rowIDs[$0] : nil })

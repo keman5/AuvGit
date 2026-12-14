@@ -114,8 +114,10 @@ private final class LogWindowController: NSWindowController, NSWindowDelegate {
     private var opening: Task<Void, Never>?
     init(repository: GitRepository, closed: @escaping () -> Void) {
         self.closed = closed
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1420, height: 880), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1392, height: 836), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = repository.url.lastPathComponent + " — " + logText("Log")
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.minSize = NSSize(width: 1040, height: 640)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: LogWindowContent(store: store, historyFocus: historyFocus).nativeFocusRoot().background(WindowFrameStyle()))

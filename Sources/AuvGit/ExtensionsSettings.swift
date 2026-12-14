@@ -3,10 +3,9 @@ import AppKit
 import GitCore
 
 struct ExtensionsSettings: View {
-    enum Page { case all, shortcuts, workflow, updates }
-    var page: Page = .all
+    enum Page { case workflow, updates }
+    let page: Page
     @ObservedObject var store: RepositoryStore
-    @ObservedObject private var shortcuts = KeyboardShortcuts.shared
     @SettingsValue(SettingsKeys.updatesManifest) private var manifestURL
     @State private var kind = GitFlowKind.feature
     @State private var flowName = ""
@@ -19,16 +18,9 @@ struct ExtensionsSettings: View {
     @State private var updateGeneration = 0
     @State private var updateTask: Task<Void, Never>?
     @State private var checkedSource: URL?
-    @State private var shortcutDrafts: [ShortcutCommand: ShortcutBinding] = [:]
     var body: some View {
         Form {
-            if page == .all || page == .shortcuts {
-            Section(compareText("Keyboard Shortcuts")) {
-                ForEach(ShortcutCommand.allCases, id: \.self) { command in shortcut(command) }
-                Button(shortcutText("Restore Defaults")) { shortcuts.restoreDefaults(); shortcutDrafts = [:] }
-            }
-            }
-            if page == .all || page == .workflow {
+            if page == .workflow {
             Section("Git Flow") {
                 Picker(compareText("Kind"), selection: $kind) { ForEach(GitFlowKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 field("Name", text: $flowName)
@@ -53,7 +45,7 @@ struct ExtensionsSettings: View {
                 }
             }
             }
-            if page == .all || page == .updates {
+            if page == .updates {
             Section(compareText("Updates")) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(compareText("Trusted HTTPS Manifest URL"))
@@ -83,39 +75,6 @@ struct ExtensionsSettings: View {
         LabeledContent(compareText(title)) {
             StableTextField(compareText(title), text: text).labelsHidden().textFieldStyle(.roundedBorder).frame(maxWidth: 280)
         }
-    }
-    private func shortcut(_ command: ShortcutCommand) -> some View {
-        let value = shortcutDrafts[command] ?? shortcuts.binding(command)
-        let draft = Binding(get: { shortcutDrafts[command] ?? shortcuts.binding(command) }, set: { saveShortcut($0, command) })
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
-                Text(shortcutText(command.title)).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 3) {
-                    ShortcutModifiers(modifiers: Binding(get: { draft.wrappedValue.modifiers }, set: { draft.wrappedValue.modifiers = $0 }))
-                        .fixedSize(horizontal: true, vertical: false).frame(height: 24)
-                    ShortcutRecorder(value: value, label: shortcutText(command.title) + ": " + shortcutText("Key")) { saveShortcut($0, command) }
-                        .frame(width: 88, height: 24)
-                        .overlay(alignment: .trailing) {
-                            Button { var cleared = draft.wrappedValue; cleared.key = ""; cleared.modifiers = 0; draft.wrappedValue = cleared } label: {
-                                Image(systemName: "xmark.circle")
-                            }.buttonStyle(.plain).frame(width: 20, height: 24).padding(.trailing, 2)
-                                .help(shortcutText("Clear Shortcut"))
-                                .accessibilityLabel(shortcutText(command.title) + ": " + shortcutText("Clear Shortcut"))
-                        }
-                }
-                Toggle(shortcutText("Enabled"), isOn: Binding(get: { draft.wrappedValue.enabled }, set: { draft.wrappedValue.enabled = $0 }))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini).frame(width: 36).padding(.leading, 8)
-                    .accessibilityLabel(shortcutText(command.title) + ": " + shortcutText("Enabled"))
-            }
-            if !shortcuts.isValid(value, for: command) {
-                Text(shortcutText("Shortcut conflicts with another enabled action or needs Command/Control."))
-                    .font(.caption).foregroundStyle(.orange)
-            }
-        }
-    }
-    private func saveShortcut(_ value: ShortcutBinding, _ command: ShortcutCommand) {
-        shortcutDrafts[command] = value
-        if shortcuts.set(value, for: command) { shortcutDrafts.removeValue(forKey: command) }
     }
     private func checkUpdates() {
         guard let url = URL(string: manifestURL) else { message = compareText("Invalid update manifest."); return }

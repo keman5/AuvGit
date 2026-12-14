@@ -46,10 +46,9 @@ extension LogWindowContent {
                     }.width(min: 100, ideal: 150)
                     TableColumn(designWorkspaceText("Status"), value: \.status) { file in
                         let key = ["M": "modified", "A": "added", "D": "deleted", "R": "renamed", "C": "copied", "T": "type", "U": "conflict"][String(file.status.prefix(1))]
-                        Text(String(file.status.prefix(1)))
-                            .font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                        AuvGitBadge(String(file.status.prefix(1)),
+                                    tint: file.status.hasPrefix("D") ? .red : file.status.hasPrefix("A") ? .green : .orange)
                             .frame(maxWidth: .infinity, alignment: .center)
-                            .foregroundStyle(store.selectedCommitPath == file.path ? Color.primary : file.status.hasPrefix("D") ? Color.red : file.status.hasPrefix("A") ? Color.green : Color.orange)
                             .help(key.map { L10n.text($0, table: "Files") } ?? file.status)
                     }.width(36)
                     TableColumn(workflowText("File path"), value: \.path) { file in
@@ -57,7 +56,7 @@ extension LogWindowContent {
                             .foregroundStyle(store.selectedCommitPath == file.path ? Color.primary : Color.secondary)
                             .help(file.logPathHelp)
                     }.width(min: 100, ideal: 190)
-                }.tableStyle(.inset(alternatesRowBackgrounds: true)).scrollContentBackground(.hidden)
+                }.tableStyle(.inset(alternatesRowBackgrounds: false)).scrollContentBackground(.hidden)
                     .contextMenu(forSelectionType: String.self) { paths in
                         if let path = HistoryContextTarget.resolve(selected: paths, primary: store.selectedCommitPath) {
                             Button(interactionText("Show Changes")) { compare(path) }.configuredShortcut(.showChanges, using: shortcuts)

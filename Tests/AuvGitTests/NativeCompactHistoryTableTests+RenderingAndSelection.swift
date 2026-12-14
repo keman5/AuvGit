@@ -93,13 +93,13 @@ extension NativeCompactHistoryTableTests {
         XCTAssertEqual(halo.redComponent, background.redComponent, accuracy: 0.025)
         XCTAssertEqual(halo.greenComponent, background.greenComponent, accuracy: 0.025)
         XCTAssertEqual(halo.blueComponent, background.blueComponent, accuracy: 0.025)
-        let whiteText = (Int(80 * scale)..<Int(230 * scale)).contains { x in
+        let darkText = (Int(80 * scale)..<Int(230 * scale)).contains { x in
             (0..<bitmap.pixelsHigh).contains { y in
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
-                return color.redComponent > 0.9 && color.greenComponent > 0.9 && color.blueComponent > 0.9
+                return max(color.redComponent, color.greenComponent, color.blueComponent) < 0.35
             }
         }
-        XCTAssertTrue(whiteText, "Native selection must color the message before SwiftUI's binding changes")
+        XCTAssertTrue(darkText, "Message text must stay readable against the pale selection")
         // Native row changes must draw even before AppKit posts a tracking notification.
         previous.isSelected = true
         row.isSelected = false
@@ -158,7 +158,7 @@ extension NativeCompactHistoryTableTests {
         let glyphs = (420..<485).flatMap { x in (0..<24).compactMap { y in bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) } }
             .filter { $0.alphaComponent > 0.95 }
         XCTAssertFalse(glyphs.isEmpty)
-        XCTAssertTrue(glyphs.allSatisfy { $0.redComponent > 0.9 && $0.greenComponent > 0.9 && $0.blueComponent > 0.9 })
+        XCTAssertTrue(glyphs.allSatisfy { max($0.redComponent, $0.greenComponent, $0.blueComponent) < 0.65 })
         cell.needsDisplay = false
         row.needsDisplay = false
         row.isSelected = false

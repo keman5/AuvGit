@@ -21,7 +21,7 @@ struct ReferenceChangesView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12) }
-            HSplitView {
+            AuvGitSplit(surface: AuvGitStyle.canvas) {
                 VStack(spacing: 0) {
                     Text(historyActionText("files")).font(.system(size: 12, weight: .semibold)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
                     Divider()
@@ -39,8 +39,9 @@ struct ReferenceChangesView: View {
                         }.listStyle(.plain)
                     }
                 }.frame(minWidth: 180, idealWidth: 210, maxWidth: 260)
+            } second: {
                 DiffPane(text: diff, title: selection ?? left + " → " + right, isLoading: loading).frame(minWidth: 360)
-            }
+            }.background(AuvGitStyle.canvas)
         }.task(id: left + "\0" + right) { await load() }
         .onChange(of: selection) { _, _ in Task { await loadDiff() } }
     }

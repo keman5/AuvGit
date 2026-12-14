@@ -63,11 +63,7 @@ final class WindowShellStartupTests: XCTestCase {
         frame.layoutSubtreeIfNeeded()
         XCTAssertEqual(window.title, "Second")
         XCTAssertEqual(panels.layouts, count)
-        func labels(_ view: NSView) -> [String] {
-            if let label = view as? NSTextField { return [label.stringValue] }
-            return view.subviews.flatMap(labels)
-        }
-        XCTAssertTrue(labels(frame).contains("Second"))
+        XCTAssertEqual(panels.frame, frame.bounds)
     }
     func testPlaceholderIsInvisibleBeforeDeferredShellRestoresItsFrame() async throws {
         _ = NSApplication.shared

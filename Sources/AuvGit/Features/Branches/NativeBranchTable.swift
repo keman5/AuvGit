@@ -96,7 +96,7 @@ struct NativeBranchTable: NSViewRepresentable {
         table.style = .plain
         table.coordinator = context.coordinator
         table.headerView = nil; table.backgroundColor = .clear
-        table.rowHeight = 24; table.usesAutomaticRowHeights = false; table.intercellSpacing = .zero
+        table.rowHeight = 27; table.usesAutomaticRowHeights = false; table.intercellSpacing = .zero
         table.allowsEmptySelection = true; table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; table.autoresizingMask = [.width]
         let column = NSTableColumn(identifier: .init("branch")); column.width = 250; table.addTableColumn(column)
@@ -157,7 +157,10 @@ extension NativeBranchTable {
             cell.identifier = id; cell.configure(rows[row], coordinator: self); return cell
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let view = RowView(); view.current = rows[row].current; return view
+            let view = RowView()
+            view.current = rows[row].current
+            view.usesSoftSelection = true
+            return view
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !updating, let table else { return }

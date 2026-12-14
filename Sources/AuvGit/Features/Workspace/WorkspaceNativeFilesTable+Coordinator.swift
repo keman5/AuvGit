@@ -4,17 +4,20 @@ import GitCore
 import AuvGitLocalization
 
 extension WorkspaceNativeFilesTable.Coordinator {
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { NativeSelectionRowView() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = NativeSelectionRowView()
+            view.usesSoftSelection = true
+            return view
+        }
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row), let id = tableColumn?.identifier else { return nil }
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? WorkspaceNativeFilesTable.Cell ?? WorkspaceNativeFilesTable.Cell(frame: .zero)
             cell.identifier = id
-            cell.nativeSelection = tableView.isRowSelected(row)
             let value = rows[row]
             cell.icon.isHidden = id.rawValue != "filename"
             cell.label.font = .systemFont(ofSize: id.rawValue == "status" ? 10 : 12)
-            cell.foregroundColor = .labelColor
+            cell.label.textColor = .labelColor
             cell.badgeColor = nil
             switch id.rawValue {
             case "filename":
@@ -28,33 +31,25 @@ extension WorkspaceNativeFilesTable.Coordinator {
                     renderer.scale = scale
                     icons[key] = renderer.nsImage
                 }
-                cell.normalIcon = icons[key]
-                let selectedKey = key + "|selected"
-                if icons[selectedKey] == nil {
-                    var selectedIcon = WorkspaceStatusIcon(file: value.file)
-                    selectedIcon.selected = true
-                    let renderer = ImageRenderer(content: selectedIcon.frame(width: 24, height: 23).environment(\.colorScheme, dark ? .dark : .light))
-                    renderer.scale = scale; icons[selectedKey] = renderer.nsImage
-                }
-                cell.selectedIcon = icons[selectedKey]
-            case "directory": cell.label.stringValue = value.directory.isEmpty ? "—" : value.directory; cell.foregroundColor = .secondaryLabelColor
+                cell.icon.image = icons[key]
+            case "directory": cell.label.stringValue = value.directory.isEmpty ? "—" : value.directory; cell.label.textColor = .secondaryLabelColor
             case "status":
                 if let file = value.file {
                     let status = WorkspaceFileStatus(file)
                     cell.label.stringValue = status.keys.map { L10n.text($0, table: "Files") }.joined(separator: " · ")
-                    cell.foregroundColor = color(status.kind)
+                    cell.label.textColor = color(status.kind)
                     cell.label.font = .systemFont(ofSize: 10, weight: .medium)
-                    cell.badgeColor = cell.foregroundColor
+                    cell.badgeColor = cell.label.textColor
                 } else {
                     cell.label.stringValue = L10n.text("Ignored · read-only", table: "CompactWorkspace")
-                    cell.foregroundColor = .secondaryLabelColor
+                    cell.label.textColor = .secondaryLabelColor
                 }
             default:
                 let code = id.rawValue == "index" ? value.indexKey : value.worktreeKey
                 let key = statusKey(code)
                 cell.label.stringValue = key.map { L10n.text($0, table: "Files") } ?? code
-                cell.foregroundColor = color(key ?? "none")
-                if code != " " { cell.label.font = .systemFont(ofSize: 10, weight: .medium); cell.badgeColor = cell.foregroundColor }
+                cell.label.textColor = color(key ?? "none")
+                if code != " " { cell.label.font = .systemFont(ofSize: 10, weight: .medium); cell.badgeColor = cell.label.textColor }
             }
             return cell
         }

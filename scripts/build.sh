@@ -211,8 +211,9 @@ DMG_ROOT="$ICON_BUILD_DIR/dmg"
 mkdir -p "$DMG_ROOT"
 ditto "$APP" "$DMG_ROOT/AuvGit.app"
 ln -s /Applications "$DMG_ROOT/Applications"
-if diskutil image create from --help >/dev/null 2>&1; then
-  diskutil image create from --format UDZO --volumeName AuvGit "$DMG_ROOT" "$DMG"
+if diskutil image create from --help >/dev/null 2>&1 && \
+  diskutil image create from --format UDZO --volumeName AuvGit "$DMG_ROOT" "$DMG"; then
+  :
 else
   hdiutil create -volname AuvGit -srcfolder "$DMG_ROOT" -ov -format UDZO "$DMG"
 fi

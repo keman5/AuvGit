@@ -41,7 +41,7 @@ struct AuvGitApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: SettingsStore.didChangeNotification)) { _ in AuvGitPreferences.applyAppearance() }
         }
         .windowToolbarStyle(.unified)
-        .defaultSize(width: 1080, height: 820)
+        .defaultSize(width: 1392, height: 836)
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {

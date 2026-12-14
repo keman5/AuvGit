@@ -7,7 +7,7 @@ import GitCore
 /// Unshown windows only: changing selection must never activate the test app.
 @MainActor
 final class LogLayoutAndSelectionTests: XCTestCase {
-    func testComparisonDefaultsTo300PointsAndRestoresManualHeight() throws {
+    func testComparisonDefaultsTo360PointsAndRestoresManualHeight() throws {
         let suite = "LogLayoutTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -18,7 +18,7 @@ final class LogLayoutAndSelectionTests: XCTestCase {
             return view
         }
         let view = split()
-        XCTAssertEqual(view.subviews[1].frame.height, 300, accuracy: 0.01)
+        XCTAssertEqual(view.subviews[1].frame.height, 360, accuracy: 0.01)
         view.setPosition(400, ofDividerAt: 0)
         let adjusted = view.subviews[1].frame.height
         XCTAssertEqual(defaults.double(forKey: LogComparisonSplitView.heightKey), adjusted, accuracy: 0.01)

@@ -105,7 +105,7 @@ struct DiffTextSurface: NSViewRepresentable {
             coordinator.scrolls[1].isHidden = !sideBySide
             for (index, scroll) in coordinator.scrolls.enumerated() {
                 let view = scroll.documentView as! NSTextView
-                view.backgroundColor = .textBackgroundColor
+                view.backgroundColor = AuvGitStyle.canvasColor
                 view.layoutManager?.showsInvisibleCharacters = showWhitespace
                 let selection = view.selectedRange()
                 let position = scroll.contentView.bounds.origin
@@ -173,7 +173,7 @@ struct DiffTextSurface: NSViewRepresentable {
         paragraph.defaultTabInterval = (" " as NSString).size(withAttributes: [.font: font]).width * CGFloat(min(16, max(1, tabWidth)))
         func append(_ line: DiffLine?, to output: NSMutableAttributedString, number: Int?, prefix: String = "") {
             let kind = line?.kind ?? .context
-            let background: NSColor = kind == .addition ? DiffVisualStyle.lineBackground(EditorPreferences.color(additionColor, fallback: .systemGreen), dark: dark) : kind == .deletion ? DiffVisualStyle.lineBackground(EditorPreferences.color(deletionColor, fallback: .systemRed), dark: dark) : kind == .hunk ? NSColor.systemBlue.withAlphaComponent(0.12) : .textBackgroundColor
+            let background: NSColor = kind == .addition ? DiffVisualStyle.lineBackground(EditorPreferences.color(additionColor, fallback: .systemGreen), dark: dark) : kind == .deletion ? DiffVisualStyle.lineBackground(EditorPreferences.color(deletionColor, fallback: .systemRed), dark: dark) : kind == .hunk ? NSColor.systemBlue.withAlphaComponent(0.12) : AuvGitStyle.canvasColor
             let gutter = lineNumbers ? ((number.map { String(format: "%6d", $0) } ?? "      ") + "  ") : ""
             let marker = sideBySide ? (kind == .addition ? "+ " : kind == .deletion ? "− " : "  ") : ""
             let rowOffset = output.length

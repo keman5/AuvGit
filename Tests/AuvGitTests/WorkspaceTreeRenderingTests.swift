@@ -62,7 +62,7 @@ final class WorkspaceTreeRenderingTests: XCTestCase {
         XCTAssertEqual(model.selection, ["src"])
     }
 
-    func testSelectedTreeCellStartsWithReversedTextAndIcon() throws {
+    func testSelectedTreeCellRetainsItsTextAndIcon() throws {
         let file = GitFile(path: "src/file.swift", indexStatus: " ", worktreeStatus: "M")
         let model = Model()
         model.nodes = [WorkspaceFileNode(path: "src", isDirectory: true, children: [WorkspaceFileNode(path: file.path, isDirectory: false, children: [])])]
@@ -81,8 +81,12 @@ final class WorkspaceTreeRenderingTests: XCTestCase {
 
         let index = try XCTUnwrap(parent.rows.firstIndex { $0.path == file.path })
         let cell = try XCTUnwrap(coordinator.tableView(table, viewFor: nil, row: index) as? WorkspaceTreeTable.Cell)
-        XCTAssertEqual(cell.label.textColor, .white)
-        XCTAssertTrue(cell.icon.image === cell.selectedIcon)
+        let icon = try XCTUnwrap(cell.icon.image)
+        let textColor = cell.label.textColor
+        cell.backgroundStyle = .emphasized
+        XCTAssertEqual(cell.backgroundStyle, .normal)
+        XCTAssertEqual(cell.label.textColor, textColor)
+        XCTAssertTrue(cell.icon.image === icon)
     }
 
     private func tree(_ prefix: String) -> [WorkspaceFileNode] {

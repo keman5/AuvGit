@@ -29,9 +29,10 @@ struct WorkspaceFooterSplit<History: View, Commit: View>: NSViewRepresentable {
 }
 
 @MainActor
-final class HistoryCommitSplitView: NSSplitView, NSSplitViewDelegate {
+final class HistoryCommitSplitView: AuvGitTransparentSplitView, NSSplitViewDelegate {
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     private var initialized = false
+    override var dividerThickness: CGFloat { AuvGitStyle.panelSpacing }
     override init(frame: NSRect) {
         super.init(frame: frame)
         isVertical = true; dividerStyle = .thin; delegate = layoutDelegate

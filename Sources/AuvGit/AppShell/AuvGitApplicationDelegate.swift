@@ -18,7 +18,9 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
     }
     // The borderless shell hides the bootstrap SwiftUI window. App lifecycle
     // and periodic work must not depend on that scene's subscriptions staying live.
-    func startRepositoryPolling(interval: TimeInterval = 30) {
+    // Store deadlines are in seconds. A 30-second tick rounds up settings
+    // like 45 seconds and can skip even the default due to timer drift.
+    func startRepositoryPolling(interval: TimeInterval = 1) {
         refreshTimer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in

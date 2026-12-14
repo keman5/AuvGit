@@ -10,7 +10,16 @@ enum AuvGitPreferences {
     static var doubleClick: String { SettingsStore.shared.value(for: SettingsKeys.preferencesDoubleClick) }
     static var historyPageSize: Int { min(1000, max(25, SettingsStore.shared.value(for: SettingsKeys.preferencesHistoryPageSize))) }
     static var backgroundRefresh: Bool { SettingsStore.shared.value(for: SettingsKeys.preferencesBackgroundRefresh) }
-    static var pollInterval: Double { min(300, max(30, SettingsStore.shared.value(for: SettingsKeys.preferencesPollInterval))) }
+    static let pollIntervalRange = 30...300
+    static var pollInterval: Double {
+        let value = SettingsStore.shared.value(for: SettingsKeys.preferencesPollInterval)
+        return Double(pollIntervalSeconds(value))
+    }
+    static func pollIntervalSeconds(_ value: Double) -> Int {
+        let range = pollIntervalRange
+        guard value.isFinite else { return Int(SettingsKeys.preferencesPollInterval.defaultValue) }
+        return Int(min(Double(range.upperBound), max(Double(range.lowerBound), value)).rounded())
+    }
     static func matches(_ path: String, query: String, caseMode: String? = nil) -> Bool {
         let mode = caseMode ?? SettingsStore.shared.value(for: SettingsKeys.preferencesFilterCase)
         let exact = mode == "exact" || (mode == "smart" && query != query.lowercased())
@@ -112,7 +121,7 @@ struct PreferencesWindow: View {
                     Text(selected == "Keyboard Shortcuts" ? shortcutText("Shortcuts apply to the current view; the same key can serve different views.") + "\n" + shortcutText("Letter shortcuts require Command or Control. Native text editing remains available in text fields.") : designText(selected == "Editor" ? "Configure code and difference display" : "Customize your AuvGit workspace"))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 24).padding(.vertical, 12).auvGitChrome()
+                    .padding(.horizontal, 24).padding(.vertical, 12)
                 Divider()
                 if filtered.isEmpty {
                     VStack(spacing: 12) {
@@ -121,10 +130,10 @@ struct PreferencesWindow: View {
                         Button(prefsText("Clear search")) { query = "" }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    page.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    page.scrollContentBackground(.hidden).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-        }.background(AuvGitStyle.canvas).buttonBorderShape(.roundedRectangle(radius: 6)).frame(minWidth: 760, idealWidth: 1040, minHeight: 620, idealHeight: 780)
+            }.background(AuvGitStyle.canvas)
+        }.buttonBorderShape(.roundedRectangle(radius: 6)).frame(minWidth: 760, idealWidth: 1040, minHeight: 620, idealHeight: 780)
             .onChange(of: query) { _, _ in if !filtered.contains(selected), let first = filtered.first { selected = first } }
             .onChange(of: theme) { _, _ in AuvGitPreferences.applyAppearance() }
             .onExitCommand { if clearAction != nil { clearAction = nil } else { dismiss() } }
@@ -139,7 +148,7 @@ struct PreferencesWindow: View {
         case "External Tools": ExternalToolsPreferencesView()
         case "Commands and Git": GitPreferencesView()
         case "Network and Authentication": NetworkPreferencesView()
-        case "Keyboard Shortcuts": ExtensionsSettings(page: .shortcuts, store: store)
+        case "Keyboard Shortcuts": ShortcutPreferencesView()
         case "Git Flow and Hosting": ExtensionsSettings(page: .workflow, store: store)
         case "Updates": ExtensionsSettings(page: .updates, store: store)
         default:
@@ -174,9 +183,12 @@ struct PreferencesWindow: View {
                 default:
                     Section(prefsText("Background refresh")) {
                         Toggle(prefsText("Refresh on filesystem changes and in background"), isOn: $background)
-                        Stepper(prefsText("Polling interval (seconds)") + ": \(Int(max(30, interval)))", value: $interval, in: 30...300, step: 15).disabled(!background)
+                        PollIntervalField(interval: $interval).disabled(!background)
                         Text(prefsText("Filesystem notifications are debounced. Manual refresh remains available.")).font(.caption).foregroundStyle(.secondary)
-                        Button(prefsText("Restore refresh defaults")) { background = true; interval = 30 }
+                        Button(prefsText("Restore refresh defaults")) {
+                            background = true
+                            interval = SettingsKeys.preferencesPollInterval.defaultValue
+                        }
                     }
                 }
             }.formStyle(.grouped).controlSize(.small)
@@ -184,6 +196,47 @@ struct PreferencesWindow: View {
     }
     private func choices(_ title: String, _ value: Binding<String>, _ options: [(String, String)]) -> some View {
         Picker(prefsText(title), selection: value) { ForEach(options, id: \.0) { Text(prefsText($0.1)).tag($0.0) } }
+    }
+}
+
+private struct PollIntervalField: View {
+    @Binding var interval: Double
+    @State private var draft = ""
+    @FocusState private var editing: Bool
+    private let range = AuvGitPreferences.pollIntervalRange
+
+    var body: some View {
+        let title = prefsText("Polling interval (seconds)")
+        let seconds = AuvGitPreferences.pollIntervalSeconds(interval)
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField(title, text: $draft)
+                    .labelsHidden().textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing).monospacedDigit()
+                    .frame(width: 64)
+                    .focused($editing)
+                    .onSubmit { commit() }
+                Stepper(title, value: Binding(get: { seconds }, set: { set($0) }), in: range)
+                    .labelsHidden().accessibilityValue(String(seconds))
+            }
+            .help("\(range.lowerBound)–\(range.upperBound)")
+        }
+        .onAppear { draft = String(seconds) }
+        .onChange(of: interval) { _, _ in if !editing { draft = String(seconds) } }
+        .onChange(of: editing) { _, editing in if !editing { commit() } }
+        .onDisappear { if editing { commit() } }
+    }
+
+    private func commit() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        set(Int(normalized) ?? AuvGitPreferences.pollIntervalSeconds(interval))
+    }
+
+    private func set(_ seconds: Int) {
+        let value = min(range.upperBound, max(range.lowerBound, seconds))
+        draft = String(value)
+        if interval != Double(value) { interval = Double(value) }
     }
 }
 

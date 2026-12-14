@@ -43,7 +43,6 @@ struct TitlebarToolbarSupport: NSViewRepresentable {
                 if window.toolbar?.isVisible == true { window.toolbar?.isVisible = false }
                 if let shellWindowTitle, window.title != shellWindowTitle {
                     window.title = shellWindowTitle
-                    (window.contentView as? EightPointFrameView)?.updateTitle()
                 }
                 return
             }

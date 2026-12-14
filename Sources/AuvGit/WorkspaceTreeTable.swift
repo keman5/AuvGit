@@ -84,12 +84,9 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             }
         }
     }
-    final class Cell: NSTableCellView {
+    final class Cell: WorkspaceFileTableCell {
         let disclosure = NSButton()
         let icon = NSImageView()
-        var nativeSelection: Bool? { didSet { applyForeground() } }
-        var normalIcon: NSImage? { didSet { applyForeground() } }
-        var selectedIcon: NSImage? { didSet { applyForeground() } }
         let label = NSTextField(labelWithString: "")
         var depth = 0
         override init(frame: NSRect) {
@@ -100,6 +97,8 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             label.maximumNumberOfLines = 1
             label.allowsExpansionToolTips = false
             icon.setAccessibilityElement(false)
+            icon.contentTintColor = .secondaryLabelColor
+            disclosure.contentTintColor = .secondaryLabelColor
             addSubview(disclosure); addSubview(icon); addSubview(label)
             textField = label
         }
@@ -111,16 +110,6 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             icon.frame = NSRect(x: left + 19, y: (bounds.height - 16) / 2, width: 16, height: 16)
             let textHeight = ceil(label.cell?.cellSize.height ?? label.intrinsicContentSize.height)
             label.frame = NSRect(x: left + 40, y: (bounds.height - textHeight) / 2, width: max(0, bounds.width - left - 43), height: textHeight)
-        }
-        override var backgroundStyle: NSView.BackgroundStyle {
-            didSet { applyForeground() }
-        }
-        private func applyForeground() {
-            let selected = nativeSelection ?? (backgroundStyle == .emphasized)
-            label.textColor = selected ? .white : .labelColor
-            icon.image = selected ? selectedIcon ?? normalIcon : normalIcon
-            icon.contentTintColor = selected ? .white : .secondaryLabelColor
-            disclosure.contentTintColor = selected ? .white : .secondaryLabelColor
         }
     }
     @MainActor final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
@@ -167,7 +156,11 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             if generation == expected, enabled, parent.selection.wrappedValue != selected { parent.selection.wrappedValue = selected }
             update(parent)
         }
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { NativeSelectionRowView() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = NativeSelectionRowView()
+            view.usesSoftSelection = true
+            return view
+        }
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func fileToolTip(row: Int) -> String? {
             guard enabled, rows.indices.contains(row) else { return nil }
@@ -178,9 +171,7 @@ struct WorkspaceTreeTable: NSViewRepresentable {
             let id = NSUserInterfaceItemIdentifier("treeCell")
             let cell = tableView.makeView(withIdentifier: id, owner: nil) as? Cell ?? Cell(frame: .zero)
             cell.identifier = id
-            cell.nativeSelection = tableView.isRowSelected(row)
             let value = rows[row]
-            cell.selectedIcon = nil
             cell.depth = value.depth; cell.needsLayout = true
             cell.label.stringValue = value.name
             cell.disclosure.isHidden = !value.isDirectory
@@ -191,7 +182,7 @@ struct WorkspaceTreeTable: NSViewRepresentable {
                 cell.disclosure.setAccessibilityLabel(value.name)
                 cell.disclosure.setAccessibilityValue(L10n.text(parent.expanded.contains(value.path) ? "Expanded" : "Collapsed", table: "SidebarRefinement"))
             }
-            if value.isDirectory { cell.normalIcon = NSImage(systemSymbolName: "folder", accessibilityDescription: nil) }
+            if value.isDirectory { cell.icon.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil) }
             else if let file = filesByPath[value.path] {
                 let dark = tableView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 let scale = tableView.window?.backingScaleFactor ?? 2
@@ -200,16 +191,8 @@ struct WorkspaceTreeTable: NSViewRepresentable {
                     let renderer = ImageRenderer(content: WorkspaceStatusIcon(file: file).frame(width: 24, height: 23).environment(\.colorScheme, dark ? .dark : .light))
                     renderer.scale = scale; icons[key] = renderer.nsImage
                 }
-                cell.normalIcon = icons[key]
-                let selectedKey = key + "|selected"
-                if icons[selectedKey] == nil {
-                    var selectedIcon = WorkspaceStatusIcon(file: file)
-                    selectedIcon.selected = true
-                    let renderer = ImageRenderer(content: selectedIcon.frame(width: 24, height: 23).environment(\.colorScheme, dark ? .dark : .light))
-                    renderer.scale = scale; icons[selectedKey] = renderer.nsImage
-                }
-                cell.selectedIcon = icons[selectedKey]
-            } else { cell.normalIcon = NSImage(systemSymbolName: "doc", accessibilityDescription: nil) }
+                cell.icon.image = icons[key]
+            } else { cell.icon.image = NSImage(systemSymbolName: "doc", accessibilityDescription: nil) }
             return cell
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
@@ -268,4 +251,3 @@ struct WorkspaceTreeTable: NSViewRepresentable {
 }
 
 // The cell is main-actor isolated (AppKit); the styling protocol is not.
-extension WorkspaceTreeTable.Cell: @MainActor NativeSelectionCellStyling {}

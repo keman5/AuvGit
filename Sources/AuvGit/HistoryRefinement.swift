@@ -6,6 +6,7 @@ func historyRefinementText(_ key: String) -> String { L10n.text(key, table: "His
 
 struct HistoryDisplayMenu: View {
     var showMergedCommits: Binding<Bool>? = nil
+    @State private var showsLegend = false
     @SettingsValue(SettingsKeys.historyShowAuthorAvatars) private var avatars
     @SettingsValue(SettingsKeys.historyShowAuthorNames) private var names
     @SettingsValue(SettingsKeys.historyShowRemoteLabels) private var remoteLabels
@@ -31,14 +32,15 @@ struct HistoryDisplayMenu: View {
             Toggle(historyRefinementText("Show remote branch labels"), isOn: $remoteLabels)
             Toggle(historyRefinementText("Show tag labels"), isOn: $tagLabels)
             Divider()
-            Menu(graphFeatureText("Graph legend")) {
-                ForEach(["legend.current", "legend.remote", "legend.unpushed", "legend.merge", "legend.virtual", "legend.signature", "legend.upstream", "legend.projected", "legend.collapse", "legend.drag"], id: \.self) { key in Text(graphFeatureText(key)) }
+            Button { showsLegend = true } label: {
+                Label(graphFeatureText("Graph legend"), systemImage: "info.circle")
             }
         } label: {
             Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle())
         }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
             .buttonStyle(ToolbarRowButtonStyle())
             .help(historyRefinementText("History display options")).accessibilityLabel(historyRefinementText("History display options"))
+            .auvGitPopover(isPresented: $showsLegend, arrowEdge: .bottom) { HistoryGraphLegend() }
     }
 }
 

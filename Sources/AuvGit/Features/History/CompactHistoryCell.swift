@@ -66,15 +66,15 @@ final class CompactHistoryCell: NSView {
         let row = parent.graph.rows[graphIndex]
         let selected = (superview as? NSTableRowView)?.isSelected ?? (parent.selection == commit.hash)
         drawnSelection = selected
-        let primary: NSColor = selected ? .white : .labelColor
-        let secondary: NSColor = selected ? .white : .secondaryLabelColor
+        let primary = NSColor.labelColor
+        let secondary = NSColor.secondaryLabelColor
         let widths = HistoryColumnLayout.graphMessageWidths(activeLaneCount: row.laneCount, maximumLaneCount: parent.graph.laneCount, maximumGraphWidth: parent.graphWidth, baseMessageWidth: parent.compact ? 220 : parent.messageWidth)
         NSGraphicsContext.saveGraphicsState()
         NSRect(x: HistoryColumnLayout.leadingInset, y: 0, width: widths.graph, height: bounds.height).clip()
-        HistoryGraphPainter.draw(row: row, styles: parent.styles, rowIndex: graphIndex, height: bounds.height, selected: selected, inset: HistoryColumnLayout.leadingInset)
+        HistoryGraphPainter.draw(row: row, styles: parent.styles, rowIndex: graphIndex, height: bounds.height, selected: false, inset: HistoryColumnLayout.leadingInset)
         NSGraphicsContext.restoreGraphicsState()
         if !parent.virtualRows.isEmpty, let headIndex = parent.commits.firstIndex(where: { parent.styles.isCurrentCommit($0.hash) }), graphIndex <= headIndex {
-            drawVirtualConnection(parent: parent, selected: selected, endAtNode: graphIndex == headIndex)
+            drawVirtualConnection(parent: parent, endAtNode: graphIndex == headIndex)
         }
         var x = HistoryColumnLayout.leadingInset + widths.graph + 4
         let messageEnd = x + widths.message
@@ -86,7 +86,7 @@ final class CompactHistoryCell: NSView {
             let rect = NSRect(x: x, y: (bounds.height - 16) / 2, width: width, height: 16)
             let tint = NSColor(badgeLayout.color.color)
             let badge = NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4)
-            (selected ? NSColor.white.withAlphaComponent(0.92) : tint.withAlphaComponent(0.13)).setFill(); badge.fill()
+            tint.withAlphaComponent(0.13).setFill(); badge.fill()
             tint.withAlphaComponent(0.4).setStroke(); badge.lineWidth = 0.5; badge.stroke()
             drawText(badgeLayout.label, x: x + 5, width: badgeLayout.labelWidth, font: font, color: tint)
             drawText(badgeLayout.state, x: x + 5 + badgeLayout.labelWidth, width: badgeLayout.stateWidth, font: font, color: tint)
@@ -95,7 +95,7 @@ final class CompactHistoryCell: NSView {
         let collapsed = parent.mergeCount(commit)
         let fold = commit.parents.count > 1 ? (collapsed.map { "▸\($0) " } ?? "▾ ") : ""
         let signature = commit.signatureStatus == "N" || commit.signatureStatus.isEmpty ? "" : commit.signatureStatus == "signed" ? "◇ " : (commit.signatureStatus == "G" || commit.signatureStatus == "U" ? "✓ " : "⚠ ")
-        drawText(fold + signature + commit.subject, x: x, width: max(0, messageEnd - x), font: .systemFont(ofSize: 12), color: primary)
+        drawText(fold + signature + commit.subject, x: x, width: max(0, messageEnd - x), font: .systemFont(ofSize: 12, weight: selected ? .semibold : .regular), color: primary)
         NSGraphicsContext.restoreGraphicsState()
         x = messageEnd + 4
         let hasText = parent.showNames || parent.showEmails
@@ -131,7 +131,7 @@ final class CompactHistoryCell: NSView {
     private func drawVirtual(_ virtual: HistoryVirtualRow, parent: NativeCompactHistoryTable) {
         let selected = (superview as? NSTableRowView)?.isSelected ?? (parent.selection == virtual.id)
         drawnSelection = selected
-        let color: NSColor = selected ? .white : .labelColor
+        let color = NSColor.labelColor
         let headLane = parent.commits.firstIndex(where: { parent.styles.isCurrentCommit($0.hash) }).map { parent.graph.rows[$0].nodeLane } ?? 0
         let nodeX = HistoryColumnLayout.leadingInset + HistoryColumnLayout.laneSpacing / 2 + CGFloat(headLane) * HistoryColumnLayout.laneSpacing
         let line = NSBezierPath(); line.move(to: NSPoint(x: nodeX, y: index == 0 ? bounds.midY : 0)); line.line(to: NSPoint(x: nodeX, y: bounds.maxY)); line.lineWidth = 1.5
@@ -141,12 +141,12 @@ final class CompactHistoryCell: NSView {
         let title = graphFeatureText(virtual == .workingTree ? "Working Tree" : "Index")
         drawText(title, x: HistoryColumnLayout.leadingInset + parent.graphWidth + 4, width: max(0, bounds.width - parent.graphWidth - 12), font: .systemFont(ofSize: 12, weight: .medium), color: color)
     }
-    private func drawVirtualConnection(parent: NativeCompactHistoryTable, selected: Bool, endAtNode: Bool) {
+    private func drawVirtualConnection(parent: NativeCompactHistoryTable, endAtNode: Bool) {
         guard let headIndex = parent.commits.firstIndex(where: { parent.styles.isCurrentCommit($0.hash) }) else { return }
         let x = HistoryColumnLayout.leadingInset + HistoryColumnLayout.laneSpacing / 2 + CGFloat(parent.graph.rows[headIndex].nodeLane) * HistoryColumnLayout.laneSpacing
         let path = NSBezierPath(); path.move(to: NSPoint(x: x, y: 0)); path.line(to: NSPoint(x: x, y: endAtNode ? bounds.midY - 5 : bounds.maxY))
         path.lineWidth = 1; path.setLineDash([2, 3], count: 2, phase: CGFloat(index) * bounds.height)
-        (selected ? NSColor.white : NSColor.secondaryLabelColor).setStroke(); path.stroke()
+        NSColor.secondaryLabelColor.setStroke(); path.stroke()
     }
     private func drawText(_ value: String, x: CGFloat, width: CGFloat, font: NSFont, color: NSColor) {
         guard width > 0, !value.isEmpty else { return }
@@ -161,6 +161,11 @@ final class CompactHistoryCell: NSView {
 }
 
 final class CompactHistoryRowView: NativeSelectionRowView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        usesSoftSelection = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isSelected: Bool {
         didSet {
             guard oldValue != isSelected else { return }
@@ -176,9 +181,5 @@ final class CompactHistoryRowView: NativeSelectionRowView {
             layer?.displayIfNeeded()
             for subview in subviews { subview.layer?.displayIfNeeded() }
         }
-    }
-    override func drawSelection(in dirtyRect: NSRect) {
-        NSColor(AuvGitStyle.blue).setFill()
-        bounds.fill()
     }
 }

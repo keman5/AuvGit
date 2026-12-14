@@ -186,7 +186,8 @@ final class NativeFocusAppearance: ObservableObject {
                 Self.originalRings.setObject(NSNumber(value: original.rawValue), forKey: view)
                 rings[id] = Ring(view: view, original: original)
             }
-            let desired = isVisible ? rings[id]!.original : .none
+            let customButton = (view as? KeyViewProxy.Button).map { !$0.isCheckbox } ?? false
+            let desired = isVisible && !customButton ? rings[id]!.original : .none
             if view.focusRingType != desired {
                 view.focusRingType = desired
                 view.needsDisplay = true
@@ -212,7 +213,7 @@ final class NativeFocusAppearance: ObservableObject {
         if isVisible != visible {
             isVisible = visible
             func redraw(_ view: NSView) {
-                if view is ShortcutRecorder.RecorderView { view.needsDisplay = true }
+                if view is ShortcutRecorder.RecorderView || view is KeyViewProxy.Button { view.needsDisplay = true }
                 view.subviews.forEach(redraw)
             }
             if let content = window?.contentView { redraw(content) }

@@ -3,7 +3,7 @@ import AppKit
 import GitCore
 import AuvGitLocalization
 
-final class ComparisonSplitView: NSSplitView {
+final class ComparisonSplitView: AuvGitTransparentSplitView {
     var onAttach: (() -> Void)?
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { onAttach?() } }
     private var distributeEqually = true

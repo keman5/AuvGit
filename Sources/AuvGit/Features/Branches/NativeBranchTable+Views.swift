@@ -37,6 +37,7 @@ extension NativeBranchTable {
         let check = NSImageView()
         let tracking = NSImageView()
         var group = false
+        var current = false
         var compactIcon = false
         var depth = 0
         var nativeSelection: Bool? { didSet { applyForeground() } }
@@ -72,6 +73,7 @@ extension NativeBranchTable {
         }
         func configure(_ row: Row, coordinator: Coordinator) {
             depth = row.depth
+            current = row.current
             compactIcon = row.symbol == "network"
             group = row.isGroup; disclosure.isHidden = !group; icon.isHidden = false; label.isHidden = false
             label.stringValue = row.title
@@ -111,7 +113,7 @@ extension NativeBranchTable {
         }
         private func applyForeground() {
             let selected = nativeSelection ?? (backgroundStyle == .emphasized)
-            label.textColor = selected ? .white : group ? .secondaryLabelColor : .labelColor
+            label.textColor = selected || current ? NSColor(AuvGitStyle.selectionInk) : group ? .secondaryLabelColor : .labelColor
             icon.contentTintColor = label.textColor
             tracking.contentTintColor = selected ? label.textColor : .secondaryLabelColor
             check.contentTintColor = selected ? label.textColor : .controlAccentColor
@@ -121,7 +123,10 @@ extension NativeBranchTable {
     final class RowView: NativeSelectionRowView {
         var current = false
         override func drawBackground(in dirtyRect: NSRect) {
-            if current { NSColor(AuvGitStyle.blue).withAlphaComponent(0.12).setFill(); NSBezierPath(rect: bounds).fill() }
+            if current && !isSelected {
+                AuvGitStyle.selectionFill.setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 7, yRadius: 7).fill()
+            }
         }
     }
 }

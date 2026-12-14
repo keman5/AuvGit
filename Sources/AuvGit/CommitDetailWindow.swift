@@ -68,7 +68,7 @@ private struct CommitDetailView: View {
                 if !messageBody.isEmpty { CommitMessageBody(text: messageBody) }
             }.controlSize(.small).padding(12).auvGitChrome()
             Divider()
-            HSplitView {
+            AuvGitSplit(surface: AuvGitStyle.canvas) {
                 VStack(alignment: .leading, spacing: 0) {
                     AuvGitPaneHeader(title: historyActionText("files"), systemImage: "doc.on.doc", count: files.count)
                     if loadingFiles { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
@@ -84,6 +84,7 @@ private struct CommitDetailView: View {
                         }.listStyle(.plain).scrollContentBackground(.hidden)
                     }
                 }.frame(minWidth: 180, idealWidth: 210, maxWidth: 260)
+            } second: {
                 VStack(spacing: 0) {
                     if let diffError { Text(diffError).foregroundStyle(.red).textSelection(.enabled).padding() }
                     DiffPane(text: diff, title: selection ?? historyActionText("show"), isLoading: loadingDiff)

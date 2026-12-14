@@ -29,15 +29,16 @@ struct LogComparisonSplit<Overview: View, Comparison: View>: NSViewRepresentable
 }
 
 @MainActor
-final class LogComparisonSplitView: NSSplitView, NSSplitViewDelegate {
+final class LogComparisonSplitView: AuvGitTransparentSplitView, NSSplitViewDelegate {
     static let heightKey = SettingsKeys.logComparisonHeight.name
-    static let defaultHeight: CGFloat = 300
+    static let defaultHeight: CGFloat = SettingsKeys.logComparisonHeight.defaultValue
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     private let settings: SettingsStore
     private var preferredHeight: CGFloat
     private var distributing = false
     private var trackingDivider = false
     override var isFlipped: Bool { true }
+    override var dividerThickness: CGFloat { AuvGitStyle.panelSpacing }
 
     init(defaults: UserDefaults = .standard) {
         self.settings = SettingsStore(defaults: defaults)

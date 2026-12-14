@@ -44,7 +44,9 @@ struct WorkspaceNativeFilesTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
         table.usesAutomaticRowHeights = false
-        table.rowHeight = 22
+        table.rowHeight = 28
+        table.backgroundColor = AuvGitStyle.canvasColor
+        scroll.drawsBackground = false
         table.usesAlternatingRowBackgroundColors = false
         table.intercellSpacing = NSSize(width: 3, height: 0)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle

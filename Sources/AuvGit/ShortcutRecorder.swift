@@ -37,22 +37,32 @@ struct ShortcutRecorder: NSViewRepresentable {
         var isRecording: Bool { recording }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            keyMonitor.remove()
-            guard window != nil else { return }
-            keyMonitor.set(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, self.recording, self.window?.firstResponder === self, event.window === self.window else { return event }
-                self.keyDown(with: event)
-                return nil
-            })
+            if window == nil { stopRecording() }
         }
         override var acceptsFirstResponder: Bool { true }
         override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(true); setAccessibilityRole(.textField) }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
         override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
-        override func resignFirstResponder() -> Bool { recording = false; needsDisplay = true; return true }
+        override func resignFirstResponder() -> Bool { stopRecording(); return true }
         override func accessibilityPerformPress() -> Bool {
             guard window?.makeFirstResponder(self) == true else { return false }
-            recording = true; needsDisplay = true; return true
+            if !recording {
+                recording = true
+                keyMonitor.set(NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard let self, self.recording, self.window?.firstResponder === self,
+                          event.window === self.window else { return event }
+                    self.keyDown(with: event)
+                    return nil
+                })
+                needsDisplay = true
+            }
+            return true
+        }
+        private func stopRecording() {
+            guard recording else { return }
+            recording = false
+            keyMonitor.remove()
+            needsDisplay = true
         }
         override func mouseDown(with event: NSEvent) { _ = accessibilityPerformPress() }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {

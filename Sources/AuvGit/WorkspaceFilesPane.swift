@@ -176,7 +176,7 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
         let controls = fileControls
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { fileHeading; Divider().frame(height: 14); statuses; Spacer(minLength: 4); controls }
+                HStack(spacing: 8) { fileHeading; statuses; Spacer(minLength: 4); controls }
                 VStack(spacing: 4) { HStack { fileHeading; Spacer(); controls }; HStack { statuses; Spacer() } }
             }.controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6)).padding(.horizontal, 12).padding(.vertical, 5).auvGitSectionChrome()
             if treeMode && statusFailure == nil { treeContent(treeVisiblePaths).disabled(preparing).background { if let fileFocus { WorkspaceFileFocusRegion(focus: fileFocus).allowsHitTesting(false).accessibilityHidden(true) } } }
@@ -227,26 +227,48 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
         }
     }
     private func statusControls(counts: [WorkspaceStatusFilter: Int]) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 5) {
             if let ignoredError { FloatingNotice(message: ignoredError, guidance: noticeText("Ignored files could not be loaded. Toggle Show ignored files off and on to retry. Check the repository status below; this command only reads files and does not stage ignored files."), command: "git status --short --ignored") }
-            ForEach(WorkspaceStatusFilter.allCases.filter { $0 != .renamed }, id: \.self) { item in
-                let count = counts[item, default: 0]
-                Button { category = item } label: {
-                    WorkspaceStatusIcon(filter: item).scaleEffect(0.74).frame(width: 24, height: 23).contentShape(Rectangle()).opacity(category == item ? 1 : 0.58)
-                }.buttonStyle(.plain).help(categoryTitle(item) + " · " + String(count))
-                    .accessibilityLabel(categoryTitle(item)).accessibilityValue(String(count))
-                    .accessibilityAddTraits(category == item ? .isSelected : [])
+            HStack(spacing: 2) {
+                ForEach([WorkspaceStatusFilter.all, .modified, .staged, .untracked], id: \.self) { item in
+                    filterPill(item, count: counts[item, default: 0])
+                }
+                Menu {
+                    ForEach([WorkspaceStatusFilter.added, .deleted, .renamed, .conflict], id: \.self) { item in
+                        Button { showIgnored = false; category = item } label: {
+                            let title = categoryTitle(item) + " · " + String(counts[item, default: 0])
+                            if category == item && !showIgnored { Label(title, systemImage: "checkmark") }
+                            else { Text(title) }
+                        }
+                    }
+                    Divider()
+                    Toggle(compactText("Show hidden files"), isOn: $showHidden)
+                    Button {
+                        showIgnored.toggle(); category = .all; treeMode = false
+                    } label: {
+                        if showIgnored { Label(compactText("Show ignored files (read-only)"), systemImage: "checkmark") }
+                        else { Text(compactText("Show ignored files (read-only)")) }
+                    }.disabled(repository == nil)
+                } label: {
+                    if loadingIgnored { ProgressView().controlSize(.mini).frame(width: 24, height: 22) }
+                    else { Image(systemName: "ellipsis").frame(width: 24, height: 22) }
+                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(text("allActions"))
             }
-            Divider().frame(height: 17)
-            Button { showHidden.toggle() } label: {
-                Image(systemName: "eye").font(.system(size: 13)).frame(width: 24, height: 23).contentShape(Rectangle()).foregroundStyle(showHidden ? AuvGitStyle.blue : Color.secondary)
-            }.buttonStyle(.plain).help(compactText("Show hidden files")).accessibilityLabel(compactText("Show hidden files")).accessibilityValue(showHidden ? compactText("On") : compactText("Off"))
-            Button { showIgnored.toggle(); category = .all; treeMode = false } label: {
-                if loadingIgnored { ProgressView().controlSize(.mini).frame(width: 24, height: 23) }
-                else { WorkspaceStatusIcon(kind: .ignored).scaleEffect(0.74).frame(width: 24, height: 23).contentShape(Rectangle()).opacity(showIgnored ? 1 : 0.58) }
-            }.buttonStyle(.plain).disabled(repository == nil)
-                .help(compactText("Show ignored files (read-only)")).accessibilityLabel(compactText("Show ignored files (read-only)")).accessibilityValue(showIgnored ? compactText("On") : compactText("Off"))
+            .padding(2).background(AuvGitStyle.controlFill, in: RoundedRectangle(cornerRadius: 7))
         }
+    }
+    private func filterPill(_ item: WorkspaceStatusFilter, count: Int) -> some View {
+        let selected = category == item && !showIgnored
+        return Button { showIgnored = false; category = item } label: {
+            Text(categoryTitle(item) + " " + String(count)).font(.system(size: 11, weight: selected ? .semibold : .medium))
+                .monospacedDigit().foregroundStyle(selected ? Color.primary : .secondary)
+                .padding(.horizontal, 7).frame(height: 22)
+                .background(selected ? AuvGitStyle.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).fixedSize()
+            .accessibilityLabel(categoryTitle(item)).accessibilityValue(String(count))
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func categoryTitle(_ item: WorkspaceStatusFilter) -> String { compactText(item.rawValue) }
     private var fileControls: some View {
@@ -256,10 +278,13 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
                 HistorySearchField(text: $filter, placeholder: text("filter"), accessibilityLabel: text("filter"), rounded: false, focusRequest: filterFocusRequest)
                     .frame(height: 20)
             }.padding(.horizontal, 9).frame(height: 24).auvGitInputSurface().frame(width: 170)
-            Button {
-                if treeMode { treeMode = false }
-                else { showIgnored = false; treeMode = true }
-            } label: { Image(systemName: treeMode ? "folder" : "list.bullet") }
+            Picker(workflowText("Files view"), selection: Binding(get: { treeMode }, set: { tree in
+                if tree { showIgnored = false }
+                treeMode = tree
+            })) {
+                Image(systemName: "list.bullet").tag(false)
+                Image(systemName: "folder").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 .help(workflowText("Files view")).accessibilityLabel(workflowText("Files view"))
             Menu {
                 // Empty selection means all eligible rows; say so.

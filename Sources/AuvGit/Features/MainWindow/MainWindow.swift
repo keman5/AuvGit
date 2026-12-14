@@ -159,7 +159,7 @@ struct MainWindow: View {
                 namePrompt = nil; prompt.action(value)
             }.id(prompt.id)
         }
-        .auvGitSheet(isPresented: $showWorkspaceSearch) { WorkspaceSearchSheet(store: store) }
+        .auvGitSheet(isPresented: $showWorkspaceSearch, focusesOnPresentation: true) { WorkspaceSearchSheet(store: store) }
         .auvGitSheet(item: Binding(get: { handlesStoreEvents ? store.workspaceCommitRequest : nil }, set: { if handlesStoreEvents { store.workspaceCommitRequest = $0 } })) { request in
             WorkspaceCommitSheet(store: store, request: request)
         }

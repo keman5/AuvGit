@@ -167,8 +167,7 @@ struct HistoryPane: View {
                             HistoryDisplayMenu()
                         }
                         VStack(spacing: 8) { HStack { searchControl; HistoryDisplayMenu() }; if !compact { filterControls } }
-                    }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.vertical, 8).auvGitChrome()
-                    Divider()
+                    }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.vertical, 6).auvGitSectionChrome()
                 }
                 if compact {
                     historyRows
@@ -182,8 +181,7 @@ struct HistoryPane: View {
                                 if showDate { columnHeader(historyText("history.date"), column: .date, width: $dateWidth) }
                                 if showHash { columnHeader(historyText("history.hash"), column: .hash, width: $hashWidth) }
                                 if showOverlap { Text(graphFeatureText("Overlap")).frame(width: 65, alignment: .leading) }
-                            }.font(AuvGitStyle.captionMediumFont).foregroundStyle(.secondary).padding(.leading, HistoryColumnLayout.leadingInset).frame(height: 28).frame(maxWidth: .infinity, alignment: .leading).auvGitChrome()
-                            Divider()
+                            }.font(AuvGitStyle.captionMediumFont).foregroundStyle(.secondary).padding(.leading, HistoryColumnLayout.leadingInset).frame(height: 24).frame(maxWidth: .infinity, alignment: .leading)
                             historyRows
                         }.frame(width: max(geometry.size.width, contentWidth), alignment: .leading)
                     }

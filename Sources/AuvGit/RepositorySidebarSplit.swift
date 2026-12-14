@@ -106,10 +106,11 @@ final class RepositoryListHostingView: NSHostingView<AnyView> {
 }
 
 @MainActor
-final class RepositorySidebarSplitView: NSSplitView, NSSplitViewDelegate {
+final class RepositorySidebarSplitView: AuvGitTransparentSplitView, NSSplitViewDelegate {
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     private var initialized = false
     override var isFlipped: Bool { true }
+    override var dividerThickness: CGFloat { AuvGitStyle.panelSpacing }
     override init(frame: NSRect) {
         super.init(frame: frame)
         isVertical = false; dividerStyle = .thin; delegate = layoutDelegate
@@ -126,8 +127,9 @@ final class RepositorySidebarSplitView: NSSplitView, NSSplitViewDelegate {
         guard initialized, subviews.count == 2 else { super.resizeSubviews(withOldSize: oldSize); return }
         let available = max(0, bounds.height - dividerThickness)
         let branches = min(max(170, subviews[1].frame.height), max(0, available - 130))
-        subviews[0].frame = NSRect(x: 0, y: 0, width: bounds.width, height: available - branches)
-        subviews[1].frame = NSRect(x: 0, y: available - branches + dividerThickness, width: bounds.width, height: branches)
+        let repositories = available - branches
+        subviews[0].frame = NSRect(x: 0, y: 0, width: bounds.width, height: repositories)
+        subviews[1].frame = NSRect(x: 0, y: repositories + dividerThickness, width: bounds.width, height: branches)
     }
     func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 130 }
     func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { bounds.height - dividerThickness - 170 }

@@ -105,7 +105,7 @@ extension RepositoryStore {
     func pollForChanges() async {
         if persistsSession { refreshRecentRepositoryStates() }
         guard applicationActive else { return }
-        guard AuvGitPreferences.backgroundRefresh, Date().timeIntervalSince(lastPoll) >= max(30, AuvGitPreferences.pollInterval) else { return }
+        guard AuvGitPreferences.backgroundRefresh, Date().timeIntervalSince(lastPoll) >= AuvGitPreferences.pollInterval else { return }
         lastPoll = Date(); await refreshIfChanged()
     }
     func cancelAutomaticRefresh() {

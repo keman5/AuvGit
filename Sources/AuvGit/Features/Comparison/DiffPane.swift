@@ -24,6 +24,10 @@ struct DiffPane: View {
     var forceCompact = false
     var standaloneShortcuts = false
     var isActive = true
+    var scope: Binding<Bool>? = nil
+    var scopeDisabled = false
+    var openEditor: (() -> Void)? = nil
+    var editorDisabled = false
     var initialSearchOptions = ComparisonSearchOptions()
     var initialReplacement = ""
     var onChangeTargets: ((ComparisonChangeTargets) -> Void)? = nil
@@ -53,6 +57,7 @@ struct DiffPane: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     titleLabel.frame(minWidth: 120, alignment: .leading)
+                    scopeControl
                     Spacer(minLength: 0)
                     hunkControls(diff)
                     displayControls
@@ -64,6 +69,7 @@ struct DiffPane: View {
                         hunkControls(diff)
                     }
                     HStack(spacing: 8) {
+                        scopeControl
                         displayControls
                         Spacer(minLength: 0)
                     }
@@ -133,8 +139,20 @@ struct DiffPane: View {
         }.labelStyle(.iconOnly).controlSize(.small).padding(.vertical, 4)
     }
     private var titleLabel: some View {
-        AuvGitSectionLabel(title: title.isEmpty ? diffText("diff.title") : title, systemImage: "doc.text")
-            .truncationMode(.middle).help(title)
+        Text(title.isEmpty ? diffText("diff.title") : title)
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .lineLimit(1).truncationMode(.middle).help(title)
+    }
+    @ViewBuilder private var scopeControl: some View {
+        if let scope {
+            let index = historyEndpointTitle(.index)
+            let workspace = index + " → " + historyEndpointTitle(.workingTree)
+            let staged = "HEAD → " + index
+            Picker(L10n.text("diffScope", table: "Main"), selection: scope) {
+                Text(workspace).tag(false)
+                Text(staged).tag(true)
+            }.labelsHidden().fixedSize().disabled(scopeDisabled || isLoading)
+        }
     }
     private func hunkControls(_ diff: ParsedDiff) -> some View {
         HStack(spacing: 2) {
@@ -151,6 +169,13 @@ struct DiffPane: View {
                 Text(diffText("diff.sideBySide")).tag(true)
                 Text(diffText("diff.unified")).tag(false)
             }.pickerStyle(.segmented).labelsHidden().frame(height: 24).fixedSize(horizontal: true, vertical: false).accessibilityLabel(diffText("diff.view"))
+            if let openEditor {
+                Button(action: openEditor) {
+                    Image(systemName: "rectangle.split.3x1").frame(width: 24, height: 24)
+                        .background(AuvGitStyle.controlFill, in: RoundedRectangle(cornerRadius: 6))
+                }.buttonStyle(ToolbarRowButtonStyle()).disabled(editorDisabled || isLoading)
+                    .help(compareText("Edit / Three-way Compare")).accessibilityLabel(compareText("Edit / Three-way Compare"))
+            }
             Menu {
                 Toggle(L10n.text("Changes only", table: "DiffRefinement"), isOn: $compact)
                 Toggle(diffControlText("wrap"), isOn: $wraps)

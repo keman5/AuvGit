@@ -32,14 +32,14 @@ struct LogCommitMetadata: View {
                     .font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1)
             }
             Text(commit.subject)
-                .font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                .font(.system(size: 14, weight: .semibold)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if !LogCommitMessage.body(commit).isEmpty {
                 Text(LogCommitMessage.body(commit)).font(.system(size: 12)).foregroundStyle(.secondary)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 6) {
-                Image(systemName: "person.crop.circle.fill").foregroundStyle(.secondary)
+                CommitAvatar(email: commit.authorEmail, size: 18)
                 Text(commit.author).fontWeight(.medium)
                 if !commit.authorEmail.isEmpty {
                     Text("<\(commit.authorEmail)>").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -60,6 +60,8 @@ struct LogCommitMetadata: View {
                 if !commit.parents.isEmpty {
                     Text(logText("Parents") + " " + commit.parents.map { String($0.prefix(8)) }.joined(separator: ", "))
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                        .padding(.horizontal, 7).frame(height: 20)
+                        .background(AuvGitStyle.controlFill, in: Capsule())
                 }
                 Spacer(minLength: 4)
                 ForEach(Array(statusCounts.enumerated()), id: \.offset) { _, item in

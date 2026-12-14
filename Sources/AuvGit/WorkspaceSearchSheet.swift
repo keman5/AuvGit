@@ -14,7 +14,7 @@ struct WorkspaceSearchSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                StableTextField(designWorkspaceText("Search files, commits, branches…"), text: $query, rounded: false)
+                StableTextField(designWorkspaceText("Search files, commits, branches…"), text: $query, rounded: false, initialFocus: true)
                 DialogButton(designWorkspaceText("Close"), prominent: true, role: .cancel) { dismiss() }
             }.buttonStyle(AuvGitDialogButtonStyle()).padding(16)
             Divider()

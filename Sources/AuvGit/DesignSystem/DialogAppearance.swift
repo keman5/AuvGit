@@ -70,12 +70,12 @@ extension View {
                 $0.disablesAnimations = true
             }
     }
-    func auvGitSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+    func auvGitSheet<Content: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil, focusesOnPresentation: Bool = false,
                                     @ViewBuilder content: @escaping () -> Content) -> some View {
         background(
             DialogSheetAnchor(
                 itemID: isPresented.wrappedValue ? AnyHashable(true) : nil,
-                focusesOnPresentation: false,
+                focusesOnPresentation: focusesOnPresentation,
                 onDismiss: onDismiss,
                 forceClose: { isPresented.wrappedValue = false },
                 makeContent: { AnyView(content()) }

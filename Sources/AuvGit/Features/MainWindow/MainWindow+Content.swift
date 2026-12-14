@@ -182,7 +182,14 @@ extension MainWindow {
             } else {
                 DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, extraMenuItems: AnyView(workspaceDiffMenuItems), preview: store.staticPreview,
                     leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle,
-                    onOpenEditableComparison: editableDiffSearch, isActive: isActiveProject && handlesStoreEvents)
+                    onOpenEditableComparison: editableDiffSearch, isActive: isActiveProject && handlesStoreEvents,
+                    scope: store.selectedFile == nil ? nil : Binding(get: { store.effectiveStagedDiff }, set: { store.stagedDiff = $0 }),
+                    scopeDisabled: store.displaysHistorySelection,
+                    openEditor: store.selectedPaths.count == 1 ? {
+                        guard !store.isBusy, store.canMutateDisplayedDiff else { return }
+                        fileAction(.compare, store.selectedPaths)
+                    } : nil,
+                    editorDisabled: store.isBusy || !store.canMutateDisplayedDiff)
             }
         }.background(WorkspaceFileFocusRegion(focus: changesFocus).allowsHitTesting(false).accessibilityHidden(true))
     }
@@ -196,16 +203,6 @@ extension MainWindow {
         }
     }
     @ViewBuilder var workspaceDiffMenuItems: some View {
-        Picker(mainText("diffScope"), selection: Binding(get: { store.effectiveStagedDiff }, set: { store.stagedDiff = $0 })) {
-            Text(mainText("workspace")).tag(false)
-            Text(mainText("staged")).tag(true)
-        }.disabled(store.displaysHistorySelection)
-        if store.selectedPaths.count == 1 {
-            Button(compareText("Edit / Three-way Compare")) {
-                guard !store.isBusy, store.canMutateDisplayedDiff else { return }
-                fileAction(.compare, store.selectedPaths)
-            }.disabled(store.isBusy || !store.canMutateDisplayedDiff)
-        }
         Toggle(mainText("ignoreWhitespace"), isOn: $store.ignoreWhitespace)
     }
     var commitPane: some View {
@@ -226,7 +223,7 @@ extension MainWindow {
                     .buttonStyle(AuvGitCommitButtonStyle())
                     .disabled(!state.canCommit)
             }
-        }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.bottom, 10).padding(.top, 4).background(AuvGitStyle.chrome)
+        }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.bottom, 10).background(AuvGitStyle.canvas)
     }
     func requestAICommit() {
         guard AICommitConfiguration.isConfigured else { showAISettings = true; return }
@@ -237,6 +234,9 @@ extension MainWindow {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 AuvGitSectionLabel(title: mainText("commit"), systemImage: "checkmark.circle")
+                if store.stagedCount > 0 {
+                    AuvGitBadge(mainText("stagedRatio", store.stagedCount, store.files.count), tint: .green)
+                }
                 Spacer(minLength: 0)
                 if let error = aiCommit.error {
                     FloatingNotice(message: error,
@@ -249,7 +249,12 @@ extension MainWindow {
                 }
                 if aiCommit.isLoading { ProgressView().controlSize(.small); Button { aiCommit.cancel() } label: { Image(systemName: "xmark.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }.buttonStyle(ToolbarRowButtonStyle()).help(aiCommitText("Cancel")) }
                 else {
-                    Button { requestAICommit() } label: { Image(systemName: "sparkles").foregroundStyle(AuvGitStyle.blue).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                    Button { requestAICommit() } label: {
+                        Label(aiCommitText("Generate"), systemImage: "sparkles")
+                            .font(AuvGitStyle.captionMediumFont).foregroundStyle(AuvGitStyle.blue)
+                            .padding(.horizontal, 7).frame(height: 24)
+                            .background(AuvGitStyle.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+                    }
                         .buttonStyle(ToolbarRowButtonStyle()).help(aiCommitText("Generate commit message")).accessibilityLabel(aiCommitText("Generate commit message"))
                         .disabled(store.isBusy || store.repository == nil)
                 }
@@ -278,7 +283,7 @@ extension MainWindow {
                     .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
                     .buttonStyle(ToolbarRowButtonStyle()).help(refinementText("Commit options"))
                     .accessibilityLabel(refinementText("Commit options")).disabled(store.isBusy)
-            }.frame(height: 28)
+            }.frame(height: AuvGitStyle.sectionHeight)
             CommitMessageEditor(text: $store.commitMessage, focused: Binding(get: { commitFocused }, set: { commitFocused = $0 }), placeholder: mainText("commitPlaceholder"))
                 .auvGitInputSurface().frame(minHeight: 64, maxHeight: .infinity).disabled(store.pendingRepositoryPath != nil)
 

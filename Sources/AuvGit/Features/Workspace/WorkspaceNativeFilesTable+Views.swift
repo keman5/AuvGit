@@ -63,22 +63,10 @@ extension WorkspaceNativeFilesTable {
         }
     }
 
-    final class Cell: NSTableCellView {
+    final class Cell: WorkspaceFileTableCell {
         let label = NSTextField(labelWithString: "")
         let icon = NSImageView()
-        var nativeSelection: Bool? { didSet { applyForeground() } }
-        var normalIcon: NSImage? { didSet { applyForeground() } }
-        var selectedIcon: NSImage? { didSet { applyForeground() } }
         var badgeColor: NSColor? { didSet { needsDisplay = true; needsLayout = true } }
-        var foregroundColor: NSColor = .labelColor { didSet { applyForeground() } }
-        override var backgroundStyle: NSView.BackgroundStyle {
-            didSet { applyForeground(); needsDisplay = true }
-        }
-        private func applyForeground() {
-            let selected = nativeSelection ?? (backgroundStyle == .emphasized)
-            label.textColor = selected ? .white : foregroundColor
-            icon.image = selected ? selectedIcon ?? normalIcon : normalIcon
-        }
         override init(frame: NSRect) {
             super.init(frame: frame)
             label.font = .systemFont(ofSize: 12)
@@ -102,13 +90,8 @@ extension WorkspaceNativeFilesTable {
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
             guard let badgeColor else { return }
-            let selected = nativeSelection ?? (backgroundStyle == .emphasized)
-            (selected ? NSColor.white : badgeColor).withAlphaComponent(selected ? 0.18 : 0.1).setFill()
+            badgeColor.withAlphaComponent(0.1).setFill()
             NSBezierPath(roundedRect: label.frame.insetBy(dx: -6, dy: -1), xRadius: 4, yRadius: 4).fill()
         }
     }
-
 }
-
-// The cell is main-actor isolated (AppKit); the styling protocol is not.
-extension WorkspaceNativeFilesTable.Cell: @MainActor NativeSelectionCellStyling {}

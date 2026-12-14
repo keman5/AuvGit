@@ -6,7 +6,7 @@ import GitCore
 
 /// Stash rows, selection and branch creation.
 extension NativeBranchTableTests {
-    func testSelectedStashKeepsWhiteTextWhenAppKitRemovesEmphasis() throws {
+    func testSelectedStashKeepsItsTintWhenAppKitRemovesEmphasis() throws {
         let parent = pane()
         let coordinator = parent.makeCoordinator()
         let stash = try XCTUnwrap(parent.rows.first { $0.id.hasPrefix("stash:") })
@@ -17,10 +17,11 @@ extension NativeBranchTableTests {
         row.isSelected = true
         row.isEmphasized = false
         cell.backgroundStyle = .normal
-        XCTAssertEqual(cell.label.textColor, .white)
-        XCTAssertEqual(cell.icon.contentTintColor, .white)
+        let selectedTint = NSColor(AuvGitStyle.selectionInk)
+        XCTAssertEqual(cell.label.textColor, selectedTint)
+        XCTAssertEqual(cell.icon.contentTintColor, selectedTint)
         cell.configure(stash, coordinator: coordinator)
-        XCTAssertEqual(cell.label.textColor, .white, "Refreshing an inactive selected stash must keep its contrast")
+        XCTAssertEqual(cell.label.textColor, selectedTint, "Refreshing an inactive selected stash must keep its contrast")
         row.isSelected = false
         XCTAssertEqual(cell.label.textColor, .labelColor)
     }
@@ -65,13 +66,14 @@ extension NativeBranchTableTests {
         let row = NativeBranchTable.RowView()
         row.addSubview(cell)
         row.isSelected = true
+        let selectedTint = NSColor(AuvGitStyle.selectionInk)
         for icon in [cell.icon, cell.tracking, cell.check] {
-            XCTAssertEqual(icon.contentTintColor, .white)
+            XCTAssertEqual(icon.contentTintColor, selectedTint)
         }
         cell.configure(value, coordinator: coordinator)
-        XCTAssertEqual(cell.check.contentTintColor, .white)
+        XCTAssertEqual(cell.check.contentTintColor, selectedTint)
         row.isSelected = false
-        XCTAssertEqual(cell.label.textColor, .labelColor)
+        XCTAssertEqual(cell.label.textColor, selectedTint)
         XCTAssertEqual(cell.check.contentTintColor, .controlAccentColor)
         XCTAssertEqual(cell.tracking.contentTintColor, .secondaryLabelColor)
     }

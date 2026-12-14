@@ -75,16 +75,13 @@ struct WorkspacePaneSplit<Files: View, Diff: View, History: View, Commit: View>:
             commit.rootView = Self.focusRoot(model.commit)
         }
         static func focusRoot<V: View>(_ view: V) -> AnyView {
-            AnyView(view.controlSize(.small).nativeFocusRoot()
-                .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
-                .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
-                .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
+            AnyView(view.controlSize(.small).nativeFocusRoot().auvGitPanel()
                 .transaction { $0.animation = nil; $0.disablesAnimations = true })
         }
     }
 }
 
-final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
+final class WorkspaceSplitView: AuvGitTransparentSplitView, NSSplitViewDelegate {
     lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
     var holdsPreviousPresentation = false {
         didSet {
@@ -100,8 +97,9 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
         if !holdsPreviousPresentation { super.keyDown(with: event) }
     }
     override func mouseDown(with event: NSEvent) {
+        let previous = subviews.map(\.frame)
         super.mouseDown(with: event)
-        rememberExpandedHeights()
+        if subviews.map(\.frame) != previous { rememberExpandedHeights() }
     }
     override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
         super.setPosition(position, ofDividerAt: dividerIndex)
@@ -146,10 +144,10 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     }
     func initializeDistribution() {
         guard subviews.count == 3, bounds.height >= fileMinimum + diffMinimum + footerMinimum + 2 * dividerThickness else { return }
-        distribute(fileHeight: 340, footerHeight: compact ? 160 : 180)
-        // Startup can pass through a smaller frame before the window reaches its final size.
-        initialized = subviews[0].frame.height >= 340
-        if initialized, !compact { expandedHeights = (subviews[0].frame.height, subviews[2].frame.height) }
+        distribute(fileHeight: compact ? 220 : 340, footerHeight: compact ? 160 : 180)
+        // Keep the original preferred sizes even if the first window frame is small.
+        initialized = true
+        expandedHeights = (340, 180)
     }
     func distribute(fileHeight: CGFloat, footerHeight: CGFloat) {
         guard subviews.count == 3 else { return }
@@ -179,7 +177,8 @@ final class WorkspaceSplitView: NSSplitView, NSSplitViewDelegate {
     }
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
     func rememberExpandedHeights() {
-        guard initialized, !compact, !distributing, subviews.count == 3 else { return }
+        guard !compact, !distributing, subviews.count == 3, bounds.height > 0 else { return }
+        initialized = true
         expandedHeights = (subviews[0].frame.height, subviews[2].frame.height)
     }
 }

@@ -86,38 +86,27 @@ final class EightPointFrameView: NSView {
         if let window { WindowFrameAppearance.clip(window) }
     }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
-    func updateTitle() { chrome.needsLayout = true }
+    override func updateLayer() { layer?.backgroundColor = NSColor.clear.cgColor }
     override func layout() {
         super.layout()
-        hosted.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - 34))
-        chrome.frame = NSRect(x: 0, y: max(0, bounds.height - 34), width: bounds.width, height: 34)
+        hosted.frame = bounds
+        chrome.frame = NSRect(x: 0, y: max(0, bounds.height - 44), width: AuvGitStyle.windowButtonsWidth, height: 44)
         edges.frame = bounds
     }
 }
 
 private final class ShellTitlebar: NSView {
-    private let title = ShellTitleField(labelWithString: "")
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         for (index, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = NSWindow.standardWindowButton(type, for: [.titled, .closable, .miniaturizable, .resizable]) else { continue }
-            button.frame = NSRect(x: 12 + CGFloat(index) * 20, y: 10, width: 14, height: 14)
+            button.frame = NSRect(x: 14 + CGFloat(index) * 20, y: 15, width: 14, height: 14)
             button.target = self
             button.action = index == 0 ? #selector(closeWindow) : index == 1 ? #selector(minimizeWindow) : #selector(fullScreenWindow)
             addSubview(button)
         }
-        wantsLayer = true
-        title.font = .systemFont(ofSize: 12, weight: .semibold); title.lineBreakMode = .byTruncatingMiddle
-        title.alignment = .center; addSubview(title)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = AuvGitStyle.toolbarColor.cgColor }
-    override func layout() {
-        super.layout(); title.stringValue = window?.title ?? ""
-        title.frame = NSRect(x: 84, y: 9, width: max(0, bounds.width - 168), height: 18)
-    }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { window?.zoom(nil) }
         else { window?.performDrag(with: event) }
@@ -128,10 +117,6 @@ private final class ShellTitlebar: NSView {
     }
     @objc private func minimizeWindow() { window?.miniaturize(nil) }
     @objc private func fullScreenWindow() { window?.toggleFullScreen(nil) }
-}
-
-private final class ShellTitleField: NSTextField {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// Public NSWindow frame operations support all four edges on every display.

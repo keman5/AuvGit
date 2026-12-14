@@ -51,11 +51,12 @@ struct LogWindowContent: View {
     }
     var commit: GitCommit? { store.commits.first { $0.hash == store.selectedCommit } }
     var body: some View {
-        VStack(spacing: 0) {
-            HSplitView {
-                referenceSidebar.frame(minWidth: 185, idealWidth: 220, maxWidth: 300)
+        AuvGitSplit {
+            referenceSidebar.frame(minWidth: 185, idealWidth: 236, maxWidth: 300)
+        } second: {
+            VStack(spacing: AuvGitStyle.panelSpacing) {
                 LogComparisonSplit(overview:
-                    HSplitView {
+                    AuvGitSplit {
                         HistoryPane(commits: store.commits, selection: $store.selectedCommit, search: $store.historySearch,
                             isLoading: store.loadingHistory, hasMore: store.hasMore,
                             onLoadMore: { Task { await store.loadHistory(reset: false) } }, isBusy: store.isBusy,
@@ -69,44 +70,27 @@ struct LogWindowContent: View {
                                     } catch { if store.repository === repository { store.report(error) } }
                                 }
                             })
-                            .frame(minWidth: 520, minHeight: 270, idealHeight: 470)
                             .background { if let historyFocus { WorkspaceFileFocusRegion(focus: historyFocus) } }
+                            .auvGitPanel()
+                            .padding(.trailing, 3)
+                            .frame(minWidth: 430, idealWidth: 600, minHeight: 270, idealHeight: 470)
+                    } second: {
                         VStack(spacing: 0) {
-                            commitMetadata.frame(minHeight: 110, idealHeight: 145, maxHeight: 220)
-                            Rectangle().fill(AuvGitStyle.border).frame(height: 0.5)
+                            ScrollView { commitMetadata }.frame(minHeight: 110, idealHeight: 145, maxHeight: 220)
                             changedFiles.frame(minHeight: 180)
                         }
-                        .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
-                        .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                        .auvGitPanel()
+                        .padding(.leading, 3)
                         .frame(minWidth: 270, idealWidth: 420, maxWidth: 580)
                     }
-                    .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
                     .frame(minHeight: 300, idealHeight: 500), comparison:
                     DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, preview: store.staticPreview, leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle)
-                        .background(AuvGitStyle.canvas, in: RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
-                        .clipShape(RoundedRectangle(cornerRadius: AuvGitStyle.panelCornerRadius))
+                        .auvGitPanel()
                 )
-                .padding(AuvGitStyle.panelSpacing).background(AuvGitStyle.gutter)
-            }
-            Divider()
-            HStack(spacing: 10) {
-                if store.isBusy || store.loadingHistory { ProgressView().controlSize(.mini) }
-                if store.error != nil {
-                    Button { showOperationLog = true } label: {
-                        Label(store.displayStatus, systemImage: "exclamationmark.triangle.fill")
-                            .lineLimit(1).truncationMode(.tail).foregroundStyle(Color.orange).frame(height: 24)
-                    }.buttonStyle(.plain).help(sidebarRefinementText("operationLog"))
-                        .accessibilityLabel(sidebarRefinementText("operationLog") + ": " + store.displayStatus)
-                } else {
-                    Button { showOperationLog = true } label: {
-                        Text(store.hasLatestOperation ? store.status : (store.repositoryURL?.path ?? "")).lineLimit(1).truncationMode(.middle)
-                    }.buttonStyle(.plain).help(sidebarRefinementText("operationLog"))
-                }
-                Spacer()
-                HistoryCommitCountLabel(historyState: store.historyState)
-                if !store.branch.isEmpty { Label(store.branch, systemImage: "arrow.triangle.branch") }
-            }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 28).auvGitChrome()
-        }.background(AuvGitStyle.canvas).buttonBorderShape(.roundedRectangle(radius: 6)).environment(\.locale, L10n.locale)
+                logStatusBar
+            }.padding(.horizontal, 8).padding(.vertical, 8)
+        }.background(AuvGitStyle.window).ignoresSafeArea(.container, edges: .top)
+            .buttonBorderShape(.roundedRectangle(radius: 6)).environment(\.locale, L10n.locale)
             .onDisappear { branchSelection.cancel() }
             .onChange(of: store.checkedHistoryRefs) { _, _ in branchSelection.cancel() }
             .onChange(of: store.historyNavigationGeneration) { _, _ in branchSelection.reset() }
@@ -131,7 +115,7 @@ struct LogWindowContent: View {
                 Task { await store.refreshAfterRepositoryChange(at: url); await loadTags() }
             }
             .auvGitSheet(item: $resetRequest) { HistoryResetSheet(store: store, request: $0) }
-        .auvGitSheet(isPresented: $showOperationLog) { OperationLogView(store: store) }
+            .auvGitSheet(isPresented: $showOperationLog) { OperationLogView(store: store) }
             .auvGitSheet(item: $mutation) { request in mutationSheet(request) }
             .auvGitSheet(item: $stashApplyRequest) { stash in stashApplySheet(stash) }
             .auvGitSheet(item: $rebaseCommit) { commit in
@@ -139,13 +123,36 @@ struct LogWindowContent: View {
                     .padding(20).frame(width: 1100, height: 850)
             }
     }
+    private var logStatusBar: some View {
+        HStack(spacing: 8) {
+            if store.isBusy || store.loadingHistory { ProgressView().controlSize(.mini) }
+            Button { showOperationLog = true } label: {
+                if store.error != nil {
+                    Label(store.displayStatus, systemImage: "exclamationmark.triangle.fill")
+                        .lineLimit(1).truncationMode(.tail).foregroundStyle(Color.orange)
+                } else {
+                    Text(store.hasLatestOperation ? store.status : (store.repositoryURL?.path ?? ""))
+                        .lineLimit(1).truncationMode(.middle).monospaced()
+                }
+            }.buttonStyle(.plain).help(sidebarRefinementText("operationLog"))
+            Spacer(minLength: 0)
+            HistoryCommitCountLabel(historyState: store.historyState)
+            if !store.branch.isEmpty {
+                Text("·").accessibilityHidden(true)
+                Label(store.branch, systemImage: "arrow.triangle.branch").lineLimit(1).foregroundStyle(.primary)
+            }
+        }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4).frame(height: 24)
+    }
     var referenceSidebar: some View {
         VStack(spacing: 0) {
             HStack {
-                Label(store.repositoryURL?.lastPathComponent ?? logText("Log"), systemImage: "folder").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Spacer()
-                Button { Task { await store.refresh(); await loadTags() } } label: { Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle()) }.buttonStyle(.plain).disabled(store.isBusy)
-            }.padding(12).auvGitChrome()
+                AuvGitSidebarTitle(title: store.repositoryURL?.lastPathComponent ?? logText("Log"),
+                                   reservesWindowButtons: true, alignment: .leading)
+                Button { Task { await store.refresh(); await loadTags() } } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle())
+                }.buttonStyle(ToolbarRowButtonStyle()).help(L10n.text("Refresh Repository"))
+                    .accessibilityLabel(L10n.text("Refresh Repository")).disabled(store.isBusy)
+            }.padding(.trailing, 8)
             HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); StableTextField(logText("Filter references"), text: $refSearch, rounded: false) }
                 .font(.system(size: 12)).padding(8).auvGitInputSurface().padding(10)
             ScrollViewReader { proxy in
@@ -188,7 +195,7 @@ struct LogWindowContent: View {
                 .onAppear { highlightedReference = referenceSelection; proxy.scrollTo(referenceSelection, anchor: .center) }
             }
 
-        }.background(AuvGitStyle.sidebar)
+        }.background(AuvGitNavigationSurface(sidebar: true))
     }
     var referenceSelection: String { store.historyStashRef ?? HistoryReference.canonical(store.historyRef, branches: store.branches, tags: tags.map(\.name)) ?? "" }
     var referenceListSelection: Binding<Set<String>> {
@@ -229,7 +236,7 @@ struct LogWindowContent: View {
     func referenceRows(remote: Bool) -> some View {
         ForEach(store.branches.filter { $0.isRemote == remote && (refSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(refSearch)) }) { branch in
             let ref = HistoryBranchScope.branchRef(branch)
-            scopeRow(ref, title: branch.name, symbol: branch.isCurrent ? "checkmark.circle.fill" : "arrow.triangle.branch")
+            scopeRow(ref, title: branch.name, symbol: branch.isCurrent ? "checkmark.circle.fill" : remote ? "globe" : "arrow.triangle.branch")
         }
     }
     func scopeRow(_ ref: String, title: String, symbol: String, onDoubleClick: (() -> Void)? = nil) -> some View {

@@ -1,5 +1,10 @@
 import AppKit
 
+/// Keep AppKit's divider sizing and tracking without painting a line between panes.
+class AuvGitTransparentSplitView: NSSplitView {
+    override func drawDivider(in rect: NSRect) {}
+}
+
 /// NSSplitView forwards sidebar action discovery to its delegate on macOS 27.
 /// Keep the delegate separate from the view to prevent recursive responds(to:).
 final class SplitViewLayoutDelegate: NSObject, NSSplitViewDelegate {
