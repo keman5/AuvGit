@@ -139,6 +139,24 @@ struct HistoryPane: View {
             let calendarWidth = compact ? graphCache.compactDateWidth(commits: visible) : dateWidth
             let identityWidth = (showAvatars || showNames || showEmails) ? (compact ? min(100, (showAvatars ? 18 : 0) + nameWidth + (showAvatars ? 4 : 0)) : authorWidth) : 0
             let contentWidth = graphWidth(graph) + (compact ? 220 : messageWidth) + identityWidth + (showDate ? calendarWidth + 4 : 0) + (showHash ? hashWidth + 4 : 0) + (showOverlap ? 69 : 0) + 24
+            let historyRows = NativeCompactHistoryTable(commits: visible, graph: graph, styles: styles,
+                selection: $selection, navigationGeneration: scrollGeneration ?? navigationGeneration,
+                paginationContext: search + "\0" + authorFilter,
+                graphWidth: graphWidth(graph), nameWidth: nameWidth, dateWidth: calendarWidth,
+                showAvatars: showAvatars, showNames: showNames,
+                showRemoteLabels: showRemoteLabels, showTagLabels: showTagLabels,
+                isBusy: isBusy, hasMore: hasMore, isLoading: isLoading, onLoadMore: onLoadMore, onAction: onAction,
+                virtualRows: virtualRows, selectedCommitIDs: selectedCommitIDs, onSelectCommits: onSelectCommits,
+                identityMode: identityMode, showEmails: showEmails, showDate: showDate, showHash: showHash,
+                showOverlap: showOverlap, overlapValues: overlapCache.values, overlapIsLoading: overlapCache.isLoading,
+                collapsedCounts: projection.hiddenCounts, collapsedMerges: collapsedMerges,
+                onToggleMerge: { hash in if !collapsedMerges.insert(hash).inserted { collapsedMerges.remove(hash) } },
+                onGraphDrop: onGraphDrop == nil ? nil : { pendingGraphDrop = preparedDrop($0) }, currentBranch: currentBranch, branches: branches,
+                compact: compact, messageWidth: messageWidth, identityWidth: authorWidth, hashWidth: hashWidth,
+                requiresSelectionActivation: requiresSelectionActivation, terminalVisible: terminalVisible,
+                toolTipsEnabled: toolTipsEnabled, repositoryIdentity: graphRepositoryIdentity,
+                horizontalContentWidth: compact ? contentWidth : nil)
+                .overlay { if visible.isEmpty && virtualRows.isEmpty { emptyHistory.allowsHitTesting(false) } }
             VStack(spacing: 0) {
                 if showsSearch {
                     ViewThatFits(in: .horizontal) {
@@ -152,9 +170,11 @@ struct HistoryPane: View {
                     }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.vertical, 8).auvGitChrome()
                     Divider()
                 }
-                ScrollView(.horizontal) {
-                    VStack(spacing: 0) {
-                        if !compact {
+                if compact {
+                    historyRows
+                } else {
+                    ScrollView(.horizontal) {
+                        VStack(spacing: 0) {
                             HStack(spacing: 4) {
                                 columnHeader(historyText("history.graph"), column: .graph, width: $graphColumnWidth, minimumWidth: HistoryColumnLayout.graphWidth(laneCount: graph.laneCount))
                                 columnHeader(historyText("history.message"), column: .message, width: $messageWidth)
@@ -164,27 +184,10 @@ struct HistoryPane: View {
                                 if showOverlap { Text(graphFeatureText("Overlap")).frame(width: 65, alignment: .leading) }
                             }.font(AuvGitStyle.captionMediumFont).foregroundStyle(.secondary).padding(.leading, HistoryColumnLayout.leadingInset).frame(height: 28).frame(maxWidth: .infinity, alignment: .leading).auvGitChrome()
                             Divider()
-                        }
-                        NativeCompactHistoryTable(commits: visible, graph: graph, styles: styles,
-                            selection: $selection, navigationGeneration: scrollGeneration ?? navigationGeneration,
-                            paginationContext: search + "\0" + authorFilter,
-                            graphWidth: graphWidth(graph), nameWidth: nameWidth, dateWidth: calendarWidth,
-                            showAvatars: showAvatars, showNames: showNames,
-                            showRemoteLabels: showRemoteLabels, showTagLabels: showTagLabels,
-                            isBusy: isBusy, hasMore: hasMore, isLoading: isLoading, onLoadMore: onLoadMore, onAction: onAction,
-                            virtualRows: virtualRows, selectedCommitIDs: selectedCommitIDs, onSelectCommits: onSelectCommits,
-                            identityMode: identityMode, showEmails: showEmails, showDate: showDate, showHash: showHash,
-                            showOverlap: showOverlap, overlapValues: overlapCache.values, overlapIsLoading: overlapCache.isLoading,
-                            collapsedCounts: projection.hiddenCounts, collapsedMerges: collapsedMerges,
-                            onToggleMerge: { hash in if !collapsedMerges.insert(hash).inserted { collapsedMerges.remove(hash) } },
-                            onGraphDrop: onGraphDrop == nil ? nil : { pendingGraphDrop = preparedDrop($0) }, currentBranch: currentBranch, branches: branches,
-                            compact: compact, messageWidth: messageWidth, identityWidth: authorWidth, hashWidth: hashWidth,
-                            requiresSelectionActivation: requiresSelectionActivation, terminalVisible: terminalVisible,
-                            toolTipsEnabled: toolTipsEnabled, repositoryIdentity: graphRepositoryIdentity)
-                            .overlay { if visible.isEmpty && virtualRows.isEmpty { emptyHistory.allowsHitTesting(false) } }
-                    }.frame(width: max(geometry.size.width, contentWidth), alignment: .leading)
+                            historyRows
+                        }.frame(width: max(geometry.size.width, contentWidth), alignment: .leading)
+                    }
                 }
-                .scrollIndicators(compact ? .hidden : .automatic, axes: .horizontal)
                 if showOverlap {
                     HStack(spacing: 6) {
                         if overlapCache.isLoading { ProgressView().controlSize(.mini) }

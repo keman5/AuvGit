@@ -73,20 +73,30 @@ struct BorderlessToolbarView<CommandContent: View>: View {
     @ViewBuilder let commandContent: (ShellToolbarCommand, Bool) -> CommandContent
     @State private var customizing = false
     @State private var selectedPaletteRows: Set<Int> = []
+    private let customizationWidth: CGFloat = 32
+    private let spacing: CGFloat = 5
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: spacing) {
             GeometryReader { geometry in
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-            ForEach(Array(model.identifiers.enumerated()), id: \.offset) { _, id in
-                if id == "flexibleSpace" { Spacer(minLength: 12) }
-                else if id == "space" { Color.clear.frame(width: 18, height: 24) }
-                else if let command = commands.first(where: { $0.id == id }) { commandContent(command, model.showsText).help(command.title).accessibilityLabel(command.title).disabled(!command.enabled) }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    ShellToolbarLayout(viewportWidth: geometry.size.width, trailingWidth: customizationWidth + spacing, spacing: spacing) {
+                        ForEach(Array(model.identifiers.enumerated()), id: \.offset) { _, id in
+                            if id == "flexibleSpace" {
+                                Color.clear.frame(width: 12, height: 24)
+                                    .layoutValue(key: ShellToolbarFlexibleSpace.self, value: true)
+                            } else if id == "space" {
+                                Color.clear.frame(width: 18, height: 24)
+                            } else if let command = commands.first(where: { $0.id == id }) {
+                                commandContent(command, model.showsText)
+                                    .help(command.title).accessibilityLabel(command.title).disabled(!command.enabled)
+                            }
+                        }
+                    }.frame(minHeight: geometry.size.height)
+                }
             }
-            }.frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
-            }
-            }
-            Button { customizing = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 32, height: 28).contentShape(Rectangle()) }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32)).help(shellToolbarText("customize"))
+            Button { customizing = true } label: {
+                Image(systemName: "slider.horizontal.3").frame(width: customizationWidth, height: 28).contentShape(Rectangle())
+            }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: customizationWidth)).help(shellToolbarText("customize"))
         }.padding(.horizontal, 10).frame(minHeight: 36).background(AuvGitNavigationSurface())
             .frame(height: 36)
             .overlay(alignment: .bottom) { Rectangle().fill(AuvGitStyle.border).frame(height: 0.5) }
@@ -119,5 +129,50 @@ struct BorderlessToolbarView<CommandContent: View>: View {
             }
             HStack { DialogButton(shellToolbarText("restoreDefaults")) { model.reset() }; DialogButton(shellToolbarText("done"), prominent: true, role: .cancel) { customizing = false } }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
         }.padding(20).frame(width: 360)
+    }
+}
+
+private struct ShellToolbarFlexibleSpace: LayoutValueKey {
+    static let defaultValue = false
+}
+
+private struct ShellToolbarLayout: Layout {
+    let viewportWidth: CGFloat
+    let trailingWidth: CGFloat
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: max(viewportWidth, width(of: sizes)), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let flexible = subviews.indices.filter { subviews[$0][ShellToolbarFlexibleSpace.self] }
+        let extra = max(0, bounds.width - width(of: sizes))
+        var additions = flexible.isEmpty ? [] : Array(repeating: extra / CGFloat(flexible.count), count: flexible.count)
+        if flexible.count == 2 {
+            let first = flexible[0], second = flexible[1]
+            let leadingWidth = width(of: sizes[...first]) + spacing
+            let middleWidth = width(of: sizes[(first + 1)..<second])
+            let centeredOrigin = (bounds.width + trailingWidth - middleWidth) / 2
+            additions[0] = min(extra, max(0, centeredOrigin - leadingWidth))
+            additions[1] = extra - additions[0]
+        }
+        var x = bounds.minX
+        var nextSpace = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = sizes[index]
+            subview.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            if subview[ShellToolbarFlexibleSpace.self] {
+                x += additions[nextSpace]
+                nextSpace += 1
+            }
+        }
+    }
+
+    private func width(of sizes: some Collection<CGSize>) -> CGFloat {
+        sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, sizes.count - 1)) * spacing
     }
 }

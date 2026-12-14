@@ -68,6 +68,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
     var terminalVisible = false
     var toolTipsEnabled = true
     var repositoryIdentity: UUID? = nil
+    var horizontalContentWidth: CGFloat? = nil
     var rowIDs: [String] { virtualRows.map(\.id) + commits.map(\.hash) }
     func commit(at row: Int) -> GitCommit? {
         let index = row - virtualRows.count
@@ -107,6 +108,8 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = horizontalContentWidth != nil
+        scroll.autohidesScrollers = horizontalContentWidth != nil
         scroll.allowHorizontalRubberBand()
         scroll.drawsBackground = false
         let table = CompactHistoryTableView()
@@ -122,6 +125,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.allowsEmptySelection = true
         let column = NSTableColumn(identifier: .init("history"))
+        if let horizontalContentWidth { column.minWidth = horizontalContentWidth }
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
@@ -183,6 +187,11 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             coordinator.staleDeliveredSelection = nil
         }
         if previous.paginationContext != paginationContext { coordinator.gate.reset() }
+        if let horizontalContentWidth, previous.horizontalContentWidth != horizontalContentWidth,
+           let column = table.tableColumns.first {
+            column.minWidth = horizontalContentWidth
+            table.sizeLastColumnToFit()
+        }
         if previous.isLoading, !isLoading {
             coordinator.gate.loadFinished(commitCount: rowIDs.count)
         }
