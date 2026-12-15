@@ -49,7 +49,7 @@ final class DialogAppearanceTests: XCTestCase {
             parent.contentView = NSHostingView(rootView: ResetSheetFixture(model: model, store: store))
             defer { DialogAppearance.endActiveSheet(in: parent); parent.close() }
             try await self.activateFixture(parent)
-            model.request = HistoryResetRequest(commit: commit, repositoryURL: try XCTUnwrap(store.repositoryURL), advanced: true)
+            model.request = try await store.historyResetRequest(advanced: true, targetCommit: commit)
             for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
             let panel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let content = try XCTUnwrap(panel.contentView)
@@ -82,7 +82,7 @@ final class DialogAppearanceTests: XCTestCase {
 
             // Present again and exercise the real confirm path using a safe
             // soft reset, keeping both staged and unstaged fixture contents.
-            model.request = HistoryResetRequest(commit: commit, repositoryURL: try XCTUnwrap(store.repositoryURL), advanced: true)
+            model.request = try await store.historyResetRequest(advanced: true, targetCommit: commit)
             for _ in 0..<60 { try await Task.sleep(for: .milliseconds(10)) }
             let resetPanel = DialogAppearance.visibleWindow(for: try XCTUnwrap(DialogAppearance.activeSheet(in: parent)))
             let resetContent = try XCTUnwrap(resetPanel.contentView)

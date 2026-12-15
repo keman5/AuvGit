@@ -5,38 +5,56 @@ import AuvGitLocalization
 struct HistoryResetRequest: Identifiable {
     let id = UUID()
     let commit: GitCommit
-    let repositoryURL: URL
+    let context: GitResetContext
     let advanced: Bool
     /// True when no commit was selected and the target fell back to HEAD;
     /// the sheet must say so instead of implying a selected commit.
     var targetsHeadWithoutSelection = false
+    var repositoryURL: URL { context.repositoryURL }
 }
 
 @MainActor
 extension RepositoryStore {
-    func historyResetRequest(advanced: Bool) async throws -> HistoryResetRequest? {
+    func historyResetRequest(advanced: Bool, targetCommit: GitCommit? = nil) async throws -> HistoryResetRequest? {
         guard let repository, !isBusy else { return nil }
         // Menu and toolbar clicks can move focus without changing the selected commit.
+        let selectedHash = selectedCommit.flatMap { hash in
+            historyVirtualRows.contains(where: { $0.id == hash }) ? nil : hash
+        }
+        let selected = targetCommit ?? commits.first { $0.hash == selectedHash }
+        let context = try await repository.resetContext()
+        guard self.repository === repository, !isBusy else { return nil }
         let commit: GitCommit?
-        var targetsHeadWithoutSelection = false
-        if let selectedCommit, !historyVirtualRows.contains(where: { $0.id == selectedCommit }) {
-            if let selected = commits.first(where: { $0.hash == selectedCommit }) {
-                commit = selected
-            } else {
-                commit = try await repository.log(limit: 1, ref: selectedCommit).first
-            }
+        if let selected {
+            commit = selected
         } else {
-            targetsHeadWithoutSelection = true
-            commit = try await repository.log(limit: 1, ref: "HEAD").first
+            commit = try await repository.log(limit: 1, ref: selectedHash ?? context.head).first
         }
         guard let commit, self.repository === repository, !isBusy else { return nil }
-        return HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: advanced,
-                                   targetsHeadWithoutSelection: targetsHeadWithoutSelection)
+        return HistoryResetRequest(commit: commit, context: context, advanced: advanced,
+                                   targetsHeadWithoutSelection: targetCommit == nil && selectedHash == nil)
     }
 
-    func startHistoryReset(_ request: HistoryResetRequest, mode: GitResetMode, context: GitResetContext,
+    func presentHistoryReset(advanced: Bool, targetCommit: GitCommit? = nil,
+                             in presentation: Binding<HistoryResetRequest?>) {
+        guard presentation.wrappedValue == nil, let repository, !isBusy else { return }
+        Task {
+            guard self.repository === repository else { return }
+            do {
+                if let request = try await historyResetRequest(advanced: advanced, targetCommit: targetCommit),
+                   presentation.wrappedValue == nil {
+                    presentation.wrappedValue = request
+                }
+            } catch {
+                if self.repository === repository { report(error) }
+            }
+        }
+    }
+
+    func startHistoryReset(_ request: HistoryResetRequest, mode: GitResetMode,
                            onFailure: ((Error) -> Void)? = nil, onSuccess: (() -> Void)? = nil) throws {
-        guard repository?.url == request.repositoryURL, context.repositoryURL == request.repositoryURL else {
+        let context = request.context
+        guard repository?.url == request.repositoryURL else {
             throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
         }
         if let workspaceStatusFailure { throw GitError(workspaceStatusFailure) }
@@ -67,7 +85,6 @@ struct HistoryResetSheet: View {
     let request: HistoryResetRequest
     @SheetDismiss private var dismiss
     @State private var mode = GitResetMode.mixed
-    @State private var context: GitResetContext?
     @State private var error: String?
     @State private var resetting = false
     private var selectedMode: GitResetMode { request.advanced ? mode : .hard }
@@ -81,11 +98,7 @@ struct HistoryResetSheet: View {
             }
             Text(request.commit.subject).lineLimit(3)
             Text(request.commit.hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-            if let context {
-                Text(context.reference).font(.caption).foregroundStyle(.secondary)
-            } else if error == nil {
-                ProgressView(text("checking")).controlSize(.small).font(.caption)
-            }
+            Text(request.context.reference).font(.caption).foregroundStyle(.secondary)
             if request.advanced {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(text("mode"))
@@ -101,10 +114,10 @@ struct HistoryResetSheet: View {
             HStack {
                 DialogButton(workflowText(resetting ? "Close" : "Cancel"), prominent: selectedMode == .hard, role: .cancel) { dismiss() }
                 DialogButton(text(resetting ? "resetting" : "confirm"), prominent: selectedMode != .hard, role: selectedMode == .hard ? .destructive : nil) {
-                    guard let context, !resetting else { return }
+                    guard !resetting else { return }
                     error = nil
                     do {
-                        try store.startHistoryReset(request, mode: selectedMode, context: context, onFailure: { failure in
+                        try store.startHistoryReset(request, mode: selectedMode, onFailure: { failure in
                             resetting = false
                             error = OperationFailure.display(failure.localizedDescription)
                         }, onSuccess: { dismiss() })
@@ -112,18 +125,8 @@ struct HistoryResetSheet: View {
                     } catch {
                         self.error = OperationFailure.message(error, repository: request.repositoryURL)
                     }
-                }.disabled(context == nil || resetting)
+                }.disabled(resetting)
             }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
         }.padding(22).frame(width: 360)
-        .task {
-            do {
-                guard let repository = store.repository, repository.url == request.repositoryURL else {
-                    throw GitError("Repository or HEAD changed. Reopen the reset confirmation.")
-                }
-                context = try await repository.resetContext()
-            } catch {
-                self.error = OperationFailure.message(error, repository: request.repositoryURL)
-            }
-        }
     }
 }

@@ -15,6 +15,7 @@ final class HistoryResetSelectionTests: XCTestCase {
         for (key, value) in [("user.name", "Reset Tester"), ("user.email", "reset@example.invalid"), ("commit.gpgsign", "false")] {
             _ = try await repo.workflowRead(["config", key, value])
         }
+        _ = try await repo.workflowRead(["branch", "-M", "main"])
         let file = root.appendingPathComponent("file.txt")
         for content in ["parent", "tip"] {
             try content.write(to: file, atomically: true, encoding: .utf8)
@@ -28,7 +29,10 @@ final class HistoryResetSelectionTests: XCTestCase {
         let store = RepositoryStore(persistsSession: false)
         defer { store.closeTransientSession() }
         await store.open(root)
-        let host = NSHostingView(rootView: HistoryResetSheet(store: store, request: HistoryResetRequest(commit: current, repositoryURL: repo.url, advanced: true)).nativeFocusRoot())
+        let resolved = try await store.historyResetRequest(advanced: true, targetCommit: current)
+        let request = try XCTUnwrap(resolved)
+        XCTAssertEqual(request.context.reference, "refs/heads/main")
+        let host = NSHostingView(rootView: HistoryResetSheet(store: store, request: request).nativeFocusRoot())
         host.frame = NSRect(x: 0, y: 0, width: 400, height: 550)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host
@@ -37,16 +41,14 @@ final class HistoryResetSelectionTests: XCTestCase {
             if let button = view as? NSButton, button.title == title { return button }
             return view.subviews.lazy.compactMap { button(title, in: $0) }.first
         }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while button(L10n.text("confirm", table: "HistoryReset"), in: host)?.isEnabled != true, ContinuousClock.now < deadline {
-            host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20))
-        }
+        host.layoutSubtreeIfNeeded()
         for title in ["Select parent to undo this commit", "选择父提交，撤销当前提交", "選擇父提交，撤銷目前的提交", "親コミットを選択して現在のコミットを取り消す"] {
             XCTAssertNil(button(title, in: host))
         }
         let confirm = try XCTUnwrap(button(L10n.text("confirm", table: "HistoryReset"), in: host))
-        XCTAssertTrue(confirm.isEnabled)
+        XCTAssertTrue(confirm.isEnabled, "The reset context must be ready on the first layout")
         confirm.performClick(nil)
+        let deadline = ContinuousClock.now + .seconds(10)
         while (store.isBusy || !store.files.contains(where: { $0.path == "file.txt" && $0.isUnstaged })) && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -78,13 +80,12 @@ final class HistoryResetSelectionTests: XCTestCase {
         let parent = try await repo.workflowRevision("HEAD^")
         store.selectedCommit = parent
         store.selectJournalRows([parent])
-        var request: HistoryResetRequest?
+        var target: (action: HistoryAction, commit: GitCommit)?
         let table = NSTableView()
         table.addTableColumn(NSTableColumn(identifier: .init("history")))
         let commits = store.commits
         let graph = CommitGraph(commits: commits)
         let styles = HistoryGraphStylePlan(commits: commits, remoteBranchNames: [])
-        let repositoryURL = try XCTUnwrap(store.repositoryURL)
         let repositoryIdentity = store.graphRepositoryIdentity
         func history(generation: UUID, repositoryIdentity: UUID, rows: [GitCommit]? = nil) -> NativeCompactHistoryTable {
             NativeCompactHistoryTable(commits: rows ?? commits, graph: graph, styles: styles,
@@ -92,7 +93,7 @@ final class HistoryResetSelectionTests: XCTestCase {
                 graphWidth: 24, nameWidth: 70, dateWidth: 65, showAvatars: false, showNames: true,
                 showRemoteLabels: true, showTagLabels: true, isBusy: false, hasMore: false, isLoading: false,
                 onLoadMore: {}, onAction: { action, commit in
-                    request = HistoryResetRequest(commit: commit, repositoryURL: repositoryURL, advanced: action == .resetAdvanced)
+                    target = (action, commit)
                 }, repositoryIdentity: repositoryIdentity)
         }
         let coordinator = history(generation: UUID(), repositoryIdentity: repositoryIdentity).makeCoordinator()
@@ -106,16 +107,18 @@ final class HistoryResetSelectionTests: XCTestCase {
         XCTAssertTrue(item.isEnabled)
         coordinator.parent = history(generation: UUID(), repositoryIdentity: UUID())
         coordinator.performAction(item)
-        XCTAssertNil(request, "An open reset menu must never target a different repository, even with the same commits")
+        XCTAssertNil(target, "An open reset menu must never target a different repository, even with the same commits")
 
         // A refresh can temporarily remove the selected commit from visible rows
         // while the menu is open. The captured target remains valid in this repository.
         coordinator.parent = history(generation: UUID(), repositoryIdentity: repositoryIdentity, rows: [])
         coordinator.performAction(item)
 
-        let target = try XCTUnwrap(request, "Refreshing history in the same repository must preserve the reset menu target")
-        XCTAssertEqual(target.commit.hash, parent)
-        let host = NSHostingView(rootView: HistoryResetSheet(store: store, request: target).nativeFocusRoot())
+        let captured = try XCTUnwrap(target, "Refreshing history in the same repository must preserve the reset menu target")
+        let resolved = try await store.historyResetRequest(advanced: captured.action == .resetAdvanced, targetCommit: captured.commit)
+        let request = try XCTUnwrap(resolved)
+        XCTAssertEqual(request.commit.hash, parent)
+        let host = NSHostingView(rootView: HistoryResetSheet(store: store, request: request).nativeFocusRoot())
         host.frame = NSRect(x: 0, y: 0, width: 360, height: 480)
         let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -46,14 +46,8 @@ extension MainWindow {
             }
         }
         if command == .reset || command == .resetAdvanced {
-            guard let repository = store.repository, !store.isBusy else { return store.repository != nil }
-            Task {
-                do {
-                    if let request = try await store.historyResetRequest(advanced: command == .resetAdvanced) {
-                        resetRequest = request
-                    }
-                } catch { if store.repository === repository { store.report(error) } }
-            }
+            guard store.repository != nil else { return false }
+            store.presentHistoryReset(advanced: command == .resetAdvanced, in: $resetRequest)
             return true
         }
         if historyFocus.hasFileFocus,
@@ -161,8 +155,7 @@ extension MainWindow {
                 store.commitMessage = message; commitFocused = true
             }
         case .reset, .resetAdvanced:
-            guard !store.isBusy else { return }
-            resetRequest = HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: action == .resetAdvanced)
+            store.presentHistoryReset(advanced: action == .resetAdvanced, targetCommit: commit, in: $resetRequest)
         case .show: CommitDetailPresenter.show(commit: commit, repository: repository)
         case .viewLog: LogPresenter.show(repository: repository, selectedCommit: commit.hash, applyFilter: true)
         case .copyHash: copyText(commit.hash)

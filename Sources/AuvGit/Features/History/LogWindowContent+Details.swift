@@ -113,8 +113,7 @@ extension LogWindowContent {
                 store.report(GitError(logText("Open the main window to use this commit message.")))
             }
         case .reset, .resetAdvanced:
-            guard !store.isBusy else { return }
-            resetRequest = HistoryResetRequest(commit: commit, repositoryURL: repository.url, advanced: action == .resetAdvanced)
+            store.presentHistoryReset(advanced: action == .resetAdvanced, targetCommit: commit, in: $resetRequest)
         case .viewLog: LogPresenter.show(repository: repository, selectedCommit: commit.hash, applyFilter: true)
         case .show: CommitDetailPresenter.show(commit: commit, repository: repository)
         case .copyHash: copy(commit.hash)

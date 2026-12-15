@@ -49,10 +49,9 @@ extension HistoryResetSelectionTests {
         let request = try XCTUnwrap(resolved)
         XCTAssertEqual(request.commit.hash, target)
         let activeRepo = try XCTUnwrap(store.repository)
-        let context = try await activeRepo.resetContext()
 
         store.isBusy = true
-        XCTAssertThrowsError(try store.startHistoryReset(request, mode: .mixed, context: context))
+        XCTAssertThrowsError(try store.startHistoryReset(request, mode: .mixed))
         let unchangedHead = try await activeRepo.workflowRevision("HEAD")
         XCTAssertEqual(unchangedHead, tip)
         store.isBusy = false
@@ -62,7 +61,7 @@ extension HistoryResetSelectionTests {
         try Data().write(to: lock)
         var failure: Error?
         var completed = false
-        try store.startHistoryReset(request, mode: .mixed, context: context,
+        try store.startHistoryReset(request, mode: .mixed,
                                     onFailure: { failure = $0 }, onSuccess: { completed = true })
         let failureDeadline = ContinuousClock.now + .seconds(10)
         while failure == nil, !completed, ContinuousClock.now < failureDeadline {
@@ -74,7 +73,7 @@ extension HistoryResetSelectionTests {
         let failedHead = try await activeRepo.workflowRevision("HEAD")
         XCTAssertEqual(failedHead, tip)
 
-        try store.startHistoryReset(request, mode: .mixed, context: context,
+        try store.startHistoryReset(request, mode: .mixed,
                                     onFailure: { failure = $0 }, onSuccess: { completed = true })
         XCTAssertTrue(store.isBusy, "The confirmation must start a real repository operation")
         let deadline = ContinuousClock.now + .seconds(10)
