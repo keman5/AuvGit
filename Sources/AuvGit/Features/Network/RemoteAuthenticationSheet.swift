@@ -109,7 +109,7 @@ struct RemoteAuthenticationSheet: View {
                     guard let submission = draft.submission else { return }
                     submit(submission)
                 }.disabled(draft.submission == nil || isSubmitting).fixedSize()
-            }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity).frame(height: 32)
+            }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
         }.padding(22).frame(width: 620).fixedSize(horizontal: false, vertical: true)
             .interactiveDismissDisabled()
             .onDisappear { draft.token = ""; draft.password = ""; draft.passphrase = "" }

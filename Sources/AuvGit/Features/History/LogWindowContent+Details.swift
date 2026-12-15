@@ -34,43 +34,19 @@ extension LogWindowContent {
         VStack(spacing: 0) {
             HistoryComparisonControls(store: store)
             AuvGitPaneHeader(title: historyActionText("files"), systemImage: "doc.on.doc", count: store.commitFiles.count)
-            if store.selectedCommit == nil { AuvGitEmptyState(title: logText("Select a commit"), systemImage: "doc.on.doc") }
-            else if store.commitFiles.isEmpty { AuvGitEmptyState(title: historyActionText("noFiles"), systemImage: "doc.on.doc") }
-            else {
-                Table(LogFileSorting.sorted(store.commitFiles, by: fileSortOrder), selection: ListSelectionState.binding($fileRange, primary: $store.selectedCommitPath, orderedIDs: LogFileSorting.sorted(store.commitFiles, by: fileSortOrder).map(\.path)),
-                      sortOrder: Binding(get: { fileSortOrder }, set: { fileSortOrder = LogFileSorting.cycle($0, after: fileSortOrder) })) {
-                    TableColumn(L10n.text("name", table: "Files"), value: \.logFileName) { file in
-                        Label(file.logFileName, systemImage: "doc")
-                            .font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                            .help(file.logFileName)
-                    }.width(min: 100, ideal: 150)
-                    TableColumn(designWorkspaceText("Status"), value: \.status) { file in
-                        let key = ["M": "modified", "A": "added", "D": "deleted", "R": "renamed", "C": "copied", "T": "type", "U": "conflict"][String(file.status.prefix(1))]
-                        AuvGitBadge(String(file.status.prefix(1)),
-                                    tint: file.status.hasPrefix("D") ? .red : file.status.hasPrefix("A") ? .green : .orange)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .help(key.map { L10n.text($0, table: "Files") } ?? file.status)
-                    }.width(36)
-                    TableColumn(workflowText("File path"), value: \.path) { file in
-                        Text(file.path).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(store.selectedCommitPath == file.path ? Color.primary : Color.secondary)
-                            .help(file.logPathHelp)
-                    }.width(min: 100, ideal: 190)
-                }.tableStyle(.inset(alternatesRowBackgrounds: false)).scrollContentBackground(.hidden)
-                    .contextMenu(forSelectionType: String.self) { paths in
-                        if let path = HistoryContextTarget.resolve(selected: paths, primary: store.selectedCommitPath) {
-                            Button(interactionText("Show Changes")) { compare(path) }.configuredShortcut(.showChanges, using: shortcuts)
-                            if let root = store.repositoryURL {
-                                let fileURL = root.appendingPathComponent(path)
-                                let exists = FileManager.default.fileExists(atPath: fileURL.path)
-                                Divider()
-                                Button(L10n.text("copyPath", table: "Files")) { copy(paths.sorted().map { root.appendingPathComponent($0).path }.joined(separator: "\n")) }
-                                Divider()
-                                Button(L10n.text("open", table: "Files")) { NSWorkspace.shared.open(fileURL) }.disabled(!exists)
-                                Button(L10n.text("reveal", table: "Files")) { NSWorkspace.shared.activateFileViewerSelecting([fileURL]) }.disabled(!exists)
-                            }
-                        }
-                    } primaryAction: { paths in if let path = HistoryContextTarget.resolve(selected: paths, primary: store.selectedCommitPath) { compare(path) } }
+            let source = store.historyFileSource
+            let files = LogFileSorting.sorted(store.commitFiles, by: fileSortOrder)
+            LogChangedFilesTable(
+                files: files, primary: store.selectedCommitPath, sortOrder: $fileSortOrder,
+                selection: ListSelectionState.binding($fileRange, primary: $store.selectedCommitPath, orderedIDs: files.map(\.path)),
+                source: source, repositoryURL: store.repositoryURL, shortcut: shortcuts.binding(.showChanges),
+                isCurrent: { store.historyFileSource == source }, showChanges: compare
+            )
+            .overlay {
+                if files.isEmpty {
+                    AuvGitEmptyState(title: store.selectedCommit == nil ? logText("Select a commit") : historyActionText("noFiles"),
+                                    systemImage: "doc.on.doc")
+                }
             }
         }.background(AuvGitStyle.canvas)
     }
@@ -166,7 +142,7 @@ extension LogWindowContent {
                     ForEach(Array(request.commit.parents.enumerated()), id: \.offset) { index, hash in
                         Text(L10n.text("parentChoice", table: "MergeActions", arguments: [index + 1, String(hash.prefix(12))])).tag(index + 1)
                     }
-                }
+                }.auvGitCompactPicker()
             }
             if let mutationError { Text(mutationError).font(.caption).foregroundStyle(.red) }
             HStack {

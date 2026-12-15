@@ -91,7 +91,7 @@ struct RebaseWorkflowView: View {
                                 }.frame(maxWidth: .infinity, minHeight: 135)
                             } else {
                                 HStack {
-                                    Text(designText("Action")).padding(.leading, 24).frame(width: 142, alignment: .leading)
+                                    Text(designText("Action")).padding(.leading, 40).frame(width: 158, alignment: .leading)
                                     Text(workflowText("Commit hash")).frame(width: 100, alignment: .leading)
                                     Text(designText("Commit message")).frame(maxWidth: .infinity, alignment: .leading)
                                     Text(designText("Author")).frame(width: 110, alignment: .leading)
@@ -101,15 +101,17 @@ struct RebaseWorkflowView: View {
                                     LazyVStack(spacing: 0) {
                                         ForEach(planRows) { row in
                                             HStack(spacing: 12) {
-                                                VStack(spacing: 2) {
+                                                HStack(spacing: 2) {
                                                     Button { moveRow(row.line, by: -1) } label: { Image(systemName: "chevron.up") }.disabled(row.line == 0)
                                                     Button { moveRow(row.line, by: 1) } label: { Image(systemName: "chevron.down") }.disabled(row.line >= todo.components(separatedBy: "\n").count - 1)
-                                                }.buttonStyle(.plain).font(.system(size: 8)).foregroundStyle(.secondary).frame(width: 12)
+                                                }.buttonStyle(ToolbarRowButtonStyle(height: AuvGitDialogButtonStyle.height, minimumWidth: 13))
+                                                    .font(.system(size: 8)).foregroundStyle(.secondary).frame(width: 28)
                                                 if row.hash != nil {
                                                     Picker(designText("Action"), selection: Binding(get: { row.command }, set: { setCommand($0, line: row.line) })) {
                                                         ForEach(["pick", "reword", "squash", "fixup", "edit", "drop"], id: \.self) { Text($0).tag($0) }
-                                                    }.labelsHidden().tint(actionColor(row.command)).frame(width: 118)
+                                                    }.auvGitCompactPicker(maxWidth: 118).labelsHidden().tint(actionColor(row.command))
                                                         .background(actionColor(row.command).opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+                                                        .frame(width: 118, alignment: .leading)
                                                 } else { DesignActionChip(title: row.command, color: actionColor(row.command)).frame(width: 118, alignment: .leading) }
                                                 Text(row.hash.map { String($0.prefix(8)) } ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).frame(width: 100, alignment: .leading)
                                                 Text(row.subject).font(.system(size: 12)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -139,7 +141,7 @@ struct RebaseWorkflowView: View {
                                     Picker(sessionText("Complete commit message"), selection: $messageSelection) {
                                         Text(designText("Select a commit to preview its message")).tag(Optional<String>.none)
                                         ForEach(targets) { target in Text(target.command + " " + String(target.hash.prefix(12))).tag(Optional(target.hash)) }
-                                    }.labelsHidden()
+                                    }.auvGitCompactPicker().labelsHidden()
                                 }
                                 if let selectedRow {
                                     HStack {

@@ -106,6 +106,7 @@ struct DialogSheetAnchor: NSViewRepresentable {
             return AnyView(
                 body
                     .environment(\.auvGitDismiss, dismissAction)
+                    .buttonStyle(AuvGitDialogButtonStyle())
                     .nativeFocusRoot(focusesOnPresentation: focusesOnPresentation)
                     .environment(\.isEnabled, true)
                     .background(AuvGitStyle.chrome)

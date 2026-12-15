@@ -126,7 +126,7 @@ struct PagedComparisonView: View {
             if compactDisplay && revisions.count > 2 {
                 Picker(largeText("Compare source"), selection: $compactSource) {
                     ForEach(revisions.filter { $0.0 != "worktree" }, id: \.0) { Text($0.1).tag($0.0) }
-                }.frame(width: 120)
+                }.auvGitCompactPicker(maxWidth: 155)
             }
             Button { showSearch.toggle() } label: { ComparisonToolbarIcon(name: "magnifyingglass") }.buttonStyle(ComparisonToolbarButtonStyle())
                 .auvGitPopover(isPresented: $showSearch) {

@@ -151,7 +151,7 @@ struct DiffPane: View {
             Picker(L10n.text("diffScope", table: "Main"), selection: scope) {
                 Text(workspace).tag(false)
                 Text(staged).tag(true)
-            }.labelsHidden().fixedSize().disabled(scopeDisabled || isLoading)
+            }.auvGitCompactPicker(maxWidth: 210).labelsHidden().disabled(scopeDisabled || isLoading)
         }
     }
     private func hunkControls(_ diff: ParsedDiff) -> some View {

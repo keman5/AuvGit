@@ -117,9 +117,9 @@ struct BorderlessToolbarView<CommandContent: View>: View {
                     Image(systemName: "slider.horizontal.3").frame(width: customizationWidth, height: 28).contentShape(Rectangle())
                 }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: customizationWidth))
                     .help(shellToolbarText("customize")).accessibilityLabel(shellToolbarText("customize"))
-                    .padding(3)
+                    .padding(.horizontal, 3)
             }
-        }.padding(.horizontal, 2).frame(height: 40)
+        }.padding(.horizontal, 2).frame(height: 36)
             .contextMenu { Button(shellToolbarText("customize")) { customizing = true }; Toggle(shellToolbarText("iconAndText"), isOn: $model.showsText) }
             .auvGitSheet(isPresented: $customizing) { palette }
             .onAppear { model.setCommands(commands) }
@@ -134,7 +134,7 @@ struct BorderlessToolbarView<CommandContent: View>: View {
                             .disabled(!command.enabled)
                     }
                 }
-            }.padding(3)
+            }.padding(.horizontal, 3)
         }
     }
     private var palette: some View {
@@ -151,7 +151,7 @@ struct BorderlessToolbarView<CommandContent: View>: View {
                         Button { model.remove(at: index) } label: { Image(systemName: "minus.circle") }
                     }
                     .tag(index)
-                    .buttonStyle(ToolbarRowButtonStyle())
+                    .buttonStyle(ToolbarRowButtonStyle(height: AuvGitDialogButtonStyle.height))
                 }
             }.frame(height: 280).onChange(of: model.identifiers) { _, _ in selectedPaletteRows = [] }
             Menu(shellToolbarText("addItem")) {

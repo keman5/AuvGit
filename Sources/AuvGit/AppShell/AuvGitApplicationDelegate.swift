@@ -104,11 +104,7 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
             let comparisonsApproved = approved ? await ComparePresenter.prepareToTerminate() : false
             let workspaceApproved = comparisonsApproved ? await prepareWorkspaceEditsToTerminate(
                 confirm: { DialogAppearance.confirmClose(message: $0.path) },
-                showError: { message in
-                    let alert = NSAlert()
-                    alert.messageText = message
-                    alert.runModal()
-                }
+                showError: { DialogAppearance.showError($0) }
             ) : false
             if workspaceApproved { self.store?.flushSession() }
             sender.reply(toApplicationShouldTerminate: workspaceApproved)

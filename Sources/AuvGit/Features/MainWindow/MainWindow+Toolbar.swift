@@ -174,11 +174,20 @@ extension MainWindow {
                 }.compactMainToolbarItem()
                 if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
                 ToolbarItem(id: "refresh") {
-                    Button { performToolbarCommand("refresh") } label: { toolbarLabel(mainText("refresh"), systemImage: "arrow.clockwise") }
-                        .buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32)).controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6)).help(shortcutText(ShortcutCommand.refresh.title) + " " + shortcuts.binding(.refresh).displayString).disabled(store.repository == nil || store.isBusy)
+                    Button { performToolbarCommand("refresh") } label: {
+                        toolbarLabel(mainText("refresh"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32))
+                    .controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6))
+                    .help(shortcutText(ShortcutCommand.refresh.title) + " " + shortcuts.binding(.refresh).displayString)
+                    .accessibilityLabel(mainText("refresh"))
+                    .disabled(store.repository == nil || store.isBusy)
                 }.compactMainToolbarItem()
                 ToolbarItem(id: "create") {
-                    Button { performToolbarCommand("create") } label: { toolbarLabel(refinementText("Create"), systemImage: "folder.badge.plus") }
+                    Button { performToolbarCommand("create") } label: {
+                        toolbarLabel(refinementText("Create"), systemImage: "folder.badge.plus")
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                         .buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32)).controlSize(.small).buttonBorderShape(.roundedRectangle(radius: 6)).help(workflowText("Create Repository")).disabled(store.isBusy)
                 }.compactMainToolbarItem()
                 ToolbarItem(id: "open") {
@@ -321,7 +330,8 @@ extension MainWindow {
         } else { Button(action: command.action) { shellCommandLabel(command, showsText: showsText) }.buttonStyle(ToolbarRowButtonStyle(height: 28, minimumWidth: 32)).accessibilityLabel(command.title) }
     }
     func shellCommandLabel(_ command: ShellToolbarCommand, showsText: Bool) -> some View {
-        HStack(spacing: 3) {
+        let showsTitle = showsText && command.id != "refresh"
+        return HStack(spacing: 3) {
             if command.id == "tools" {
                 Image(systemName: "ellipsis").font(AuvGitStyle.captionMediumFont)
                     .frame(width: 20, height: 23).accessibilityHidden(true)
@@ -330,12 +340,16 @@ extension MainWindow {
                     .resizable().scaledToFit().frame(width: 19, height: 19)
                     .accessibilityHidden(true)
             }
-            if showsText { Text(command.title).font(AuvGitStyle.captionMediumFont).lineLimit(1) }
-            if showsText, let count = toolbarSyncCount(command.id), count > 0 {
+            if showsTitle {
+                Text(command.title).font(AuvGitStyle.captionMediumFont)
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            }
+            if showsTitle, let count = toolbarSyncCount(command.id), count > 0 {
                 AuvGitBadge(String(count), tint: AuvGitStyle.selectionInk)
             }
-        }.padding(.horizontal, showsText ? 5 : 0)
-            .frame(minWidth: 32).frame(width: showsText ? nil : 32, height: 28).contentShape(Rectangle())
+        }.fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, showsTitle ? 5 : 0)
+            .frame(minWidth: 32).frame(width: showsTitle ? nil : 32, height: 28).contentShape(Rectangle())
     }
     private func toolbarSyncCount(_ id: String) -> Int? {
         guard id == "pull" || id == "push",
@@ -381,14 +395,6 @@ extension MainWindow {
     var toolbarCanStage: Bool { toolbarReady && WorkspaceFileActionTargets.hasEligibleTarget(for: .stage, files: store.files, selection: toolbarSelection) }
     var toolbarCanUnstage: Bool { toolbarReady && WorkspaceFileActionTargets.hasEligibleTarget(for: .unstage, files: store.files, selection: toolbarSelection) }
     var toolbarCanDiscard: Bool { toolbarReady && WorkspaceFileActionTargets.hasEligibleTarget(for: .discard, files: store.files, selection: toolbarSelection) }
-    var handlesStoreEvents: Bool { (usesBorderlessToolbar || !EightPointWindowShell.usesBorderlessMode) && (store.workspaceProjects == nil || store.workspaceProjects?.active === store) }
-    func resetProjectCommandScope() {
-        fileFocus.setDefaultScope(isActiveProject && handlesStoreEvents)
-        for scope in [historyFocus, sidebarFocus, branchesFocus, changesFocus] { scope.setDefaultScope(false) }
-        if isActiveProject, handlesStoreEvents, let shortcutWindow {
-            NativeFocusAppearance.forWindow(shortcutWindow).defaultFileScope = fileFocus
-        }
-    }
     var handlesCreationPresentation: Bool { store.workspaceProjects == nil }
 
 }

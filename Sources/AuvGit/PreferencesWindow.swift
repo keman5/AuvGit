@@ -169,7 +169,7 @@ struct PreferencesWindow: View {
                     Button(prefsText("Restore category defaults")) { restore = true; defaultMode = "workspace"; doubleClick = "compare"; filterCase = "insensitive" }
                 case "Appearance":
                     choices("Theme", $theme, [("system", "Follow System"), ("light", "Light"), ("dark", "Dark")])
-                    Picker(prefsText("Language"), selection: $language) { ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) } }
+                    Picker(prefsText("Language"), selection: $language) { ForEach(AppLanguage.allCases) { Text($0.nativeName).tag($0.rawValue) } }.auvGitCompactPicker()
                     Button(prefsText("Restore category defaults")) { theme = "system"; language = "system" }
                 case "History":
                     Stepper(prefsText("Commits per page") + ": \(pageSize)", value: $pageSize, in: 25...1000, step: 25)
@@ -195,7 +195,7 @@ struct PreferencesWindow: View {
         }
     }
     private func choices(_ title: String, _ value: Binding<String>, _ options: [(String, String)]) -> some View {
-        Picker(prefsText(title), selection: value) { ForEach(options, id: \.0) { Text(prefsText($0.1)).tag($0.0) } }
+        Picker(prefsText(title), selection: value) { ForEach(options, id: \.0) { Text(prefsText($0.1)).tag($0.0) } }.auvGitCompactPicker()
     }
 }
 

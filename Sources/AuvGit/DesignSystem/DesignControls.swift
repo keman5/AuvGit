@@ -23,9 +23,10 @@ struct ToolbarRowButtonStyle: ButtonStyle {
 /// Comparison icons own an exact hit region, including the button style.
 /// A minimum width can still accept an expanded toolbar layout proposal.
 struct ComparisonToolbarButtonStyle: ButtonStyle {
+    var height: CGFloat = 24
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.frame(width: 22, height: 24).fixedSize()
+        configuration.label.frame(width: 22, height: height).fixedSize()
             .contentShape(Rectangle())
             .modifier(AuvGitControlFeedback(pressed: configuration.isPressed))
             .modifier(AuvGitButtonFocus())
@@ -33,7 +34,7 @@ struct ComparisonToolbarButtonStyle: ButtonStyle {
     }
 }
 
-private struct AuvGitButtonFocus: ViewModifier {
+struct AuvGitButtonFocus: ViewModifier {
     var drawsOutline = true
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
@@ -74,10 +75,13 @@ private struct AuvGitControlFeedback: ViewModifier {
 }
 
 struct AuvGitCommitButtonStyle: ButtonStyle {
+    var minimumWidth: CGFloat = 72
+    var height: CGFloat = 28
+    var horizontalPadding: CGFloat = 14
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 14).frame(minWidth: 72, minHeight: 28)
+            .padding(.horizontal, horizontalPadding).frame(minWidth: minimumWidth, minHeight: height)
             .foregroundStyle(enabled ? Color.white : Color.secondary)
             .background(enabled ? Color.accentColor : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(enabled && configuration.isPressed ? 0.14 : 0)))

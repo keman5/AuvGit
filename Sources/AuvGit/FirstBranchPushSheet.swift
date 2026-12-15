@@ -34,7 +34,7 @@ struct FirstBranchPushSheet: View {
             } else {
                 Picker(workflowText("Remote name"), selection: $remote) {
                     ForEach(prompt.request.remotes, id: \.self) { Text($0).tag($0) }
-                }
+                }.auvGitCompactPicker()
                 HStack {
                     StableTextField(sidebarRefinementText("Remote Branch"), text: $branch).textFieldStyle(.roundedBorder)
                     Menu(networkText("chooseExistingBranch")) {

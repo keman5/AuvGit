@@ -1,19 +1,26 @@
 import AppKit
 import SwiftUI
 
-struct AuvGitDialogButtonStyle: PrimitiveButtonStyle {
-    static let minimumWidth: CGFloat = 80
-    static let height: CGFloat = 28
+struct AuvGitDialogButtonStyle: ButtonStyle {
+    static let minimumWidth: CGFloat = 48
+    static let height: CGFloat = 24
+    static let horizontalPadding: CGFloat = 10
     var prominent = false
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let button = Button(role: configuration.role, action: configuration.trigger) {
-            configuration.label.frame(minWidth: Self.minimumWidth)
-        }
-        Group {
-            if prominent { button.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction) }
-            else { button.buttonStyle(.bordered) }
-        }.controlSize(.regular).frame(height: Self.height)
+        let shape = RoundedRectangle(cornerRadius: 6)
+        configuration.label
+            .padding(.horizontal, Self.horizontalPadding)
+            .frame(minWidth: Self.minimumWidth)
+            .frame(height: Self.height)
+            .foregroundStyle(prominent ? Color.white : configuration.role == .destructive ? Color.red : Color.primary)
+            .background(prominent ? Color.accentColor : Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor).opacity(prominent ? 0 : 0.65), lineWidth: 0.5))
+            .overlay(shape.fill(Color.black.opacity(isEnabled && configuration.isPressed ? 0.14 : 0)))
+            .contentShape(Rectangle())
+            .modifier(AuvGitButtonFocus())
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 
@@ -64,7 +71,9 @@ extension NSWindow {
 extension View {
     func auvGitPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
                                       @ViewBuilder content: @escaping () -> Content) -> some View {
-        popover(isPresented: isPresented, arrowEdge: arrowEdge) { content().nativeFocusRoot() }
+        popover(isPresented: isPresented, arrowEdge: arrowEdge) {
+            content().buttonStyle(AuvGitDialogButtonStyle()).nativeFocusRoot()
+        }
             .transaction(value: isPresented.wrappedValue) {
                 $0.animation = nil
                 $0.disablesAnimations = true

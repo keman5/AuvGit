@@ -44,13 +44,13 @@ struct RepositoryContextEditor: View {
                     Text(repositoryContextText("Remote name")).font(.caption).foregroundStyle(.secondary)
                     StableTextField(repositoryContextText("Remote name"), text: $remoteName)
                 } else {
-                    Picker(repositoryContextText("Remote"), selection: $remoteName) { ForEach(remotes) { Text($0.name).tag($0.name) } }
+                    Picker(repositoryContextText("Remote"), selection: $remoteName) { ForEach(remotes) { Text($0.name).tag($0.name) } }.auvGitCompactPicker()
                         .onChange(of: remoteName) { _, _ in selectRemote() }
                 }
                 if let remote = selectedRemote, remote.fetchURLs.count > 1 {
                     Picker(repositoryContextText("Fetch URL"), selection: $fetchIndex) {
                         ForEach(remote.fetchURLs.indices, id: \.self) { index in Text(remote.fetchURLs[index]).tag(index) }
-                    }.onChange(of: fetchIndex) { _, index in
+                    }.auvGitCompactPicker().onChange(of: fetchIndex) { _, index in
                         guard let remote = selectedRemote, remote.fetchURLs.indices.contains(index) else { return }
                         fetchURL = remote.fetchURLs[index]
                     }

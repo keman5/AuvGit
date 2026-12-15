@@ -43,7 +43,11 @@ struct HistoryKeyboardRegion: NSViewRepresentable {
             if shortcuts.binding(.selectChildCommit).matches(event) { navigate(true); return nil }
             if shortcuts.binding(.selectParentCommit).matches(event) { navigate(false); return nil }
             if shortcuts.binding(.find).matches(event) { find(); return nil }
-            guard let command = ShortcutCommand.allCases.first(where: { $0.historyAction != nil && shortcuts.binding($0).matches(event) }),
+            // The main workspace routes shared commands using the active store.
+            // A nested history host may still be displaying an older snapshot.
+            guard let command = ShortcutCommand.allCases.first(where: {
+                $0.historyAction != nil && (!paneScoped || !$0.scopes.contains(.workspace)) && shortcuts.binding($0).matches(event)
+            }),
                   let selectedAction = command.historyAction,
                   canPerform(selectedAction) else { return event }
             action(selectedAction); return nil

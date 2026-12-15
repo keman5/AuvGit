@@ -118,8 +118,8 @@ struct ComparisonSearchPopover: View {
                 ComparisonSearchField(text: Binding(get: { pendingQuery }, set: { query = $0 }), placeholder: comparisonSearchText("Find"), initialFocus: true,
                     onNavigate: navigate, onEscape: close).frame(height: 24)
                 HStack(spacing: 2) {
-                    Button { navigate(false) } label: { ComparisonToolbarIcon(name: "chevron.up") }.buttonStyle(ComparisonToolbarButtonStyle()).configuredShortcut(.compareFindPrevious, using: shortcuts).help(comparisonSearchText("Previous match"))
-                    Button { navigate(true) } label: { ComparisonToolbarIcon(name: "chevron.down") }.buttonStyle(ComparisonToolbarButtonStyle()).configuredShortcut(.compareFindNext, using: shortcuts).help(comparisonSearchText("Next match"))
+                    Button { navigate(false) } label: { ComparisonToolbarIcon(name: "chevron.up") }.buttonStyle(ComparisonToolbarButtonStyle(height: AuvGitDialogButtonStyle.height)).configuredShortcut(.compareFindPrevious, using: shortcuts).help(comparisonSearchText("Previous match"))
+                    Button { navigate(true) } label: { ComparisonToolbarIcon(name: "chevron.down") }.buttonStyle(ComparisonToolbarButtonStyle(height: AuvGitDialogButtonStyle.height)).configuredShortcut(.compareFindNext, using: shortcuts).help(comparisonSearchText("Next match"))
                 }
             }
             HStack {

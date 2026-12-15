@@ -215,8 +215,8 @@ struct MediaCompareView: View {
             if showsControls {
             HStack(spacing: 8) {
                 Toggle(compareExtra("imageOverlay"), isOn: $overlay).toggleStyle(.checkbox)
-                Picker(advancedText("leftRevision"), selection: $left) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }.frame(width: 160)
-                Picker(advancedText("rightRevision"), selection: $right) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }.frame(width: 160)
+                Picker(advancedText("leftRevision"), selection: $left) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }.auvGitCompactPicker(maxWidth: 170)
+                Picker(advancedText("rightRevision"), selection: $right) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }.auvGitCompactPicker(maxWidth: 170)
                 if overlay { Slider(value: $opacity, in: 0...1).frame(width: 160) }
                 Spacer()
                 ExternalComparisonButton(snapshot: snapshot)
@@ -275,9 +275,9 @@ struct ExternalComparisonButton: View {
     }
     var body: some View {
         Menu {
-            Picker(advancedText("leftRevision"), selection: $left) { ForEach(revisions, id: \.0) { revision in Text(revision.1).tag(revision.0) } }
-            Picker(advancedText("rightRevision"), selection: $right) { ForEach(revisions, id: \.0) { revision in Text(revision.1).tag(revision.0) } }
-            Picker(compareExtra("baseVersion"), selection: $base) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }
+            Picker(advancedText("leftRevision"), selection: $left) { ForEach(revisions, id: \.0) { revision in Text(revision.1).tag(revision.0) } }.auvGitCompactPicker(maxWidth: 170)
+            Picker(advancedText("rightRevision"), selection: $right) { ForEach(revisions, id: \.0) { revision in Text(revision.1).tag(revision.0) } }.auvGitCompactPicker(maxWidth: 170)
+            Picker(compareExtra("baseVersion"), selection: $base) { ForEach(revisions, id: \.0) { Text($0.1).tag($0.0) } }.auvGitCompactPicker(maxWidth: 170)
             Button(compareExtra("toolArguments")) { settings = true }
             if !executablePath.isEmpty {
                 Button(advancedText("launchExternal")) { launch(URL(fileURLWithPath: executablePath)) }

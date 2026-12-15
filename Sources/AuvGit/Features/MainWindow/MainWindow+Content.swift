@@ -207,7 +207,7 @@ extension MainWindow {
     }
     var commitPane: some View {
         let state = store.commitPaneState
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 4) {
             if terminals.visible {
                 ScrollView(.vertical) { commitForm }
             } else { commitForm }
@@ -220,7 +220,7 @@ extension MainWindow {
                 Button {
                     store.commit()
                 } label: { Label(mainText("commit"), systemImage: "checkmark") }
-                    .buttonStyle(AuvGitCommitButtonStyle())
+                    .buttonStyle(AuvGitCommitButtonStyle(minimumWidth: 56, height: 22, horizontalPadding: 9))
                     .disabled(!state.canCommit)
             }
         }.controlSize(.small).padding(.horizontal, AuvGitStyle.horizontalInset).padding(.bottom, 10).background(AuvGitStyle.canvas)
@@ -231,7 +231,7 @@ extension MainWindow {
         else { aiScopeRepository = store.repository }
     }
     var commitForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 AuvGitSectionLabel(title: mainText("commit"), systemImage: "checkmark.circle")
                 if store.stagedCount > 0 {
@@ -250,9 +250,9 @@ extension MainWindow {
                 if aiCommit.isLoading { ProgressView().controlSize(.small); Button { aiCommit.cancel() } label: { Image(systemName: "xmark.circle").frame(width: 24, height: 24).contentShape(Rectangle()) }.buttonStyle(ToolbarRowButtonStyle()).help(aiCommitText("Cancel")) }
                 else {
                     Button { requestAICommit() } label: {
-                        Label(aiCommitText("Generate"), systemImage: "sparkles")
+                        Image(systemName: "sparkles")
                             .font(AuvGitStyle.captionMediumFont).foregroundStyle(AuvGitStyle.blue)
-                            .padding(.horizontal, 7).frame(height: 24)
+                            .frame(width: 24, height: 24)
                             .background(AuvGitStyle.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                     }
                         .buttonStyle(ToolbarRowButtonStyle()).help(aiCommitText("Generate commit message")).accessibilityLabel(aiCommitText("Generate commit message"))
@@ -283,7 +283,7 @@ extension MainWindow {
                     .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
                     .buttonStyle(ToolbarRowButtonStyle()).help(refinementText("Commit options"))
                     .accessibilityLabel(refinementText("Commit options")).disabled(store.isBusy)
-            }.frame(height: AuvGitStyle.sectionHeight)
+            }.frame(height: 32)
             CommitMessageEditor(text: $store.commitMessage, focused: Binding(get: { commitFocused }, set: { commitFocused = $0 }), placeholder: mainText("commitPlaceholder"))
                 .auvGitInputSurface().frame(minHeight: 64, maxHeight: .infinity).disabled(store.pendingRepositoryPath != nil)
 

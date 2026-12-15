@@ -51,6 +51,7 @@ struct WorkspaceStatusIcon: View {
     enum Kind { case all, modified, added, deleted, conflict, untracked, renamed, staged, ignored, ordinary }
     let kind: Kind
     var selected = false
+    private var compact = false
     init(kind: Kind) { self.kind = kind }
     init(file: GitFile?) {
         guard let file else { kind = .ignored; return }
@@ -63,7 +64,9 @@ struct WorkspaceStatusIcon: View {
         else if file.isUnstaged { kind = .modified }
         else { kind = .ordinary }
     }
-    init(filter: WorkspaceStatusFilter) {
+    init(filter: WorkspaceStatusFilter, selected: Bool = false) {
+        self.selected = selected
+        compact = true
         switch filter {
         case .all: kind = .all
         case .modified: kind = .modified
@@ -89,14 +92,22 @@ struct WorkspaceStatusIcon: View {
         }
     }
     var body: some View {
+        let symbolSize = compact ? AuvGitSectionLabel.iconPointSize : 17
+        let baseSize: CGFloat = compact ? 15 : 21
+        let badgeSize: CGFloat = compact ? 7 : 11
         ZStack(alignment: .bottomTrailing) {
-            Image(systemName: kind == .all ? "doc.on.doc" : "doc").font(.system(size: 17)).foregroundStyle(selected ? Color.white : Color.secondary)
-                .frame(width: 21, height: 21)
+            Image(systemName: kind == .all ? "doc.on.doc" : "doc")
+                .font(.system(size: symbolSize, weight: compact ? .medium : .regular))
+                .foregroundStyle(selected ? Color.white : Color.secondary)
+                .frame(width: baseSize, height: baseSize)
             if let (mark, tint) = badge {
-                Image(systemName: mark).font(.system(size: 9, weight: .bold)).foregroundStyle(selected ? Color.white : tint)
-                    .frame(width: 11, height: 11).background(selected ? AuvGitStyle.blue : AuvGitStyle.canvas, in: Circle())
-                    .offset(x: 2, y: 1)
+                Image(systemName: mark).font(.system(size: compact ? 6 : 9, weight: .bold))
+                    .foregroundStyle(selected ? Color.white : tint)
+                    .frame(width: badgeSize, height: badgeSize)
+                    .background(selected ? AuvGitStyle.blue : AuvGitStyle.canvas, in: Circle())
+                    .offset(x: compact ? 1 : 2, y: 1)
             }
-        }.frame(width: 24, height: 23).accessibilityHidden(true)
+        }.frame(width: compact ? AuvGitSectionLabel.iconWidth : 24, height: compact ? 16 : 23)
+            .accessibilityHidden(true)
     }
 }

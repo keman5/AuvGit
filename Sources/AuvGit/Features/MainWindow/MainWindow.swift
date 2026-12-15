@@ -143,7 +143,7 @@ struct MainWindow: View {
                 Text(sidebarRefinementText("Remote Branch")).font(.caption).foregroundStyle(.secondary)
                 Picker(sidebarRefinementText("Remote Branch"), selection: $selectedUpstream) {
                     ForEach(store.branches.filter(\.isRemote)) { branch in Text(branch.name).tag("refs/remotes/" + branch.name) }
-                }.labelsHidden()
+                }.auvGitCompactPicker().labelsHidden()
                 HStack {
                     DialogButton(workflowText("Cancel"), role: .cancel) { trackingBranch = nil; trackingRepository = nil }
                     DialogButton(sidebarRefinementText("Set Tracking Branch…"), prominent: true) {
@@ -224,7 +224,7 @@ struct MainWindow: View {
                     ForEach(Array(prompt.commit.parents.enumerated()), id: \.offset) { index, hash in
                         Text(L10n.text("parentChoice", table: "MergeActions", arguments: [index + 1, String(hash.prefix(12))])).tag(index + 1)
                     }
-                }
+                }.auvGitCompactPicker()
                 HStack {
                     DialogButton(mainText("cancel"), role: .cancel) { mergeAction = nil }
                     DialogButton(mainText("continue"), prominent: true) {

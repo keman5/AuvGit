@@ -133,22 +133,51 @@ enum DialogAppearance {
         let save = compareText("Save")
         let discard = compareText("Discard Draft")
         let cancel = compareText("Cancel")
-        let window = DialogPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.animationBehavior = .none
         let dismiss = { NSApp.stopModal(withCode: .alertThirdButtonReturn) }
-        window.dismissAction = dismiss
         let buttons = [AuvGitAlertButton(save) { NSApp.stopModal(withCode: .alertFirstButtonReturn) },
                        AuvGitAlertButton(discard, role: .destructive) { NSApp.stopModal(withCode: .alertSecondButtonReturn) },
                        AuvGitAlertButton(cancel, role: .cancel, action: dismiss)]
-        let host = NSHostingView(rootView: AuvGitAlertView(title: title, message: Text(message), buttons: buttons, close: dismiss)
-            .background(Color(nsColor: .windowBackgroundColor)).nativeFocusRoot())
-        window.contentView = host
-        window.setContentSize(host.fittingSize)
-        style(window)
+        let window = alertPanel(title: title, message: message, buttons: buttons, dismiss: dismiss)
         window.center()
         let response = NSApp.runModal(for: window)
         window.orderOut(nil); window.close()
         return response
+    }
+
+    static func showError(_ error: Error, in parent: NSWindow?) {
+        let error = error as NSError
+        showError(error.localizedDescription, detail: error.localizedRecoverySuggestion, in: parent)
+    }
+
+    static func showError(_ title: String, detail: String? = nil, in parent: NSWindow? = nil) {
+        let buttons = [AuvGitAlertButton(workflowText("Close"))]
+        if let parent {
+            weak var sheet: DialogPanel?
+            let window = alertPanel(title: title, message: detail, buttons: buttons) { [weak parent] in
+                if let parent, let sheet, parent.attachedSheet === sheet { parent.endSheet(sheet) }
+            }
+            sheet = window
+            parent.beginSheet(window) { [weak window] _ in window?.close() }
+        } else {
+            let window = alertPanel(title: title, message: detail, buttons: buttons) { NSApp.stopModal() }
+            window.center()
+            NSApp.runModal(for: window)
+            window.orderOut(nil); window.close()
+        }
+    }
+
+    private static func alertPanel(title: String, message: String?, buttons: [AuvGitAlertButton], dismiss: @escaping () -> Void) -> DialogPanel {
+        let window = DialogPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.dismissAction = dismiss
+        let host = NSHostingView(rootView: AuvGitAlertView(title: title, message: Group {
+            if let message { Text(message) }
+        }, buttons: buttons, close: dismiss)
+            .background(Color(nsColor: .windowBackgroundColor)).nativeFocusRoot())
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        style(window)
+        return window
     }
 }

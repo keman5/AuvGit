@@ -62,7 +62,7 @@ struct StreamingComparisonView: View {
                 if let error { FloatingNotice(message: error, guidance: noticeText("Review the file and reload the comparison before trying again. Save any draft you want to keep before reloading. The message remains available here until the next operation.")) }
                 Text(label("title")).font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Picker(label("revision"), selection: $revision) { ForEach(revisions, id: \.self) { Text(label($0.rawValue)).tag($0) } }.frame(width: 145).disabled(busy)
+                Picker(label("revision"), selection: $revision) { ForEach(revisions, id: \.self) { Text(label($0.rawValue)).tag($0) } }.auvGitCompactPicker(maxWidth: 155).disabled(busy)
                 Toggle(largeText("Changes only"), isOn: $compactDisplay).toggleStyle(.checkbox)
                 Button { showSearch.toggle() } label: { ComparisonToolbarIcon(name: "magnifyingglass") }.buttonStyle(ComparisonToolbarButtonStyle())
                     .auvGitPopover(isPresented: $showSearch) {

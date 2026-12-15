@@ -42,9 +42,9 @@ struct GitPreferencesView: View {
             Section(gitPrefsText("Global identity and signing")) {
                 StableTextField(gitPrefsText("Full name"), text: $identity.name)
                 StableTextField(gitPrefsText("Email"), text: $identity.email)
-                Picker(gitPrefsText("Signing format (openpgp, x509, ssh)"), selection: $identity.signingFormat) { Text(gitPrefsText("Git default")).tag(""); Text("OpenPGP").tag("openpgp"); Text("SSH").tag("ssh"); Text("X.509").tag("x509"); if !["", "openpgp", "ssh", "x509"].contains(identity.signingFormat) { Text(identity.signingFormat).tag(identity.signingFormat) } }
+                Picker(gitPrefsText("Signing format (openpgp, x509, ssh)"), selection: $identity.signingFormat) { Text(gitPrefsText("Git default")).tag(""); Text("OpenPGP").tag("openpgp"); Text("SSH").tag("ssh"); Text("X.509").tag("x509"); if !["", "openpgp", "ssh", "x509"].contains(identity.signingFormat) { Text(identity.signingFormat).tag(identity.signingFormat) } }.auvGitCompactPicker()
                 StableTextField(gitPrefsText("Signing key identifier"), text: $identity.signingKey)
-                Picker(gitPrefsText("Sign commits"), selection: $identity.signCommits) { Text(gitPrefsText("Git default")).tag(""); Text(gitPrefsText("Enabled")).tag("true"); Text(gitPrefsText("Disabled")).tag("false"); if !["", "true", "false"].contains(identity.signCommits) { Text(identity.signCommits).tag(identity.signCommits) } }
+                Picker(gitPrefsText("Sign commits"), selection: $identity.signCommits) { Text(gitPrefsText("Git default")).tag(""); Text(gitPrefsText("Enabled")).tag("true"); Text(gitPrefsText("Disabled")).tag("false"); if !["", "true", "false"].contains(identity.signCommits) { Text(identity.signCommits).tag(identity.signCommits) } }.auvGitCompactPicker()
                 Text(gitPrefsText("These are global Git settings for all repositories. Repository settings may override them. Only changed fields are written; empty fields remove the global key.")).font(.caption).foregroundStyle(.secondary)
                 Button(gitPrefsText("Apply Global Configuration")) {
                     let snapshot = identity, original = originalIdentity; busy = true
@@ -57,13 +57,13 @@ struct GitPreferencesView: View {
                     ForEach(GitRuntimePreferences.timeoutChoices, id: \.self) { seconds in
                         Text(timeoutLabel(seconds)).tag(Optional(seconds))
                     }
-                }
+                }.auvGitCompactPicker()
                 Picker(gitPrefsText("Commit message cleanup"), selection: $cleanup) {
                     Text(gitPrefsText("Git default")).tag("default")
                     Text(gitPrefsText("Trim whitespace")).tag("whitespace")
                     Text(gitPrefsText("Trim whitespace and comments")).tag("strip")
                     Text(gitPrefsText("Preserve message")).tag("verbatim")
-                }
+                }.auvGitCompactPicker()
             }
             Text(gitPrefsText("Applies to new Git commands in AuvGit. Existing commands keep their timeout. No timeout lets commands run until they finish.")).font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -103,7 +103,7 @@ struct NetworkPreferencesView: View {
                     Text(gitPrefsText("Inherit environment and Git configuration")).tag("inherit")
                     Text(gitPrefsText("Disable default proxy")).tag("off")
                     Text(gitPrefsText("Manual HTTP(S) proxy")).tag("manual")
-                }
+                }.auvGitCompactPicker()
                 if mode == "manual" { StableTextField("https://proxy.example:8080", text: $proxy) }
                 Text(gitPrefsText("Only AuvGit Git processes are affected. This does not use macOS automatic proxy settings. Proxy URLs cannot contain passwords. Repository URL-specific or remote proxy settings may override this default; SSH proxy uses SSH config.")).font(.caption).foregroundStyle(.secondary)
             }

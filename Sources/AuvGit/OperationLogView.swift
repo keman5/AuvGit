@@ -303,7 +303,8 @@ private struct OperationLogDisclosureStyle: DisclosureGroupStyle {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
                         .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0)).frame(width: 12)
                     configuration.label
-                }.frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: AuvGitDialogButtonStyle.height).contentShape(Rectangle())
             }.buttonStyle(.plain).background(selection.ids.contains(id) ? Color.accentColor.opacity(0.15) : .clear)
                 .accessibilityValue(historyRefinementText(configuration.isExpanded ? "Expanded" : "Collapsed"))
             if configuration.isExpanded { configuration.content.padding(.leading, 18) }

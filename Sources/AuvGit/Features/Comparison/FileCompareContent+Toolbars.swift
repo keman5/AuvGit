@@ -72,10 +72,9 @@ extension FileCompareContent {
                 Text(compareText("Two Columns")).tag("two")
                 Text(compareText("Three Columns")).tag("three")
                 if !session.isHistorical { Text(compareText("Patch")).tag("patch") }
-            }.pickerStyle(.menu).labelsHidden().frame(width: 115, height: 24).accessibilityLabel(compareText("Layout"))
+            }.auvGitCompactPicker(maxWidth: 155).labelsHidden().frame(height: 24).accessibilityLabel(compareText("Layout"))
             if resolvedLayout == "two" && !session.isHistorical && session.snapshot?.isConflict != true {
-                Picker(compareText("Baseline"), selection: $baseline) { Text("HEAD").tag("head"); Text(compareText("Index")).tag("index") }
-                    .labelsHidden().frame(width: 65, height: 24).accessibilityLabel(compareText("Baseline"))
+                Picker(compareText("Baseline"), selection: $baseline) { Text("HEAD").tag("head"); Text(compareText("Index")).tag("index") }.auvGitCompactPicker(maxWidth: 155).labelsHidden().frame(height: 24).accessibilityLabel(compareText("Baseline"))
             }
             Button { showSearch.toggle() } label: { ComparisonToolbarIcon(name: "magnifyingglass") }.buttonStyle(ComparisonToolbarButtonStyle())
                 .help(comparisonSearchText("Search and replace")).accessibilityLabel(comparisonSearchText("Search and replace"))
@@ -122,7 +121,7 @@ extension FileCompareContent {
                 Text(resolverText("All three")).tag("all")
                 Text(resolverText("Result + Theirs")).tag("right")
                 Text(comparisonParityText("mergeBelow")).tag("below")
-            }.pickerStyle(.menu).labelsHidden().frame(width: 145, height: 24).accessibilityLabel(resolverText("Resolver layout"))
+            }.auvGitCompactPicker(maxWidth: 155).labelsHidden().frame(height: 24).accessibilityLabel(resolverText("Resolver layout"))
             Button(comparisonParityText("compareBase")) { if let snapshot = session.snapshot { BaseComparisonPresenter.show(snapshot: snapshot, path: session.path) } }
             Button(compareText("Auto Merge")) { if session.isDirty { confirmMerge = true } else { Task { await session.autoMerge() } } }
                 .fixedSize().disabled(session.isBusy)

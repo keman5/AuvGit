@@ -123,8 +123,7 @@ class WorkspacePreviewTable: NSTableView, NSViewToolTipOwner {
                 return
             }
         } catch {
-            let alert = NSAlert(error: error)
-            if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            DialogAppearance.showError(error, in: window)
             return
         }
         guard let panel = QLPreviewPanel.shared() else { return }

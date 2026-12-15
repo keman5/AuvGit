@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 import Combine
 
@@ -33,13 +34,8 @@ struct KeyViewProxy: NSViewRepresentable {
                     super.drawBezel(withFrame: frame, in: controlView)
                     return
                 }
-                // AppKit can extend the drawing frame into the space between buttons.
-                // Center the bezel and outline on the width reported to SwiftUI.
-                let width = min(frame.width, button.intrinsicContentSize.width)
-                let height = min(frame.height, AuvGitDialogButtonStyle.height - 8)
-                let rect = NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
-                                  width: width, height: height)
-                let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+                let rect = button.actionBezelRect
+                let path = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
                 let accent = button.isPrimaryAction && button.isEnabled
                 let fill: NSColor
                 if button.isPrimaryAction && !button.isEnabled {
@@ -53,7 +49,7 @@ struct KeyViewProxy: NSViewRepresentable {
 
                 if button.showsActionOutline {
                     let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75),
-                                               xRadius: 4.25, yRadius: 4.25)
+                                               xRadius: 5.25, yRadius: 5.25)
                     outline.lineWidth = 1.5
                     NSColor.keyboardFocusIndicatorColor.setStroke()
                     outline.stroke()
@@ -81,7 +77,26 @@ struct KeyViewProxy: NSViewRepresentable {
                 let readableTitle = NSMutableAttributedString(attributedString: title)
                 readableTitle.addAttribute(.foregroundColor, value: color,
                                            range: NSRange(location: 0, length: readableTitle.length))
-                return super.drawTitle(readableTitle, withFrame: frame, in: controlView)
+                // Use the same center as the custom bezel. The native cell's
+                // title frame includes offsets for AppKit's own bezel.
+                let line = CTLineCreateWithAttributedString(readableTitle)
+                let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+                guard !ink.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return .zero }
+                let bezel = button.actionBezelRect
+                let center = CGPoint(x: bezel.midX, y: bezel.midY)
+                let previousTextMatrix = context.textMatrix
+                let previousTextPosition = context.textPosition
+                context.saveGState()
+                context.translateBy(x: center.x, y: center.y)
+                if controlView.isFlipped { context.scaleBy(x: 1, y: -1) }
+                context.textMatrix = .identity
+                context.textPosition = CGPoint(x: -ink.midX, y: -ink.midY)
+                CTLineDraw(line, context)
+                context.restoreGState()
+                context.textMatrix = previousTextMatrix
+                context.textPosition = previousTextPosition
+                return CGRect(x: center.x - ink.width / 2, y: center.y - ink.height / 2,
+                              width: ink.width, height: ink.height)
             }
         }
         var activate: (() -> Void)?
@@ -113,11 +128,22 @@ struct KeyViewProxy: NSViewRepresentable {
                 window?.firstResponder === self && NativeFocusAppearance.isVisible(in: window)
             return showsDefaultActionFocus || keyboardFocus
         }
+        private var actionBezelRect: NSRect {
+            // A hosting view can give the cell extra space beyond its layout size.
+            let size = intrinsicContentSize
+            let width = min(bounds.width, size.width)
+            let height = min(bounds.height, size.height)
+            return NSRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+                .insetBy(dx: 0.5, dy: 0.5)
+        }
+        override var alignmentRectInsets: NSEdgeInsets {
+            isCheckbox ? super.alignmentRectInsets : NSEdgeInsets()
+        }
         override var intrinsicContentSize: NSSize {
-            var size = super.intrinsicContentSize
-            size.width = max(minimumWidth, size.width)
-            if !isCheckbox { size.height = AuvGitDialogButtonStyle.height }
-            return size
+            if isCheckbox { return super.intrinsicContentSize }
+            let titleWidth = (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
+            let width = max(minimumWidth, ceil(titleWidth) + AuvGitDialogButtonStyle.horizontalPadding * 2)
+            return NSSize(width: width, height: AuvGitDialogButtonStyle.height)
         }
         override var acceptsFirstResponder: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
         override var canBecomeKeyView: Bool { acceptsFirstResponder && window != nil }

@@ -4,6 +4,15 @@ import GitCore
 import AuvGitLocalization
 
 extension MainWindow {
+    var handlesStoreEvents: Bool { (usesBorderlessToolbar || !EightPointWindowShell.usesBorderlessMode) && (store.workspaceProjects == nil || store.workspaceProjects?.active === store) }
+    func resetProjectCommandScope() {
+        fileFocus.setDefaultScope(isActiveProject && handlesStoreEvents)
+        for scope in [historyFocus, sidebarFocus, branchesFocus, changesFocus] { scope.setDefaultScope(false) }
+        if isActiveProject, handlesStoreEvents, let shortcutWindow {
+            NativeFocusAppearance.forWindow(shortcutWindow).defaultFileScope = fileFocus
+        }
+    }
+
     func historyPane(compact: Bool) -> some View {
         VStack(spacing: 0) {
             if compact {
@@ -27,6 +36,14 @@ extension MainWindow {
         guard handlesStoreEvents else { return false }
         if fromMenu, command == .stage || command == .unstage {
             performToolbarCommand(command.rawValue); return true
+        }
+        let journalHasFocus = shortcutWindow?.firstResponder is CompactHistoryTableView
+        if !fromMenu, journalHasFocus, let action = command.historyAction {
+            guard HistoryBatchCopy.allowsKeyboardAction(action, selectedCount: store.selectedHistoryIDs.count) else { return true }
+            if let commit = store.commits.first(where: { $0.hash == store.selectedCommit }) {
+                historyAction(action, commit)
+                return true
+            }
         }
         if command == .reset || command == .resetAdvanced {
             guard let repository = store.repository, !store.isBusy else { return store.repository != nil }

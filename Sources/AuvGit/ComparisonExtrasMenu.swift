@@ -69,9 +69,9 @@ private struct EncodingConversionSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(compareExtra("encoding")).font(.headline)
             Text(compareExtra("encodingHelp")).font(.caption).foregroundStyle(.secondary)
-            Picker(compareExtra("decodeAs"), selection: $source) { ForEach(ComparisonEncoding.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-            Picker(compareExtra("saveAs"), selection: $destination) { ForEach(ComparisonEncoding.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-            Picker(compareExtra("lineEndings"), selection: $ending) { ForEach(ComparisonLineEnding.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) } }
+            Picker(compareExtra("decodeAs"), selection: $source) { ForEach(ComparisonEncoding.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.auvGitCompactPicker()
+            Picker(compareExtra("saveAs"), selection: $destination) { ForEach(ComparisonEncoding.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.auvGitCompactPicker()
+            Picker(compareExtra("lineEndings"), selection: $ending) { ForEach(ComparisonLineEnding.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) } }.auvGitCompactPicker()
             ScrollView { Text(decoded?.prefix(1000).description ?? compareExtra("cannotDecode")).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(height: 130)
             if let error { Text(error).foregroundStyle(.orange) }
             HStack {
@@ -106,7 +106,7 @@ private struct RenameIdentitySheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(compareExtra("establishRename")).font(.headline)
             Text(compareExtra("renameHelp")).font(.caption).foregroundStyle(.secondary)
-            Picker(compareExtra("originalPath"), selection: $original) { Text(compareExtra("chooseOriginal")).tag(""); ForEach(candidates, id: \.self) { Text($0).tag($0) } }
+            Picker(compareExtra("originalPath"), selection: $original) { Text(compareExtra("chooseOriginal")).tag(""); ForEach(candidates, id: \.self) { Text($0).tag($0) } }.auvGitCompactPicker()
             Text(session.path).font(.system(.caption, design: .monospaced))
             if let error { Text(error).foregroundStyle(.orange) }
             HStack { DialogButton(compareExtra("cancel"), role: .cancel) { dismiss() }; DialogButton(compareExtra("apply"), prominent: true) { apply() }.disabled(original.isEmpty || session.isBusy) }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)

@@ -22,7 +22,7 @@ struct ExtensionsSettings: View {
         Form {
             if page == .workflow {
             Section("Git Flow") {
-                Picker(compareText("Kind"), selection: $kind) { ForEach(GitFlowKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                Picker(compareText("Kind"), selection: $kind) { ForEach(GitFlowKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.auvGitCompactPicker()
                 field("Name", text: $flowName)
                 field("Main Branch", text: $mainBranch)
                 field("Develop Branch", text: $developBranch)

@@ -7,6 +7,20 @@ import XCTest
 /// Keeps native clicks, SwiftUI accessibility limits and action-route coverage distinct.
 @MainActor
 final class MainWindowGitButtonClickTests: XCTestCase {
+    func testShellToolbarCreateReservesWidthForItsFullTitle() {
+        _ = NSApplication.shared
+        let store = RepositoryStore(persistsSession: false)
+        defer { store.closeTransientSession() }
+        let main = MainWindow(store: store)
+        let create = ShellToolbarCommand(id: "create", title: "创建", symbol: "folder.badge.plus", enabled: true, action: {})
+        let title = NSHostingView(rootView: Text(create.title).font(AuvGitStyle.captionMediumFont))
+        let labeled = NSHostingView(rootView: main.shellCommandLabel(create, showsText: true))
+        let iconOnly = NSHostingView(rootView: main.shellCommandLabel(create, showsText: false))
+
+        XCTAssertGreaterThanOrEqual(labeled.fittingSize.width, 19 + 3 + title.fittingSize.width + 10)
+        XCTAssertEqual(iconOnly.fittingSize.width, 32)
+    }
+
     /// These are the production toolbar callbacks. They are action-route coverage,
     /// separate from physical/AX button coverage.
     func testUnshownShellToolbarActionRoutesChangeIndexRefreshFilesAndSelectCommitMode() async throws {
@@ -109,12 +123,11 @@ final class MainWindowGitButtonClickTests: XCTestCase {
         XCTAssertFalse(NSApplication.shared.keyWindow === window)
         XCTAssertEqual(NSApplication.shared.isActive, wasActive)
         XCTAssertFalse(store.files.isEmpty)
-        guard let table = descendants(host).compactMap({ $0 as? NativeBranchTable.Table }).first,
-              descendants(host).compactMap({ $0 as? NSButton }).contains(where: { $0.accessibilityLabel() == "Local Branches" }) else {
-            return XCTFail("Expected the real branch table and Local Branches button")
-        }
+        let table = try XCTUnwrap(descendants(host).compactMap { $0 as? NativeBranchTable.Table }.first)
+        let disclosure = try XCTUnwrap(descendants(table).compactMap { $0 as? NSButton }.first {
+            $0.identifier?.rawValue == "group:local"
+        })
         XCTAssertEqual(table.numberOfRows, 2)
-        let disclosure = try XCTUnwrap(descendants(host).compactMap({ $0 as? NSButton }).first { $0.accessibilityLabel() == "Local Branches" })
         disclosure.performClick(nil)
         try await Task.sleep(for: .milliseconds(40))
         host.layoutSubtreeIfNeeded()

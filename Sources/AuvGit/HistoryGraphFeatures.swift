@@ -154,14 +154,20 @@ struct HistoryGraphDropPreview: View {
             Text(graphFeatureText("Target") + ": " + initial.targetCommitID).font(.system(.body, design: .monospaced)).textSelection(.enabled)
             Picker(graphFeatureText("Operation"), selection: $operation) {
                 ForEach(initial.source.operations, id: \.self) { Text($0.title).tag($0) }
-            }
+            }.auvGitCompactPicker()
             Text(graphFeatureText("preview." + operation.rawValue)).font(.callout).foregroundStyle(.secondary)
             if operation == .rebase, case .localBranch = initial.source, !initial.sourceIsCurrentBranch {
                 Text(graphFeatureText("Rebase checks out source branch")).font(.callout).foregroundStyle(.secondary)
             }
             if let validationMessage { Text(validationMessage).font(.callout).foregroundStyle(.orange) }
-            HStack { Spacer(); Button(graphFeatureText("Cancel"), action: cancel).keyboardShortcut(.cancelAction)
-                Button(graphFeatureText("Confirm")) { var request = initial; request.operation = operation; confirm(request) }.disabled(validationMessage != nil)
+            HStack {
+                Spacer()
+                DialogButton(graphFeatureText("Cancel"), role: .cancel, action: cancel)
+                DialogButton(graphFeatureText("Confirm"), prominent: true) {
+                    var request = initial
+                    request.operation = operation
+                    confirm(request)
+                }.disabled(validationMessage != nil)
             }
         }.padding(24).frame(width: 500)
     }

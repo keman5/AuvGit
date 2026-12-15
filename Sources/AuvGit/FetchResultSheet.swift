@@ -54,7 +54,7 @@ struct FetchResultSheet: View {
                     Picker(sidebarRefinementText("Remote Branch"), selection: $trackingBranch) {
                         Text(networkText("fetchChooseTracking")).tag("")
                         ForEach(missing.availableBranches, id: \.self) { Text($0).tag($0) }
-                    }
+                    }.auvGitCompactPicker()
                     Text(networkText("fetchTrackingOnly")).font(.caption).foregroundStyle(.secondary)
                 }
             }

@@ -225,27 +225,26 @@ final class HistoryKeyboardShortcutsTests: XCTestCase {
         siblingRegion.action = { siblingActions.append($0) }
 
         XCTAssertTrue(window.makeFirstResponder(table))
-        let cmdShiftR = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "R", charactersIgnoringModifiers: "R", isARepeat: false, keyCode: 15))
+        let cmdShiftC = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "C", charactersIgnoringModifiers: "C", isARepeat: false, keyCode: 8))
 
         // Sibling hosting subtree occupying identical bounds must pass the event through.
-        XCTAssertNotNil(siblingRegion.handle(cmdShiftR))
+        XCTAssertNotNil(siblingRegion.handle(cmdShiftC))
         XCTAssertTrue(siblingActions.isEmpty)
 
         // Inactive region in the same subtree must also pass the event through.
         activeRegion.isActive = false
-        XCTAssertNotNil(activeRegion.handle(cmdShiftR))
+        XCTAssertNotNil(activeRegion.handle(cmdShiftC))
         XCTAssertTrue(activeActions.isEmpty)
 
         // Active region whose canPerform returns false must fall through instead of swallowing nil.
         activeRegion.isActive = true
         activeRegion.canPerform = { _ in false }
-        XCTAssertNotNil(activeRegion.handle(cmdShiftR))
+        XCTAssertNotNil(activeRegion.handle(cmdShiftC))
         XCTAssertTrue(activeActions.isEmpty)
 
-        // Active region whose canPerform returns true handles and consumes Cmd+Shift+R.
         activeRegion.canPerform = { _ in true }
-        XCTAssertNil(activeRegion.handle(cmdShiftR))
-        XCTAssertEqual(activeActions, [.resetAdvanced])
+        XCTAssertNil(activeRegion.handle(cmdShiftC))
+        XCTAssertEqual(activeActions, [.copyHash])
         XCTAssertFalse(window.isVisible)
     }
 }

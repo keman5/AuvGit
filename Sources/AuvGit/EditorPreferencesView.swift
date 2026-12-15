@@ -50,7 +50,7 @@ struct EditorPreferencesView: View {
                                 Text(editorPrefsText("System monospace")).tag("")
                                 if !fontName.isEmpty && !fonts.contains(fontName) { Text(fontName).tag(fontName) }
                                 ForEach(fonts, id: \.self) { Text($0).tag($0) }
-                            }.labelsHidden().frame(width: 220, alignment: .trailing)
+                            }.auvGitCompactPicker(maxWidth: 220).labelsHidden()
                         }
                         Divider()
                         DesignSettingRow(editorPrefsText("Font size"), detail: designText("Size of the editor text")) {
@@ -77,7 +77,7 @@ struct EditorPreferencesView: View {
                                 Text(editorPrefsText("Three columns")).tag("three")
                                 Text(editorPrefsText("Two columns")).tag("two")
                                 Text(editorPrefsText("Patch")).tag("patch")
-                            }.labelsHidden().frame(width: 220, alignment: .trailing)
+                            }.auvGitCompactPicker(maxWidth: 220).labelsHidden()
                         }
                         Divider()
                         settingToggle("Side by side diff", $sideBySide)

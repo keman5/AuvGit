@@ -251,23 +251,34 @@ struct WorkspaceFilesPane<TreeContent: View>: View {
                     }.disabled(repository == nil)
                 } label: {
                     if loadingIgnored { ProgressView().controlSize(.mini).frame(width: 24, height: 22) }
-                    else { Image(systemName: "ellipsis").frame(width: 24, height: 22) }
+                    else {
+                        Image(systemName: "ellipsis").font(.system(size: AuvGitSectionLabel.iconPointSize, weight: .medium))
+                            .frame(width: 24, height: 22)
+                    }
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel(text("allActions"))
             }
-            .padding(2).background(AuvGitStyle.controlFill, in: RoundedRectangle(cornerRadius: 7))
+            .padding(2)
         }
     }
     private func filterPill(_ item: WorkspaceStatusFilter, count: Int) -> some View {
         let selected = category == item && !showIgnored
+        let title = categoryTitle(item)
         return Button { showIgnored = false; category = item } label: {
-            Text(categoryTitle(item) + " " + String(count)).font(.system(size: 11, weight: selected ? .semibold : .medium))
-                .monospacedDigit().foregroundStyle(selected ? Color.primary : .secondary)
-                .padding(.horizontal, 7).frame(height: 22)
-                .background(selected ? AuvGitStyle.canvas : Color.clear, in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(Rectangle())
+            HStack(spacing: 3) {
+                WorkspaceStatusIcon(filter: item)
+                Text(count, format: .number)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(selected ? Color.primary : .secondary)
+            }
+            .padding(.horizontal, 5)
+            .frame(height: 22)
+            .background(selected ? AuvGitStyle.canvas : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
         }.buttonStyle(.plain).fixedSize()
-            .accessibilityLabel(categoryTitle(item)).accessibilityValue(String(count))
+            .help(title + " · " + String(count))
+            .accessibilityLabel(title).accessibilityValue(String(count))
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func categoryTitle(_ item: WorkspaceStatusFilter) -> String { compactText(item.rawValue) }

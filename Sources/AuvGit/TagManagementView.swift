@@ -47,7 +47,7 @@ struct TagManagementView: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 DesignPageHeading(title: workflowText("Tag Management"), subtitle: designText("View and manage repository Git tags"))
-                Button { showCreate = true } label: { Label(workflowText("Create tag"), systemImage: "plus") }.buttonStyle(.borderedProminent)
+                Button { showCreate = true } label: { Label(workflowText("Create tag"), systemImage: "plus") }.buttonStyle(AuvGitDialogButtonStyle(prominent: true))
                     .accessibilityLabel(workflowText("Create tag"))
                 Button { fetch() } label: { Label(workflowText("Fetch tags"), systemImage: "arrow.down.to.line") }.disabled(remotes.isEmpty)
             }.padding(.horizontal, 24).padding(.vertical, 14)
@@ -59,12 +59,12 @@ struct TagManagementView: View {
                         Text(designText("All types")).tag("all")
                         Text(designText("Lightweight")).tag("commit")
                         Text(designText("Annotated")).tag("tag")
-                    }.frame(width: 170)
+                    }.auvGitCompactPicker()
                     Spacer()
                     HStack {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         StableTextField(designText("Search tags, annotations or commits"), text: $query, rounded: false)
-                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary) }
+                        if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(ToolbarRowButtonStyle(height: AuvGitDialogButtonStyle.height, minimumWidth: 16)).foregroundStyle(.secondary) }
                     }.padding(8).frame(width: 300).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
                         .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(nsColor: .separatorColor).opacity(0.6)))
                 }
@@ -89,7 +89,7 @@ struct TagManagementView: View {
                                     Text(tag.commitHash.map { String($0.prefix(10)) } ?? "—").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
                                     if let hash = tag.commitHash {
                                         Button { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(hash, forType: .string) } label: { Image(systemName: "doc.on.doc") }
-                                            .buttonStyle(.plain).foregroundStyle(.secondary).help(designText("Copy commit hash"))
+                                            .buttonStyle(ToolbarRowButtonStyle(height: AuvGitDialogButtonStyle.height, minimumWidth: 16)).foregroundStyle(.secondary).help(designText("Copy commit hash"))
                                     }
                                 }
                             }.width(min: 150, ideal: 180)
@@ -104,7 +104,7 @@ struct TagManagementView: View {
                         if remotes.isEmpty {
                             Text(panelText("No configured remotes")).foregroundStyle(.secondary)
                         } else {
-                            Picker(workflowText("Remote name"), selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }.frame(width: 200)
+                            Picker(workflowText("Remote name"), selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }.auvGitCompactPicker()
                         }
                         Spacer()
                         Button { preview(delete: false) } label: { Label(workflowText("Preview tag push"), systemImage: "square.and.arrow.up") }.disabled(singleSelection == nil || remotes.isEmpty)

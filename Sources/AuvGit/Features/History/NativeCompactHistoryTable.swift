@@ -153,11 +153,8 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         scroll.documentView = table
         context.coordinator.table = table
         scroll.contentView.postsBoundsChangedNotifications = true
-        context.coordinator.observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak coordinator = context.coordinator, weak table] _ in
-            MainActor.assumeIsolated {
-                table?.refreshHistoryToolTips()
-                coordinator?.requestMore()
-            }
+        context.coordinator.observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.scheduleViewportUpdate() }
         }
         return scroll
     }
@@ -192,6 +189,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             column.minWidth = horizontalContentWidth
             table.sizeLastColumnToFit()
         }
+        let rowIDs = self.rowIDs
         if previous.isLoading, !isLoading {
             coordinator.gate.loadFinished(commitCount: rowIDs.count)
         }
@@ -213,7 +211,10 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
             }
         }
         let row = rowIDs.firstIndex { $0 == selection }
-        table.selectRowIndexes(IndexSet(rowIDs.indices.filter { coordinator.rangeSelection.ids.contains(rowIDs[$0]) }), byExtendingSelection: false)
+        let selectedRows = IndexSet(rowIDs.indices.filter { coordinator.rangeSelection.ids.contains(rowIDs[$0]) })
+        if table.selectedRowIndexes != selectedRows {
+            table.selectRowIndexes(selectedRows, byExtendingSelection: false)
+        }
         coordinator.updatingSelection = false
         if previous.navigationGeneration != navigationGeneration { coordinator.pendingScroll = true }
         if coordinator.pendingScroll || coordinator.appliedSelection != selection, let row {
@@ -227,6 +228,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
         if let observer = coordinator.observer { NotificationCenter.default.removeObserver(observer) }
         (coordinator.table as? CompactHistoryTableView)?.toolTipsEnabled = false
+        coordinator.table = nil
     }
 
 }

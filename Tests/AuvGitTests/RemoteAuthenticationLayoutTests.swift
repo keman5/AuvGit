@@ -37,7 +37,7 @@ final class RemoteAuthenticationLayoutTests: XCTestCase {
         XCTAssertEqual(firstButtons.count, 2)
         for (before, after) in zip(firstButtons, errorButtons) {
             XCTAssertEqual(before.frame.height, after.frame.height, accuracy: 0.5)
-            XCTAssertLessThanOrEqual(before.frame.height, 32)
+            XCTAssertEqual(before.frame.height, AuvGitDialogButtonStyle.height, accuracy: 0.5)
         }
         let initialHeight = empty.fittingSize.height
         let initialFrames = firstButtons.map { $0.convert($0.bounds, to: empty) }

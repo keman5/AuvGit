@@ -20,7 +20,7 @@ struct AICommitSettingsSheet: View {
                 Text(aiCommitText("Choose a service")).tag("")
                 Text(aiCommitText("Local Codex CLI")).tag("codex")
                 Text(aiCommitText("OpenAI-compatible API")).tag("api")
-            }
+            }.auvGitCompactPicker()
             if configuration.provider == "codex" {
                 Text(aiCommitText("Uses your current Codex login and model provider; tools and project settings remain isolated.")).font(.caption).foregroundStyle(.secondary)
                 StableTextField(aiCommitText("Codex executable"), text: $configuration.executable)
@@ -43,7 +43,7 @@ struct AICommitSettingsSheet: View {
                 catch { self.error = OperationFailure.message(error) }
             }.disabled(configuration.provider.isEmpty || configuration.model.trimmingCharacters(in: .whitespaces).isEmpty || !(30...4000).contains(configuration.maximumPatchKB)
                        || (configuration.message.format == .custom && template == nil)) }.buttonStyle(AuvGitDialogButtonStyle()).frame(maxWidth: .infinity)
-        }.textFieldStyle(.roundedBorder).padding(22).frame(width: 520)
+        }.textFieldStyle(.roundedBorder).padding(22).frame(width: 460)
     }
 
     private var messageSettings: some View {
@@ -52,12 +52,12 @@ struct AICommitSettingsSheet: View {
                 ForEach(AICommitMessagePreferences.Language.allCases, id: \.self) { language in
                     Text(aiCommitText(language.label)).tag(language)
                 }
-            }
+            }.auvGitCompactPicker()
             Picker(aiCommitText("Commit message format"), selection: $configuration.message.format) {
                 ForEach(AICommitMessagePreferences.Format.allCases, id: \.self) { format in
                     Text(aiCommitText(format.label)).tag(format)
                 }
-            }
+            }.auvGitCompactPicker()
             if configuration.message.format == .automatic {
                 Text(aiCommitText("Looks for Commitlint settings and conventions in recent commits."))
                     .font(.caption).foregroundStyle(.secondary)

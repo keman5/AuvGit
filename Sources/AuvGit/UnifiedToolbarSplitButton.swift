@@ -35,7 +35,8 @@ struct UnifiedToolbarSplitButton<LabelContent: View, MenuContent: View>: View {
                     .auvGitButtonFocusOutline(showsKeyboardFocus(.menu))
                     .auvGitPopover(isPresented: $menuPresented, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 4) { menu() }
-                            .buttonStyle(.plain).lineLimit(1).truncationMode(.tail)
+                            .buttonStyle(ToolbarRowButtonStyle(height: AuvGitDialogButtonStyle.height, minimumWidth: 0))
+                            .lineLimit(1).truncationMode(.tail)
                             .frame(width: menuWidth - 20, alignment: .leading).padding(10)
                             .onTapGesture { menuPresented = false }
                     }

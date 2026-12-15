@@ -72,14 +72,16 @@ struct AuvGitNavigationSurface: View {
 }
 
 struct AuvGitSectionLabel: View {
+    static let iconPointSize: CGFloat = 12
+    static let iconWidth: CGFloat = 16
     let title: String
     let systemImage: String
     var body: some View {
         Label {
             Text(title).font(.system(size: 12, weight: .semibold))
         } icon: {
-            Image(systemName: systemImage).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary).frame(width: 16)
+            Image(systemName: systemImage).font(.system(size: Self.iconPointSize, weight: .medium))
+                .foregroundStyle(.secondary).frame(width: Self.iconWidth)
         }.lineLimit(1)
     }
 }

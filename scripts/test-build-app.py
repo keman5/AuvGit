@@ -47,7 +47,7 @@ function xcrun() {
 
     def test_installation_stops_on_failure_and_can_be_skipped(self):
         script = Path(__file__).with_name("build.sh").read_text()
-        install = script[script.index('codesign --force --sign - "$APP"'):]
+        install = script[script.index('touch "$APP/Contents/Resources"'):]
         for enabled, quit_status, verify_status in [
             (True, 0, 0), (False, 0, 0), (True, 1, 0), (True, 0, 1)
         ]:
@@ -83,7 +83,7 @@ function open() {{ print "CALL:open $*"; }}
                 self.assertEqual("CALL:copy /tmp/AuvGit-build-test.app /Applications/AuvGit.app" in result.stdout, success)
                 self.assertEqual("CALL:remove -rf -- /Applications/AuvGit.app" in result.stdout, success)
                 self.assertEqual("CALL:compare" in result.stdout, success)
-                self.assertEqual("CALL:open" in result.stdout, success)
+                self.assertEqual("CALL:open -g /Applications/AuvGit.app" in result.stdout, success)
                 self.assertIn("CALL:package", result.stdout)
                 if success:
                     self.assertLess(result.stdout.index("CALL:quit"), result.stdout.index("CALL:remove"))

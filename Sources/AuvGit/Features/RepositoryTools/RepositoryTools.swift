@@ -90,8 +90,7 @@ struct RepositoryTools: View {
                 Picker(workflowText("Operation"), selection: $operation) {
                     Section(workflowText("Inspect")) { ForEach(RepositoryWorkflow.allCases.filter { !$0.writes }) { item in Text(workflowText(item.rawValue)).tag(item) } }
                     Section(workflowText("Change")) { ForEach(RepositoryWorkflow.allCases.filter { $0.writes }) { item in Text(workflowText(item.rawValue)).tag(item) } }
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                }.auvGitCompactPicker()
                 .disabled(busy || store.isBusy)
                 .onChange(of: operation) { _, _ in
                     output = ""; resultFailed = false; compared = nil; inspected = nil

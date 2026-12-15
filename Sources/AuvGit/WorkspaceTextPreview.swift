@@ -277,7 +277,7 @@ final class WorkspaceTextPreviewController: NSWindowController, NSWindowDelegate
             if changed, let repositoryURL { NotificationCenter.default.post(name: .auvGitWorktreeChanged, object: repositoryURL) }
             return true
         } catch {
-            if let window { NSAlert(error: error).beginSheetModal(for: window) }
+            if let window { DialogAppearance.showError(error, in: window) }
             return false
         }
     }
