@@ -11,8 +11,8 @@ final class LogLayoutAndSelectionTests: XCTestCase {
         let suite = "LogLayoutTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        func split() -> LogComparisonSplitView {
-            let view = LogComparisonSplitView(defaults: defaults)
+        func split() -> LogVerticalSplitView {
+            let view = LogVerticalSplitView(defaults: defaults)
             view.addArrangedSubview(NSView()); view.addArrangedSubview(NSView())
             view.setFrameSize(NSSize(width: 900, height: 800)); view.layout()
             return view
@@ -21,7 +21,7 @@ final class LogLayoutAndSelectionTests: XCTestCase {
         XCTAssertEqual(view.subviews[1].frame.height, 360, accuracy: 0.01)
         view.setPosition(400, ofDividerAt: 0)
         let adjusted = view.subviews[1].frame.height
-        XCTAssertEqual(defaults.double(forKey: LogComparisonSplitView.heightKey), adjusted, accuracy: 0.01)
+        XCTAssertEqual(defaults.double(forKey: SettingsKeys.logComparisonHeight.name), adjusted, accuracy: 0.01)
         view.setFrameSize(NSSize(width: 900, height: 540)); view.layout()
         XCTAssertGreaterThanOrEqual(view.subviews[0].frame.height, 300)
         view.setFrameSize(NSSize(width: 900, height: 950)); view.layout()
@@ -33,15 +33,68 @@ final class LogLayoutAndSelectionTests: XCTestCase {
         let suite = "LogLayoutTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(420, forKey: LogComparisonSplitView.heightKey)
-        let split = LogComparisonSplitView(defaults: defaults)
+        defaults.set(420, forKey: SettingsKeys.logComparisonHeight.name)
+        let split = LogVerticalSplitView(defaults: defaults)
         split.addArrangedSubview(NSView()); split.addArrangedSubview(NSView())
         for height: CGFloat in [100, 600, 900] {
             split.setFrameSize(NSSize(width: 900, height: height)); split.layout()
         }
         XCTAssertEqual(split.subviews[1].frame.height, 420, accuracy: 0.01)
-        XCTAssertEqual(defaults.double(forKey: LogComparisonSplitView.heightKey), 420)
+        XCTAssertEqual(defaults.double(forKey: SettingsKeys.logComparisonHeight.name), 420)
         XCTAssertFalse(split.delegate === split)
+    }
+
+    func testCommitDetailsStartAt144PointsAndRememberDividerPosition() throws {
+        let suite = "LogLayoutTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func makeSplit() -> LogVerticalSplitView {
+            let split = LogVerticalSplitView(layout: .commitDetails, defaults: defaults)
+            split.addArrangedSubview(NSView())
+            split.addArrangedSubview(NSView())
+            split.setFrameSize(NSSize(width: 420, height: 420))
+            split.layout()
+            return split
+        }
+        let split = makeSplit()
+        let window = NSWindow(contentRect: split.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = split
+        defer { window.close() }
+        let files = split.arrangedSubviews[1]
+        let initialFileHeight = files.frame.height
+        XCTAssertEqual(split.arrangedSubviews[0].frame.height, 144, accuracy: 0.01)
+
+        func drag(to position: CGFloat) throws {
+            func event(_ type: NSEvent.EventType, at height: CGFloat) throws -> NSEvent {
+                let point = split.convert(NSPoint(x: split.bounds.midX, y: height + split.dividerThickness / 2), to: nil)
+                return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            let down = try event(.leftMouseDown, at: split.arrangedSubviews[0].frame.height)
+            let dragged = try event(.leftMouseDragged, at: position)
+            let up = try event(.leftMouseUp, at: position)
+            NSApp.postEvent(up, atStart: true)
+            NSApp.postEvent(dragged, atStart: true)
+            split.mouseDown(with: down)
+        }
+        try drag(to: 200)
+        XCTAssertEqual(files.frame.height, initialFileHeight - 56, accuracy: 0.01)
+        try drag(to: 120)
+        XCTAssertEqual(files.frame.height, initialFileHeight + 24, accuracy: 0.01)
+        try drag(to: 200)
+
+        split.setFrameSize(NSSize(width: 420, height: 300))
+        split.layout()
+        XCTAssertGreaterThanOrEqual(files.frame.height, 144)
+        XCTAssertEqual(defaults.double(forKey: SettingsKeys.logCommitDetailsHeight.name), 200, accuracy: 0.01)
+        split.setFrameSize(NSSize(width: 420, height: 420))
+        split.layout()
+        XCTAssertEqual(split.arrangedSubviews[0].frame.height, 200, accuracy: 0.01)
+        XCTAssertEqual(makeSplit().arrangedSubviews[0].frame.height, 200, accuracy: 0.01)
+        XCTAssertNil(defaults.object(forKey: SettingsKeys.logComparisonHeight.name))
+        XCTAssertFalse(window.isVisible)
     }
 
     func testMetadataDoesNotRepeatSubjectAndPreservesBody() {

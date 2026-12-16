@@ -184,7 +184,7 @@ struct RepositorySidebar: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(sidebarState.recentPaths, id: \.self) { path in repositoryRow(path) }
-                    }.padding(.horizontal, 6)
+                    }.padding(6)
                 }.font(.system(size: 12))
                     .onChange(of: repositoryFocusRequest) { _, _ in
                         guard let path = store.highlightedRepositoryPath ?? sidebarState.recentPaths.first else { return }
@@ -217,6 +217,7 @@ struct RepositorySidebar: View {
                     localExpanded: $localBranchesExpanded, stashesExpanded: $stashesExpanded, selection: $branchSelection,
                     onAction: onAction, onRenameStash: prepareStashRename, onShortcut: handleShortcut, onApplyStash: onApplyStash, onDropStashes: onDropStashes)
                     .background { if let branchFocus { WorkspaceFileFocusRegion(focus: branchFocus).allowsHitTesting(false).accessibilityHidden(true) } }
+                    .padding(.vertical, 6)
             }.auvGitPanel().frame(minHeight: 170)
     }
 

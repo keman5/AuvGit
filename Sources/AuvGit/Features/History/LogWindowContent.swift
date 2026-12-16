@@ -51,11 +51,11 @@ struct LogWindowContent: View {
     }
     var commit: GitCommit? { store.commits.first { $0.hash == store.selectedCommit } }
     var body: some View {
-        AuvGitSplit {
+        AuvGitSplit(coversTopSafeArea: true) {
             referenceSidebar.frame(minWidth: 185, idealWidth: 236, maxWidth: 300)
         } second: {
             VStack(spacing: AuvGitStyle.panelSpacing) {
-                LogComparisonSplit(overview:
+                LogVerticalSplit(top:
                     AuvGitSplit {
                         HistoryPane(commits: store.commits, selection: $store.selectedCommit, search: $store.historySearch,
                             isLoading: store.loadingHistory, hasMore: store.hasMore,
@@ -68,15 +68,15 @@ struct LogWindowContent: View {
                             .padding(.trailing, 3)
                             .frame(minWidth: 430, idealWidth: 600, minHeight: 270, idealHeight: 470)
                     } second: {
-                        VStack(spacing: 0) {
-                            ScrollView { commitMetadata }.frame(minHeight: 110, idealHeight: 145, maxHeight: 220)
-                            changedFiles.frame(minHeight: 180)
-                        }
-                        .auvGitPanel()
+                        LogVerticalSplit(
+                            top: ScrollView { commitMetadata }.auvGitPanel(),
+                            bottom: changedFiles.auvGitPanel(),
+                            layout: .commitDetails
+                        )
                         .padding(.leading, 3)
                         .frame(minWidth: 270, idealWidth: 420, maxWidth: 580)
                     }
-                    .frame(minHeight: 300, idealHeight: 500), comparison:
+                    .frame(minHeight: 300, idealHeight: 500), bottom:
                     DiffPane(text: store.diffText, title: store.diffTitle, isLoading: store.loadingDiff, preview: store.staticPreview, leftRevisionTitle: store.diffLeftRevisionTitle, rightRevisionTitle: store.diffRightRevisionTitle)
                         .auvGitPanel()
                 )
@@ -138,16 +138,17 @@ struct LogWindowContent: View {
     }
     var referenceSidebar: some View {
         VStack(spacing: 0) {
-            HStack {
-                AuvGitSidebarTitle(title: store.repositoryURL?.lastPathComponent ?? logText("Log"),
-                                   reservesWindowButtons: true, alignment: .leading)
-                Button { Task { await store.refresh(); await loadTags() } } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(ToolbarRowButtonStyle()).help(L10n.text("Refresh Repository"))
-                    .accessibilityLabel(L10n.text("Refresh Repository")).disabled(store.isBusy)
-            }.padding(.trailing, 8)
-            HStack { Image(systemName: "magnifyingglass").foregroundStyle(.secondary); StableTextField(logText("Filter references"), text: $refSearch, rounded: false) }
-                .font(.system(size: 12)).padding(8).auvGitInputSurface().padding(10)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).accessibilityHidden(true)
+                StableTextField(logText("Filter references"), text: $refSearch, rounded: false)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .auvGitInputSurface()
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
             ScrollViewReader { proxy in
             List(selection: referenceListSelection) {
                 if LogReferenceFilter.matches(title: "HEAD", query: refSearch) {
@@ -188,7 +189,7 @@ struct LogWindowContent: View {
                 .onAppear { highlightedReference = referenceSelection; proxy.scrollTo(referenceSelection, anchor: .center) }
             }
 
-        }.background(AuvGitNavigationSurface(sidebar: true))
+        }
     }
     var referenceSelection: String { store.historyStashRef ?? HistoryReference.canonical(store.historyRef, branches: store.branches, tags: tags.map(\.name)) ?? "" }
     var referenceListSelection: Binding<Set<String>> {
