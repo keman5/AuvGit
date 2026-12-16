@@ -16,6 +16,7 @@ enum HistoryCommitNavigation {
 final class HistoryGraphCache: ObservableObject {
     var commits: [GitCommit] = []
     var firstParent = false
+    private var primaryTip: String?
     var cachedGraph: CommitGraph?
     var colorCommits: [GitCommit] = []
     var colorRemoteBranchNames: Set<String> = []
@@ -49,11 +50,21 @@ final class HistoryGraphCache: ObservableObject {
         return HistoryColumnLayout.compactAuthorNameWidth(measuredWidth: measuredNameWidth, showsAvatar: showsAvatar)
     }
 
-    func graph(commits: [GitCommit], firstParent: Bool) -> CommitGraph {
-        if let cachedGraph, self.commits == commits, self.firstParent == firstParent { return cachedGraph }
-        let graph = CommitGraph(commits: commits, firstParent: firstParent)
+    func graph(commits: [GitCommit], firstParent: Bool, head: String? = nil, currentBranch: GitBranch? = nil) -> CommitGraph {
+        let tip: String?
+        if let branch = currentBranch, branch.ahead == 0, (branch.behind ?? 0) > 0, let upstream = branch.upstream,
+           let incoming = commits.first(where: { $0.refs.contains("refs/remotes/" + upstream) || $0.refs.contains(upstream) }) {
+            tip = incoming.hash
+        } else {
+            tip = head ?? commits.first { commit in
+                commit.refs.contains { $0 == "HEAD" || ($0.hasPrefix("HEAD -> ") && !$0.hasSuffix("~")) }
+            }?.hash
+        }
+        if let cachedGraph, self.commits == commits, self.firstParent == firstParent, primaryTip == tip { return cachedGraph }
+        let graph = CommitGraph(commits: commits, firstParent: firstParent, primaryTip: tip)
         self.commits = commits
         self.firstParent = firstParent
+        primaryTip = tip
         cachedGraph = graph
         return graph
     }

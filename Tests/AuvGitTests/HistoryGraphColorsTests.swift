@@ -13,6 +13,27 @@ final class HistoryGraphColorsTests: XCTestCase {
                   subject: hash, body: "", refs: refs)
     }
 
+    @MainActor
+    func testNewerStashBranchesFromItsBaseWhileMainStaysInLaneZero() {
+        let commits = [
+            commit("stash", parents: ["base", "index", "untracked"], refs: ["refs/stash"])
+                .historyPresentation(graphParents: ["base"]),
+            commit("tip", parents: ["next"], refs: ["HEAD -> refs/heads/main", "refs/remotes/origin/main"]),
+            commit("next", parents: ["base"]),
+            commit("base", parents: ["root"]),
+            commit("root")
+        ]
+        let graph = HistoryGraphCache().graph(commits: commits, firstParent: true)
+        XCTAssertEqual(graph.rows.map(\.nodeLane), [1, 0, 0, 0, 0])
+        XCTAssertEqual(graph.rows[0].segments.map(\.lineageHash), ["base"])
+        XCTAssertFalse(graph.rows[1].segments.contains { $0.fromY == 0 && $0.fromLane == 0 })
+        XCTAssertTrue(graph.rows[1].segments.contains { $0.fromLane == 1 && $0.toLane == 1 && $0.sourceHash == "stash" })
+        XCTAssertTrue(graph.rows[2].segments.contains {
+            $0.fromLane == 1 && $0.toLane == 0 && $0.toY == 1 && $0.sourceHash == "stash" && $0.lineageHash == "base"
+        })
+        XCTAssertTrue(graph.frontier.isEmpty)
+    }
+
     func testQualifiedLocalRemoteNamesKeepIndependentStylesAndVisibility() {
         let local = "refs/heads/origin/topic", remote = "refs/remotes/origin/topic"
         let commits = [commit("local", parents: ["base"], refs: ["HEAD -> " + local]),

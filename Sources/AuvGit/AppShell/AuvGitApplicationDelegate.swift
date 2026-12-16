@@ -14,6 +14,7 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
     private var pollingTask: Task<Void, Never>?
     func applicationDidFinishLaunching(_ notification: Notification) {
         startRepositoryPolling()
+        WorkspaceAdvancedResetHotKey.shared.start()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
     }
     // The borderless shell hides the bootstrap SwiftUI window. App lifecycle
@@ -51,6 +52,7 @@ final class AuvGitApplicationDelegate: NSObject, NSApplicationDelegate {
         if Thread.isMainThread { MainActor.assumeIsolated { refreshTimer?.invalidate() } }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        WorkspaceAdvancedResetHotKey.shared.stop()
         refreshTimer?.invalidate(); pollingTask?.cancel()
         store?.stopBackgroundRepositorySync(); store?.flushSession()
     }

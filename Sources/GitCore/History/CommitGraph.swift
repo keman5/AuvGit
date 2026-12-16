@@ -22,8 +22,11 @@ public struct CommitGraph: Sendable {
     public let laneCount: Int
     public let frontier: [String]
 
-    public init(commits: [GitCommit], firstParent: Bool = false) {
-        var lanes: [String] = []
+    public init(commits: [GitCommit], firstParent: Bool = false, primaryTip: String? = nil) {
+        var primary = primaryTip.flatMap { tip in commits.contains { $0.hash == tip } ? tip : nil }
+        // Reserve the first lane before its tip appears. A newer stash or
+        // side branch can precede the tip in a topologically ordered log.
+        var lanes = primary.map { [$0] } ?? []
         var laneSources: [String: String] = [:]
         // Color identity is bound to the lineage when its lane is created,
         // not to the lane's shifting position after compaction.
@@ -42,16 +45,28 @@ public struct CommitGraph: Sendable {
             var seenParents = Set<String>()
             let uniqueParents = topology.filter { $0 != commit.hash && seenParents.insert($0).inserted }
             let parents = firstParent ? Array(uniqueParents.prefix(1)) : uniqueParents
-            let wasKnown = lanes.contains(commit.hash)
-            if !wasKnown { lanes.append(commit.hash); _ = color(for: commit.hash) }
+            if !lanes.contains(commit.hash) { lanes.append(commit.hash) }
+            _ = color(for: commit.hash)
             let before = lanes
             let sources = laneSources
             let colors = laneColors
+            let reservedTip = primary
             let node = before.firstIndex(of: commit.hash)!
             lanes.remove(at: node)
             laneSources.removeValue(forKey: commit.hash)
             laneColors.removeValue(forKey: commit.hash)
             var insertion = min(node, lanes.count)
+            if commit.hash == primary {
+                primary = parents.first
+                if let primary {
+                    // A stash may already have opened a lane to this ancestor.
+                    // Move that lane's destination to the main line.
+                    if let existing = lanes.firstIndex(of: primary) { lanes.remove(at: existing) }
+                    lanes.insert(primary, at: 0)
+                    _ = color(for: primary)
+                    insertion = 1
+                }
+            }
             for parent in parents where !lanes.contains(parent) {
                 lanes.insert(parent, at: insertion)
                 _ = color(for: parent)
@@ -62,7 +77,10 @@ public struct CommitGraph: Sendable {
             for parent in parents { laneSources[parent] = commit.hash }
             var segments: [Segment] = []
             for (index, hash) in before.enumerated() {
-                if hash != commit.hash || wasKnown {
+                // Before the reserved tip, draw no line unless another
+                // visible commit actually has an edge to it.
+                if hash == reservedTip, sources[hash] == nil { continue }
+                if hash != commit.hash || sources[hash] != nil {
                     segments.append(Segment(fromLane: index, toLane: index, fromY: 0, toY: 0.5, colorLane: colors[hash] ?? index, lineageHash: hash, sourceHash: sources[hash] ?? hash))
                 }
                 if hash != commit.hash, let target = lanes.firstIndex(of: hash) {

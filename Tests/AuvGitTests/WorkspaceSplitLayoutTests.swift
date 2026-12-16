@@ -36,16 +36,25 @@ final class WorkspaceSplitLayoutTests: XCTestCase {
             }
         }
     }
-    func testHistoryStartsAt550AndFitsNarrowWindows() {
+    func testCommitStartsAt320AndRestoresItsPreferredWidthAfterResizing() {
         let split = HistoryCommitSplitView()
         for _ in 0..<2 { split.addArrangedSubview(NSView()) }
-        split.setFrameSize(NSSize(width: 854, height: 180))
-        split.layout()
-        XCTAssertEqual(split.subviews[0].frame.width, 550, accuracy: 0.01)
-        XCTAssertGreaterThanOrEqual(split.subviews[1].frame.width, 280)
+        func resize(to width: CGFloat) {
+            split.setFrameSize(NSSize(width: width, height: 180))
+            split.layout()
+        }
+        resize(to: 600)
+        XCTAssertEqual(split.subviews[0].frame.width, 300, accuracy: 0.01)
+        resize(to: 854)
+        XCTAssertEqual(split.subviews[1].frame.width, 320, accuracy: 0.01)
         split.setPosition(410, ofDividerAt: 0)
         split.layout()
         XCTAssertEqual(split.subviews[0].frame.width, 410, accuracy: 0.01)
+        let manualWidth = split.subviews[1].frame.width
+        resize(to: 640)
+        XCTAssertLessThan(split.subviews[1].frame.width, manualWidth)
+        resize(to: 940)
+        XCTAssertEqual(split.subviews[1].frame.width, manualWidth, accuracy: 0.01)
     }
     func testSidebarStartsWith280PointBranchPaneAndRetainsManualDivider() {
         let split = RepositorySidebarSplitView()

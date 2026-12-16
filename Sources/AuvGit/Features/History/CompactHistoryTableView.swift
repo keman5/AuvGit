@@ -14,6 +14,20 @@ final class CompactHistoryTableView: NSTableView {
         }
     }
 
+    var usesWorkspaceAdvancedResetHotKey = false
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted, usesWorkspaceAdvancedResetHotKey { WorkspaceAdvancedResetHotKey.shared.scheduleUpdate() }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted, usesWorkspaceAdvancedResetHotKey { WorkspaceAdvancedResetHotKey.shared.scheduleUpdate() }
+        return accepted
+    }
+
     var graphClick: ((Int, CGFloat) -> Bool)?
     var didClickSelection: ((Int) -> Void)?
     var mouseOrigin = NSPoint.zero

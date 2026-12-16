@@ -78,9 +78,12 @@ extension HistoryService {
             // Enumerate normal history independently so stash index/untracked parents
             // do not enter the log, and first-parent applies only to branch commits.
             var selected = Set(recyclable ?? [])
-            for hash in Set(stashHashes) {
+            var stashes: [String] = []
+            var seenStashes = Set<String>()
+            for hash in stashHashes where seenStashes.insert(hash).inserted {
                 let resolved = try await validatedCommit(hash)
-                selected.insert(resolved); stashSet.insert(resolved)
+                selected.insert(resolved)
+                if stashSet.insert(resolved).inserted { stashes.append(resolved) }
             }
             let normalRefs = refs ?? (ref.map { [$0] } ?? [])
             var revisions: [String] = []
@@ -95,14 +98,15 @@ extension HistoryService {
             // Cache the ordered union so paging does not retraverse the whole
             // history; the key pins every input that can change the order.
             let identity = try await historyReferenceState().identity
-            let cacheKey = ([identity, String(firstParent)] + revisions + ["selected"] + selected.sorted()).joined(separator: "\0")
+            let cacheKey = ([identity, String(firstParent)] + revisions + ["selected"] + selected.sorted() + ["stashes"] + stashes)
+                .joined(separator: "\0")
             let ordered: [String]
             if let cached = unionLookup(key: cacheKey) {
                 ordered = cached
             } else {
                 // Stream both traversals to disk so large histories are not
                 // bounded by the 32 MB in-memory output limit.
-                func streamedHashes(_ arguments: [String], input: URL? = nil) async throws -> [String] {
+                func streamedLines(_ arguments: [String], input: URL? = nil) async throws -> [String] {
                     let file = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-revlist-" + UUID().uuidString)
                     defer { try? FileManager.default.removeItem(at: file) }
                     _ = try await GitProcess.run(at: url, arguments: arguments, outputFile: file, inputFile: input)
@@ -111,7 +115,7 @@ extension HistoryService {
                 }
                 if !revisions.isEmpty {
                     let traversal = ["rev-list"] + (firstParent ? ["--first-parent"] : []) + revisions + ["--"]
-                    selected.formUnion(try await streamedHashes(traversal))
+                    selected.formUnion(try await streamedLines(traversal))
                 }
                 if selected.isEmpty { return [] }
                 let input = FileManager.default.temporaryDirectory.appendingPathComponent("auvgit-history-" + UUID().uuidString)
@@ -121,8 +125,13 @@ extension HistoryService {
                 // differ. Order the union before pagination, then retain only
                 // requested hashes so stash index/untracked parents do not
                 // leak into the graph.
-                ordered = try await streamedHashes(["rev-list", "--topo-order", "--stdin", "--"], input: input)
-                    .filter { selected.contains($0) }
+                if stashes.isEmpty {
+                    ordered = try await streamedLines(["rev-list", "--topo-order", "--stdin", "--"], input: input)
+                        .filter { selected.contains($0) }
+                } else {
+                    let lines = try await streamedLines(["rev-list", "--topo-order", "--parents", "--stdin", "--"], input: input)
+                    ordered = Self.orderStashesNearTheirBases(lines, selected: selected, stashes: stashes)
+                }
                 noteUnionTraversal()
                 if ordered.count <= 1_000_000, try await historyReferenceState().identity == identity {
                     unionStore(key: cacheKey, ordered: ordered)
@@ -162,6 +171,45 @@ extension HistoryService {
         }
         return try Self.parseHistoryLog(output.data, stashHashes: stashSet)
     }
+
+    private static func orderStashesNearTheirBases(_ lines: [String], selected: Set<String>, stashes: [String]) -> [String] {
+        let stashHashes = Set(stashes.map { $0[...] })
+        var bases: [String: String] = [:]
+        var stashesWithChildren = Set<Substring>()
+        var ordered: [String] = []
+        for line in lines {
+            let fields = line.split(separator: " ")
+            guard let hash = fields.first else { continue }
+            let parents = fields.dropFirst()
+            stashesWithChildren.formUnion(parents.filter(stashHashes.contains))
+            let commit = String(hash)
+            if selected.contains(commit) { ordered.append(commit) }
+            if stashHashes.contains(hash), let firstParent = parents.first,
+               selected.contains(String(firstParent)),
+               !parents.dropFirst().contains(where: { selected.contains(String($0)) }) {
+                bases[commit] = String(firstParent)
+            }
+        }
+
+        var stashesByBase: [String: [String]] = [:]
+        var relocated = Set<String>()
+        for stash in stashes {
+            // A stash that also has descendants in the walk must keep its
+            // original position relative to those descendants.
+            guard let base = bases[stash], !stashesWithChildren.contains(stash[...]) else { continue }
+            stashesByBase[base, default: []].append(stash)
+            relocated.insert(stash)
+        }
+        guard !relocated.isEmpty else { return ordered }
+        var result: [String] = []
+        result.reserveCapacity(ordered.count)
+        for hash in ordered where !relocated.contains(hash) {
+            if let stashes = stashesByBase[hash] { result.append(contentsOf: stashes) }
+            result.append(hash)
+        }
+        return result
+    }
+
     /// Parses the NUL-separated log stream. Records are 11 fields per commit
     /// plus the empty tail; a NUL inside a field (e.g. a commit message)
     /// shifts every later field, so reject instead of emitting shifted rows.

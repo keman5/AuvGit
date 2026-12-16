@@ -113,6 +113,7 @@ struct NativeCompactHistoryTable: NSViewRepresentable {
         scroll.allowHorizontalRubberBand()
         scroll.drawsBackground = false
         let table = CompactHistoryTableView()
+        table.usesWorkspaceAdvancedResetHotKey = compact
         table.toolTipsEnabled = toolTipsEnabled
         table.toolTipForRow = { [weak coordinator = context.coordinator] row in
             coordinator?.parent.toolTip(at: row)

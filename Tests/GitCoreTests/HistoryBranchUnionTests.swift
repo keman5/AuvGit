@@ -111,4 +111,46 @@ final class HistoryBranchUnionTests: XCTestCase {
         XCTAssertEqual(first + rest, rows)
     }
 
+    func testStashesStayImmediatelyAboveTheirBaseBeforeAndAfterANewCommit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = GitRepository(url: root)
+        for args in [["init", "-b", "main"], ["config", "user.name", "Test"], ["config", "user.email", "test@example.invalid"],
+                     ["config", "commit.gpgsign", "false"]] {
+            _ = try await GitProcess.run(at: root, arguments: args)
+        }
+        func git(_ args: [String], day: Int) async throws {
+            let date = "2025-01-\(day)T00:00:00+0000"
+            _ = try await GitProcess.run(at: root, arguments: args,
+                environmentOverrides: ["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date])
+        }
+        try await git(["commit", "--allow-empty", "-m", "base"], day: 10)
+        let base = try await repo.workflowRevision("HEAD")
+        for (day, message) in [(13, "older"), (14, "newer")] {
+            try message.write(to: root.appendingPathComponent("pending"), atomically: true, encoding: .utf8)
+            try await git(["stash", "push", "--include-untracked", "-m", message], day: day)
+        }
+        try await git(["commit", "--allow-empty", "-m", "intermediate"], day: 11)
+        let intermediate = try await repo.workflowRevision("HEAD")
+        try await git(["commit", "--allow-empty", "-m", "remote main"], day: 12)
+        let remote = try await repo.workflowRevision("HEAD")
+        _ = try await GitProcess.run(at: root, arguments: ["update-ref", "refs/remotes/origin/main", remote])
+        let stashes = try await repo.stashes().map(\.hash)
+        let expected = [remote, intermediate] + stashes + [base]
+        for firstParent in [true, false] {
+            let before = try await repo.log(firstParent: firstParent, refs: ["HEAD", "refs/remotes/origin/main"], stashHashes: stashes)
+            XCTAssertEqual(before.map(\.hash), expected)
+            XCTAssertEqual(before.filter { stashes.contains($0.hash) }.map(\.graphParents), [[base], [base]])
+            let firstPage = try await repo.log(limit: 3, firstParent: firstParent, refs: ["HEAD", "refs/remotes/origin/main"], stashHashes: stashes)
+            let nextPage = try await repo.log(limit: 3, skip: 3, firstParent: firstParent, refs: ["HEAD", "refs/remotes/origin/main"], stashHashes: stashes)
+            XCTAssertEqual(firstPage + nextPage, before)
+        }
+
+        try await git(["commit", "--allow-empty", "-m", "new local commit"], day: 15)
+        let newHead = try await repo.workflowRevision("HEAD")
+        let after = try await repo.log(ref: "HEAD", firstParent: true, stashHashes: stashes)
+        XCTAssertEqual(after.map(\.hash), [newHead] + expected)
+    }
+
 }

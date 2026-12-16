@@ -28,7 +28,7 @@ final class MainWindowHistoryShortcutTests: XCTestCase {
         let parent = try await repository.workflowRevision("HEAD^")
         let wasActive = NSApp.isActive
         let host = NSHostingView(rootView: MainWindow(store: store, usesBorderlessToolbar: true).nativeFocusRoot())
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1280, height: 860),
+        let window = ShortcutTestWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1280, height: 860),
                               styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -42,6 +42,18 @@ final class MainWindowHistoryShortcutTests: XCTestCase {
         table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
         try await settle(host) { store.selectedCommit == parent }
         XCTAssertTrue(window.firstResponder === table)
+        let binding = ShortcutCommand.resetAdvanced.defaultBinding
+        window.simulatesKeyWindow = true
+        XCTAssertTrue(WorkspaceAdvancedResetHotKey.targetWindow(window, appIsActive: true, binding: binding) === window)
+        XCTAssertNil(WorkspaceAdvancedResetHotKey.targetWindow(window, appIsActive: false, binding: binding))
+        XCTAssertNil(WorkspaceAdvancedResetHotKey.targetWindow(window, appIsActive: true,
+                                                               binding: .init(key: "r", modifiers: 3, enabled: false)))
+        XCTAssertNil(WorkspaceAdvancedResetHotKey.targetWindow(window, appIsActive: true,
+                                                               binding: .init(key: "r", modifiers: 7)))
+        XCTAssertTrue(window.makeFirstResponder(window))
+        XCTAssertNil(WorkspaceAdvancedResetHotKey.targetWindow(window, appIsActive: true, binding: binding))
+        XCTAssertTrue(window.makeFirstResponder(table))
+        window.simulatesKeyWindow = false
         for (characters, modifiers) in [("R", NSEvent.ModifierFlags([.command, .shift])), ("r", .command)] {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: characters,
@@ -64,6 +76,14 @@ final class MainWindowHistoryShortcutTests: XCTestCase {
             try await settle(host) { DialogAppearance.activeSheet(in: window) == nil }
             XCTAssertTrue(window.makeFirstResponder(table))
         }
+        NotificationCenter.default.post(name: .auvGitWorkspaceShortcut, object: ShortcutCommand.resetAdvanced.rawValue,
+                                        userInfo: ["window": window])
+        try await settle(host) { DialogAppearance.activeSheet(in: window) != nil }
+        let shortcutSheet = try XCTUnwrap(DialogAppearance.activeSheet(in: window))
+        XCTAssertNotNil(shortcutSheet.contentView)
+        XCTAssertEqual(store.selectedCommit, parent)
+        DialogAppearance.endActiveSheet(in: window)
+        try await settle(host) { DialogAppearance.activeSheet(in: window) == nil }
         let current = try await repository.workflowRevision("HEAD")
         XCTAssertEqual(current, tip)
         XCTAssertEqual(NSApp.isActive, wasActive)

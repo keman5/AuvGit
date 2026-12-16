@@ -24,7 +24,11 @@ struct WorkspaceKeyboardRegion: NSViewRepresentable {
                     guard let self, let window = self.shortcutWindow,
                           let target, target === window,
                           let raw, let command = ShortcutCommand(rawValue: raw) else { return }
-                    _ = (self.menuAction ?? self.action)(command)
+                    if command == .resetAdvanced {
+                        _ = self.action(command)
+                    } else {
+                        _ = (self.menuAction ?? self.action)(command)
+                    }
                 }
             }, for: "shortcut")
         }

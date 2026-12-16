@@ -31,7 +31,11 @@ struct WorkspaceFooterSplit<History: View, Commit: View>: NSViewRepresentable {
 @MainActor
 final class HistoryCommitSplitView: AuvGitTransparentSplitView, NSSplitViewDelegate {
     private lazy var layoutDelegate = SplitViewLayoutDelegate(owner: self)
-    private var initialized = false
+    private let minimumHistoryWidth: CGFloat = 300
+    private let minimumCommitWidth: CGFloat = 280
+    private var preferredCommitWidth: CGFloat = 320
+    private var trackingDivider = false
+    private var distributing = false
     override var dividerThickness: CGFloat { AuvGitStyle.panelSpacing }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,13 +43,40 @@ final class HistoryCommitSplitView: AuvGitTransparentSplitView, NSSplitViewDeleg
     }
     convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layout() {
-        super.layout()
-        guard !initialized, subviews.count == 2, bounds.width >= 600 else { return }
-        setPosition(min(550, bounds.width - dividerThickness - 280), ofDividerAt: 0)
-        initialized = true
+    override func layout() { super.layout(); distribute() }
+    override func resizeSubviews(withOldSize oldSize: NSSize) { distribute() }
+    override func mouseDown(with event: NSEvent) {
+        trackingDivider = true
+        defer { trackingDivider = false; rememberCommitWidth() }
+        super.mouseDown(with: event)
     }
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 300 }
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { bounds.width - dividerThickness - 280 }
+    override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
+        super.setPosition(position, ofDividerAt: dividerIndex)
+        rememberCommitWidth()
+    }
+    private func distribute() {
+        guard !trackingDivider, !distributing, subviews.count == 2, bounds.width > dividerThickness else { return }
+        distributing = true
+        defer { distributing = false }
+        let available = bounds.width - dividerThickness
+        let maximumCommitWidth = max(minimumCommitWidth, available - minimumHistoryWidth)
+        let commitWidth = min(preferredCommitWidth, maximumCommitWidth, available)
+        let historyWidth = available - commitWidth
+        let historyFrame = NSRect(x: 0, y: 0, width: historyWidth, height: bounds.height)
+        let commitFrame = NSRect(x: historyWidth + dividerThickness, y: 0, width: commitWidth, height: bounds.height)
+        if subviews[0].frame != historyFrame { subviews[0].frame = historyFrame }
+        if subviews[1].frame != commitFrame { subviews[1].frame = commitFrame }
+    }
+    private func rememberCommitWidth() {
+        guard !trackingDivider, !distributing, subviews.count == 2 else { return }
+        let width = subviews[1].frame.width
+        if width >= minimumCommitWidth { preferredCommitWidth = width }
+    }
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        minimumHistoryWidth
+    }
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        bounds.width - dividerThickness - minimumCommitWidth
+    }
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
 }

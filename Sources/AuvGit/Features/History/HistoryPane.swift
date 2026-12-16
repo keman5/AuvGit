@@ -133,7 +133,7 @@ struct HistoryPane: View {
             let preserved = selectedCommitIDs.union(selection.map { [$0] } ?? [])
             let projection = HistoryMergeCollapse.project(commits, collapsed: collapsedMerges, preserving: preserved)
             let visible = projection.commits
-            let graph = graphCache.graph(commits: visible, firstParent: firstParentGraph)
+            let graph = graphCache.graph(commits: visible, firstParent: firstParentGraph, head: graphHeadCommitID, currentBranch: currentBranch)
             let styles = graphCache.styles(commits: visible, remoteBranchNames: remoteBranchNames, localUnpushedHashes: localUnpushedCommitHashes, currentBranch: currentBranch, visibleRemoteBranchNames: visibleRemoteBranchNames)
             let nameWidth = compact ? graphCache.compactNameWidth(commits: visible, showsAvatar: showAvatars, mode: identityMode, names: showNames, emails: showEmails) : authorWidth
             let calendarWidth = compact ? graphCache.compactDateWidth(commits: visible) : dateWidth
