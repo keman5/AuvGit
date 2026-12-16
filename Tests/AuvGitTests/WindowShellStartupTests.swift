@@ -4,6 +4,21 @@ import XCTest
 
 @MainActor
 final class WindowShellStartupTests: XCTestCase {
+    func testShellPaintsItsInteriorInsideRoundedCorners() throws {
+        _ = NSApplication.shared
+        let frame = EightPointFrameView(content: NSView(frame: NSRect(x: 0, y: 0, width: 1080, height: 780)))
+        let layer = try XCTUnwrap(frame.layer)
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                frame.updateLayer()
+                XCTAssertEqual(layer.backgroundColor?.alpha, 1)
+            }
+        }
+        XCTAssertTrue(layer.masksToBounds)
+        XCTAssertEqual(layer.cornerRadius, AuvGitStyle.windowCornerRadius)
+    }
+
     func testHeldWorkspacePresentationBlocksMouseKeyboardAndAccessibilityUntilRestored() throws {
         final class FocusableChild: NSView {
             override var acceptsFirstResponder: Bool { true }

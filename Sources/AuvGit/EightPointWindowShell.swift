@@ -86,7 +86,15 @@ final class EightPointFrameView: NSView {
         if let window { WindowFrameAppearance.clip(window) }
     }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = NSColor.clear.cgColor }
+    override func updateLayer() {
+        // WindowServer can send clicks through transparent pixels even when an
+        // AppKit child accepts hits there. Fill the shell inside its rounded mask.
+        layer?.backgroundColor = AuvGitStyle.windowColor.cgColor
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
     override func layout() {
         super.layout()
         hosted.frame = bounds
