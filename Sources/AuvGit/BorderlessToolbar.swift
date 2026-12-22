@@ -102,14 +102,19 @@ struct BorderlessToolbarView<CommandContent: View>: View {
                         ForEach(Array(islands.enumerated()), id: \.offset) { _, ids in
                             if ids == ["flexibleSpace"] {
                                 Color.clear.frame(width: 12, height: 24)
+                                    .allowsHitTesting(false)
                                     .layoutValue(key: ShellToolbarFlexibleSpace.self, value: true)
                             } else if ids == ["space"] {
                                 Color.clear.frame(width: 18, height: 24)
+                                    .allowsHitTesting(false)
                             } else {
                                 island(ids)
                             }
                         }
-                    }.padding(.vertical, 3).frame(minHeight: geometry.size.height)
+                    }
+                    .padding(.vertical, 3)
+                    .frame(minHeight: geometry.size.height)
+                    .background(WindowDragHandle())
                 }
             }
             AuvGitToolbarIsland {

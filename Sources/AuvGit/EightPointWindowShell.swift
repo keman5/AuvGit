@@ -103,6 +103,21 @@ final class EightPointFrameView: NSView {
     }
 }
 
+/// Provides native titlebar drag and double-click zoom behavior for empty
+/// areas of the borderless toolbar.
+struct WindowDragHandle: NSViewRepresentable {
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ nsView: DragView, context: Context) {}
+
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { window?.zoom(nil) }
+            else { window?.performDrag(with: event) }
+        }
+    }
+}
+
 private final class ShellTitlebar: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

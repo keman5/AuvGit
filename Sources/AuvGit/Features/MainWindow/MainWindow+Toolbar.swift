@@ -18,6 +18,7 @@ extension MainWindow {
                 .padding(.leading, AuvGitStyle.windowButtonsWidth + 6)
                 .padding(.trailing, 8)
                 .padding(.vertical, 3)
+                .background(WindowDragHandle())
             }
 
             AuvGitSplit {
