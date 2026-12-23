@@ -40,6 +40,7 @@ extension NativeBranchTable {
         var current = false
         var compactIcon = false
         var depth = 0
+        private var fallbackEmphasized = false
         var nativeSelection: Bool? { didSet { applyForeground() } }
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -109,10 +110,15 @@ extension NativeBranchTable {
             applyForeground()
         }
         override var backgroundStyle: NSView.BackgroundStyle {
-            didSet { applyForeground() }
+            get { .normal }
+            set {
+                fallbackEmphasized = newValue == .emphasized
+                super.backgroundStyle = .normal
+                applyForeground()
+            }
         }
         private func applyForeground() {
-            let selected = nativeSelection ?? (backgroundStyle == .emphasized)
+            let selected = nativeSelection ?? fallbackEmphasized
             label.textColor = selected || current ? NSColor(AuvGitStyle.selectionInk) : group ? .secondaryLabelColor : .labelColor
             icon.contentTintColor = label.textColor
             tracking.contentTintColor = selected ? label.textColor : .secondaryLabelColor

@@ -14,10 +14,18 @@ protocol NativeSelectionCellStyling: AnyObject {
 /// Propagate native selection while AppKit is still tracking the mouse.
 @MainActor
 class NativeSelectionRowView: NSTableRowView {
-    var usesSoftSelection = false
+    var usesSoftSelection = false {
+        didSet { if oldValue != usesSoftSelection { refreshSelection() } }
+    }
     override var isEmphasized: Bool {
         get { true }
-        set { super.isEmphasized = true }
+        set {
+            super.isEmphasized = true
+            refreshSelection()
+        }
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        usesSoftSelection ? .normal : super.interiorBackgroundStyle
     }
     override func drawSelection(in dirtyRect: NSRect) {
         (usesSoftSelection ? AuvGitStyle.selectionFill : NSColor(AuvGitStyle.blue)).setFill()

@@ -227,4 +227,87 @@ extension NativeBranchTableTests {
         }
         XCTAssertGreaterThanOrEqual(cell.label.frame.height, cell.label.cell!.cellSize.height)
     }
+
+    func testSelectedLocalBranchRendersTintedNonWhiteIconsInLightTable() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 220),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        defer { window.close() }
+
+        let view = NativeBranchTable(
+            branches: [
+                GitBranch(name: "main", isCurrent: true, isRemote: false, upstream: "origin/main"),
+                GitBranch(name: "feature/login", isCurrent: false, isRemote: false)
+            ],
+            stashes: [], repositoryPath: "/fixture", currentBranch: "main", isBusy: false,
+            localExpanded: .constant(true), stashesExpanded: .constant(true),
+            selection: .constant("branch:main"),
+            onAction: { _, _ in }, onRenameStash: { _ in }, onShortcut: { _ in false }
+        )
+        let host = NSHostingView(rootView: ZStack {
+            AuvGitNavigationSurface(sidebar: true)
+            view
+        }.frame(width: 240, height: 180))
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+
+        func findBranchTable(_ root: NSView) -> NativeBranchTable.Table? {
+            if let table = root as? NativeBranchTable.Table { return table }
+            return root.subviews.lazy.compactMap(findBranchTable).first
+        }
+        let table = try XCTUnwrap(findBranchTable(host))
+        let coordinator = try XCTUnwrap(table.coordinator)
+        let mainIndex = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "branch:main" })
+        let featureIndex = try XCTUnwrap(coordinator.rows.firstIndex { $0.id == "branch:feature/login" })
+
+        func iconPixelStats(_ imageView: NSImageView) throws -> (white: Int, blue: Int) {
+            let rep = try XCTUnwrap(imageView.bitmapImageRepForCachingDisplay(in: imageView.bounds))
+            imageView.cacheDisplay(in: imageView.bounds, to: rep)
+            var white = 0, blue = 0
+            for y in 0..<rep.pixelsHigh {
+                for x in 0..<rep.pixelsWide {
+                    guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.35 else { continue }
+                    if c.redComponent > 0.9 && c.greenComponent > 0.9 && c.blueComponent > 0.9 {
+                        white += 1
+                    } else if c.blueComponent > c.redComponent + 0.25 {
+                        blue += 1
+                    }
+                }
+            }
+            return (white, blue)
+        }
+
+        for index in [mainIndex, featureIndex] {
+            _ = window.makeFirstResponder(window)
+            table.deselectAll(nil)
+            host.layoutSubtreeIfNeeded()
+            _ = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: true))
+            let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NativeBranchTable.Cell)
+
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            _ = window.makeFirstResponder(table)
+            host.layoutSubtreeIfNeeded()
+
+            let rowView = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: false) as? NativeBranchTable.RowView)
+            // Simulate AppKit's active key-window emphasis propagation onto cells:
+            cell.backgroundStyle = rowView.interiorBackgroundStyle
+            cell.backgroundStyle = .emphasized
+            window.displayIfNeeded()
+
+            XCTAssertEqual(rowView.interiorBackgroundStyle, .normal)
+            XCTAssertEqual(cell.backgroundStyle, .normal)
+
+            let visibleIcons = [cell.icon, cell.tracking, cell.check].filter { !$0.isHidden }
+            XCTAssertFalse(visibleIcons.isEmpty)
+            for iconView in visibleIcons {
+                XCTAssertEqual((iconView.cell as? NSImageCell)?.backgroundStyle, .normal)
+                let stats = try iconPixelStats(iconView)
+                XCTAssertEqual(stats.white, 0, "Selected local branch icon at row \(index) must not render white pixels")
+                XCTAssertGreaterThan(stats.blue, 0, "Selected local branch icon at row \(index) must render selectionInk blue pixels")
+            }
+        }
+    }
 }
