@@ -10,7 +10,9 @@ extension NetworkOperationsView {
         if operation == .push || operation == .pushPreview {
             Task { @MainActor in
                 do {
-                    let request = try await repository.firstPushRequest()
+                    let request = try await GitCommandLog.$suppressRoutineReads.withValue(true) {
+                        try await repository.firstPushRequest()
+                    }
                     guard store.repository === repository, !store.isBusy, task == nil else { return }
                     if let request { firstPushPrompt = FirstBranchPushPrompt(repository: repository, request: request); return }
                     runPreflight(operation, repository: repository)

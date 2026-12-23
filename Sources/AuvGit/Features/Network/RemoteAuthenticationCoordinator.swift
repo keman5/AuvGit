@@ -15,10 +15,16 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
 
     init(credentials: RemoteCredentialStore = .shared) { self.credentials = credentials }
 
+    private func resolveTarget(for repository: GitRepository, operation: NetworkOperation, remoteName: String?) async -> RemoteAuthenticationTarget? {
+        try? await GitCommandLog.$suppressRoutineReads.withValue(true) {
+            try await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
+        }
+    }
+
     func credential(for repository: GitRepository, operation: NetworkOperation, remoteName: String? = nil,
                     preferring supplied: NetworkCredential? = nil) async -> NetworkCredential? {
         if let supplied { return supplied }
-        guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName) else { return nil }
+        guard let target = await resolveTarget(for: repository, operation: operation, remoteName: remoteName) else { return nil }
         let username = credentials.preferredUsername(for: target.endpoint) ?? target.endpoint.username
         guard let username else { return nil }
         return try? credentials.load(for: target.endpoint, username: username)
@@ -31,7 +37,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
         guard !Task.isCancelled, !isSubmitting, isCurrent() else { return false }
         let generation = UUID()
         presentationGeneration = generation
-        guard let target = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName),
+        guard let target = await resolveTarget(for: repository, operation: operation, remoteName: remoteName),
               !Task.isCancelled, !isSubmitting, presentationGeneration == generation, isCurrent(),
               NetworkAuthenticationPolicy.prompt(for: error, endpoint: target.endpoint) != nil
                 || (target.endpoint.transport == .ssh
@@ -128,8 +134,10 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
             let remoteChanged: Bool
             if request.endpoint.transport == .https, case let .ssh(username, _, _) = submission.credential,
                let port = submission.sshPort {
-                let plan = try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username,
-                                                                                port: port, remoteName: request.remoteName)
+                let plan = try await GitCommandLog.$suppressRoutineReads.withValue(true) {
+                    try await request.repository.remoteSSHMigrationPlan(for: request.operation, username: username,
+                                                                        port: port, remoteName: request.remoteName)
+                }
                 guard canContinue() else { return }
                 guard plan.source == request.target else {
                     submissionError = networkText("authenticationTargetChanged")
@@ -141,7 +149,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
                 }
                 remoteChanged = true
             } else {
-                let current = try? await request.repository.remoteAuthenticationTarget(for: request.operation, remoteName: request.remoteName)
+                let current = await resolveTarget(for: request.repository, operation: request.operation, remoteName: request.remoteName)
                 guard canContinue() else { return }
                 guard current == request.target else {
                     submissionError = networkText("authenticationTargetChanged")
@@ -175,7 +183,7 @@ final class RemoteAuthenticationCoordinator: ObservableObject {
 
     func save(_ credential: NetworkCredential, for repository: GitRepository, operation: NetworkOperation,
               remoteName: String? = nil, expected: RemoteAuthenticationTarget) async throws {
-        let current = try? await repository.remoteAuthenticationTarget(for: operation, remoteName: remoteName)
+        let current = await resolveTarget(for: repository, operation: operation, remoteName: remoteName)
         try Task.checkCancellation()
         guard current == expected else { throw GitError(networkText("authenticationTargetChanged")) }
         try credentials.save(credential, for: expected.endpoint)

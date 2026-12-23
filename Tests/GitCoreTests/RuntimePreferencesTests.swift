@@ -36,6 +36,61 @@ final class RuntimePreferencesTests: XCTestCase {
         settings.resetNetwork()
         XCTAssertEqual(settings.proxyMode, "inherit")
     }
+    func testInheritModeFallsBackToSystemProxyAndPreservesExplicitEnvironment() throws {
+        let suite = "auvgit.tests.systemProxy." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let system = SystemProxySettings(
+            httpHost: "127.0.0.1", httpPort: 7890,
+            httpsHost: "127.0.0.1", httpsPort: 7890,
+            socksHost: "127.0.0.1", socksPort: 7890,
+            exceptions: ["127.0.0.0/8", "169.254/16", "localhost", "*.local"]
+        )
+        let settings = GitRuntimePreferences(defaults: defaults, systemProxy: { system })
+        let inherited = settings.environment(["PATH": "/usr/bin"])
+        XCTAssertEqual(inherited["http_proxy"], "http://127.0.0.1:7890")
+        XCTAssertEqual(inherited["https_proxy"], "http://127.0.0.1:7890")
+        XCTAssertEqual(inherited["all_proxy"], "socks5h://127.0.0.1:7890")
+        XCTAssertEqual(inherited["no_proxy"], "127.0.0.0/8,169.254.0.0/16,localhost,.local")
+
+        let explicitProxy = settings.environment(["HTTPS_PROXY": "http://corp.example:3128"])
+        XCTAssertEqual(explicitProxy["HTTPS_PROXY"], "http://corp.example:3128")
+        XCTAssertNil(explicitProxy["http_proxy"])
+        XCTAssertNil(explicitProxy["https_proxy"])
+        XCTAssertNil(explicitProxy["all_proxy"])
+
+        let explicitNoProxy = settings.environment(["NO_PROXY": "internal.example"])
+        XCTAssertEqual(explicitNoProxy["https_proxy"], "http://127.0.0.1:7890")
+        XCTAssertEqual(explicitNoProxy["NO_PROXY"], "internal.example")
+        XCTAssertNil(explicitNoProxy["no_proxy"])
+
+        try settings.setNetwork(mode: "off", proxy: "", ssh: "", prune: true)
+        let disabled = settings.environment(["PATH": "/usr/bin"])
+        XCTAssertNil(disabled["http_proxy"])
+        XCTAssertNil(disabled["https_proxy"])
+        XCTAssertNil(disabled["all_proxy"])
+        XCTAssertNil(disabled["no_proxy"])
+
+        try settings.setNetwork(mode: "manual", proxy: "http://manual.example:8080", ssh: "", prune: true)
+        let manual = settings.environment(["PATH": "/usr/bin"])
+        XCTAssertEqual(manual["http_proxy"], "http://manual.example:8080")
+        XCTAssertEqual(manual["https_proxy"], "http://manual.example:8080")
+        XCTAssertNil(manual["all_proxy"])
+    }
+    func testSystemProxyFormatsIPv6AndRejectsUnsafeEndpoints() {
+        let suite = "auvgit.tests.systemProxyIPv6." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let ipv6 = GitRuntimePreferences(defaults: defaults, systemProxy: {
+            SystemProxySettings(httpHost: "user:secret@127.0.0.1", httpPort: 7890,
+                                httpsHost: "::1", httpsPort: 7890,
+                                socksHost: "127.0.0.1", socksPort: 0)
+        })
+        let env = ipv6.environment([:])
+        XCTAssertNil(env["http_proxy"])
+        XCTAssertEqual(env["https_proxy"], "http://[::1]:7890")
+        XCTAssertNil(env["all_proxy"])
+    }
     func testGitExecutableValidation() async throws {
         let version = try await GitRuntimePreferences.validateExecutable("/usr/bin/git")
         XCTAssertTrue(version.hasPrefix("git version "))

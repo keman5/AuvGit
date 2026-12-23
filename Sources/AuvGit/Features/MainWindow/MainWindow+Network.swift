@@ -80,7 +80,9 @@ extension MainWindow {
         guard let repository = store.repository, !store.isBusy else { return }
         Task { @MainActor in
             do {
-                let request = try await repository.firstPushRequest()
+                let request = try await GitCommandLog.$suppressRoutineReads.withValue(true) {
+                    try await repository.firstPushRequest()
+                }
                 guard store.repository === repository, !store.isBusy else { return }
                 if let request { firstPushPrompt = FirstBranchPushPrompt(repository: repository, request: request); return }
                 store.checkNetworkPreflight(.push) { hint in

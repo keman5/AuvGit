@@ -1,4 +1,5 @@
 import XCTest
+import CFNetwork
 @testable import AuvGit
 @testable import GitCore
 
@@ -303,5 +304,57 @@ final class NetworkAuthenticationPolicyTests: XCTestCase {
             XCTAssertTrue(GitProcess.localEndpointReceivePackArguments(endpoint).isEmpty, endpoint)
             XCTAssertTrue(GitProcess.localEndpointUploadPackArguments(endpoint).isEmpty, endpoint)
         }
+    }
+
+    func testSystemProxyReaderParsesEnabledCFNetworkProxies() {
+        let dictionary: [String: Any] = [
+            kCFNetworkProxiesHTTPEnable as String: 1,
+            kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
+            kCFNetworkProxiesHTTPPort as String: 7890,
+            kCFNetworkProxiesHTTPSEnable as String: 1,
+            kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+            kCFNetworkProxiesHTTPSPort as String: 7890,
+            kCFNetworkProxiesSOCKSEnable as String: 0,
+            kCFNetworkProxiesSOCKSProxy as String: "127.0.0.1",
+            kCFNetworkProxiesSOCKSPort as String: 1080,
+            kCFNetworkProxiesExceptionsList as String: ["127.0.0.0/8", "localhost", "*.local"],
+        ]
+        let parsed = SystemProxyReader.parse(dictionary)
+        XCTAssertEqual(parsed, SystemProxySettings(
+            httpHost: "127.0.0.1", httpPort: 7890,
+            httpsHost: "127.0.0.1", httpsPort: 7890,
+            socksHost: nil, socksPort: nil,
+            exceptions: ["127.0.0.0/8", "localhost", "*.local"]
+        ))
+        XCTAssertNil(SystemProxyReader.parse([kCFNetworkProxiesHTTPEnable as String: 0]))
+    }
+
+    @MainActor
+    func testAuthenticationTargetProbesSuppressRoutineReadLogPollution() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await GitProcess.run(at: root, arguments: ["init", "-b", "main"])
+        _ = try await GitProcess.run(at: root, arguments: ["remote", "add", "origin", "https://github.com/example/fixture.git"])
+        let coordinator = RemoteAuthenticationCoordinator()
+        let repository = GitRepository(url: root)
+        final class OperationCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var values: [String] = []
+            func append(_ value: String) { lock.lock(); values.append(value); lock.unlock() }
+        }
+        let loggedOperations = OperationCollector()
+        let observer = NotificationCenter.default.addObserver(forName: GitCommandLog.notification, object: nil, queue: nil) { notification in
+            guard let record = notification.object as? GitCommandRecord, record.directory == root.path else { return }
+            loggedOperations.append(record.operation)
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        _ = await coordinator.credential(for: repository, operation: .push)
+        let sslError = GitError("fatal: unable to access 'https://github.com/example/fixture.git/': LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to github.com:443")
+        let presented = await coordinator.presentIfNeeded(error: sslError, repository: repository, operation: .push, isCurrent: { true }) { _ in }
+
+        XCTAssertFalse(presented)
+        XCTAssertEqual(loggedOperations.values, [])
     }
 }

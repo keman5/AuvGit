@@ -8,6 +8,7 @@ import Observation
 @main
 struct AuvGitApp: App {
     let brandMigration: Void = AppBrandMigration.migrate()
+    let systemProxy: Void = SystemProxyReader.install()
     @NSApplicationDelegateAdaptor(AuvGitApplicationDelegate.self) private var appDelegate
     @StateObject private var projects = WorkspaceProjects()
     var store: RepositoryStore { projects.active }
