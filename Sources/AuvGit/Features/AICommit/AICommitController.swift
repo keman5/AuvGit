@@ -21,6 +21,15 @@ final class AICommitController: ObservableObject {
     }
     static let maximumGenerationAttempts = 3
     private(set) var scope: AICommitScope = .staged
+    private(set) var resolvedSource: AICommitInputSource = .staged
+    var summaryCommand: String {
+        switch resolvedSource {
+        case .staged: "git diff --cached --stat"
+        case .unstaged: "git diff --stat"
+        case .untracked: "git ls-files --others --exclude-standard"
+        case .workspace: "git diff --cached --stat; git diff --stat; git ls-files --others --exclude-standard"
+        }
+    }
     private var task: Task<Void, Never>?
     private var requestID = UUID()
     func cancel() { requestID = UUID(); task?.cancel(); task = nil; if scopeNotice != nil { scopeNotice = nil }; if isLoading { isLoading = false } }
@@ -30,24 +39,39 @@ final class AICommitController: ObservableObject {
         self.loadConfiguration = loadConfiguration
         self.generateMessage = generateMessage
     }
+    private static func predictedSource(scope: AICommitScope, files: [GitFile]) -> AICommitInputSource {
+        if scope == .workspace { return .workspace }
+        if files.contains(where: \.isStaged) { return .staged }
+        if files.contains(where: { !$0.isUntracked && $0.isUnstaged }) { return .unstaged }
+        if files.contains(where: \.isUntracked) { return .untracked }
+        return .staged
+    }
+    private static func untrackedNotice(source: AICommitInputSource, untrackedCount: Int) -> String? {
+        guard source == .workspace || source == .untracked else { return nil }
+        return L10n.text("Workspace scope: contents of %ld untracked file(s) will be sent to your AI service.", table: "AICommit",
+                         arguments: [source == .untracked ? max(1, untrackedCount) : untrackedCount])
+    }
     func generate(store: RepositoryStore, scope: AICommitScope = .staged, summaryOnly: Bool = false) {
         guard !isLoading, let repository = store.repository, !store.isBusy else { return }
         let configuration = loadConfiguration(), original = store.commitMessage, token = UUID(), root = repository.url
         self.scope = scope
-        scopeNotice = scope == .workspace
-            ? L10n.text("Workspace scope: contents of %ld untracked file(s) will be sent to your AI service.", table: "AICommit",
-                        arguments: [store.files.filter(\.isUntracked).count])
-            : nil
+        let initialSource = Self.predictedSource(scope: scope, files: store.files)
+        self.resolvedSource = initialSource
+        scopeNotice = Self.untrackedNotice(source: initialSource, untrackedCount: store.files.filter(\.isUntracked).count)
         requestID = token; isLoading = true; error = nil; canGenerateSummary = false
         task = Task { [weak self, weak store] in
             do {
                 let draftGuard = AICommitDraftGuard(repository: root, originalDraft: original)
                 guard let generateMessage = self?.generateMessage else { return }
-                @MainActor func readInput() async throws -> String {
+                @MainActor func readInput() async throws -> AICommitResolvedInput {
                     do {
-                        let input = try await repository.aiCommitInput(scope: scope, summaryOnly: summaryOnly, maximumBytes: summaryOnly ? AICommitInputPolicy.summaryLimit : configuration.maximumPatchKB * 1000)
-                        guard !input.isEmpty else { throw AICommitFailure(scope == .staged ? "No staged changes" : "No workspace changes") }
-                        return input
+                        let resolved = try await repository.resolveAICommitInput(scope: scope, summaryOnly: summaryOnly, maximumBytes: summaryOnly ? AICommitInputPolicy.summaryLimit : configuration.maximumPatchKB * 1000)
+                        guard !resolved.isEmpty else { throw AICommitFailure("No workspace changes") }
+                        if let self, self.requestID == token {
+                            self.resolvedSource = resolved.source
+                            self.scopeNotice = Self.untrackedNotice(source: resolved.source, untrackedCount: store?.files.filter(\.isUntracked).count ?? 0)
+                        }
+                        return resolved
                     } catch AICommitInputError.exceedsLimit {
                         if !summaryOnly, let self, self.requestID == token { self.canGenerateSummary = true }
                         throw AICommitFailure(summaryOnly ? "Change summary exceeds the configured limit" : "Changes exceed the configured limit")
@@ -68,8 +92,8 @@ final class AICommitController: ObservableObject {
                     guard let self, let store, self.requestID == token else { return }
                     if let rejection = draftGuard.rejection(repository: store.repositoryURL, draft: store.commitMessage, isBusy: store.isBusy) { throw AICommitFailure(rejection) }
                     let prompt = summaryOnly
-                        ? AICommitInputPolicy.summaryPrompt(status: input, stat: "", scope: scope, outputInstructions: format.instructions)
-                        : AICommitInputPolicy.patchPrompt(input, scope: scope, outputInstructions: format.instructions)
+                        ? AICommitInputPolicy.summaryPrompt(status: input.content, stat: "", source: input.source, outputInstructions: format.instructions)
+                        : AICommitInputPolicy.patchPrompt(input.content, source: input.source, outputInstructions: format.instructions)
                     let generated = try await generateMessage(prompt, configuration)
                     try Task.checkCancellation()
                     let latest = try await readInput()

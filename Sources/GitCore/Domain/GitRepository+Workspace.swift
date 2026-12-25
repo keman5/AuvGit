@@ -20,6 +20,9 @@ extension GitRepository {
     public func aiCommitInput(scope: AICommitScope, summaryOnly: Bool, maximumBytes: Int) async throws -> String {
         return try await workspaceService.aiCommitInput(scope: scope, summaryOnly: summaryOnly, maximumBytes: maximumBytes)
     }
+    public func resolveAICommitInput(scope: AICommitScope, summaryOnly: Bool, maximumBytes: Int) async throws -> AICommitResolvedInput {
+        return try await workspaceService.resolveAICommitInput(scope: scope, summaryOnly: summaryOnly, maximumBytes: maximumBytes)
+    }
     public func worktrees() async throws -> [GitWorktree] { return try await workspaceService.worktrees() }
     public func commonGitDirectory() async throws -> URL { return try await workspaceService.commonGitDirectory() }
     public func openWorktreeIfAvailable(_ worktree: GitWorktree) async -> GitRepository? { return await workspaceService.openWorktreeIfAvailable(worktree) }

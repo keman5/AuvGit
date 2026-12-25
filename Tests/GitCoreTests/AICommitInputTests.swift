@@ -59,4 +59,54 @@ final class AICommitInputTests: XCTestCase {
         XCTAssertTrue(status.contains("staged.txt"))
         XCTAssertFalse(status.contains("staged content"))
     }
+
+    func testStagedScopeFallsBackToModifiedTrackedFilesThenUntrackedNewFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try await GitRepository.initialize(at: root)
+        func write(_ path: String, _ text: String) throws {
+            try Data(text.utf8).write(to: root.appendingPathComponent(path))
+        }
+        try write("tracked.txt", "BASE\n")
+        try write("unchanged.txt", "UNCHANGED_PRIVATE\n")
+        try write(".gitignore", "ignored.txt\n")
+        _ = try await repository.workflowRead(["add", "."])
+        _ = try await repository.workflowRead(["-c", "user.name=QA", "-c", "user.email=qa@example.test", "-c", "commit.gpgSign=false", "commit", "-m", "Initial"])
+
+        // 1. No staged files, both modified tracked file and untracked new file exist -> use modified tracked file only.
+        try write("tracked.txt", "MODIFIED_TRACKED\n")
+        try write("added.txt", "UNTRACKED_NEW\n")
+        try write("ignored.txt", "IGNORED_SECRET\n")
+
+        let modifiedFallback = try await repository.aiCommitInput(scope: .staged, summaryOnly: false, maximumBytes: 10_000)
+        XCTAssertTrue(modifiedFallback.contains("MODIFIED_TRACKED"))
+        XCTAssertFalse(modifiedFallback.contains("UNTRACKED_NEW"))
+        XCTAssertFalse(modifiedFallback.contains("IGNORED_SECRET"))
+
+        let modifiedSummary = try await repository.aiCommitInput(scope: .staged, summaryOnly: true, maximumBytes: 10_000)
+        XCTAssertTrue(modifiedSummary.contains("tracked.txt"))
+        XCTAssertFalse(modifiedSummary.contains("added.txt"))
+
+        // 2. Revert tracked modification so ONLY untracked new files exist -> use untracked new files.
+        _ = try await repository.workflowRead(["checkout", "--", "tracked.txt"])
+        let indexBefore = try await repository.workflowRead(["ls-files", "--stage", "-z"])
+
+        let untrackedFallback = try await repository.aiCommitInput(scope: .staged, summaryOnly: false, maximumBytes: 10_000)
+        XCTAssertTrue(untrackedFallback.contains("UNTRACKED_NEW"))
+        XCTAssertFalse(untrackedFallback.contains("MODIFIED_TRACKED"))
+        XCTAssertFalse(untrackedFallback.contains("IGNORED_SECRET"))
+        XCTAssertFalse(untrackedFallback.contains("UNCHANGED_PRIVATE"))
+
+        let untrackedSummary = try await repository.aiCommitInput(scope: .staged, summaryOnly: true, maximumBytes: 10_000)
+        XCTAssertTrue(untrackedSummary.contains("added.txt"))
+        XCTAssertFalse(untrackedSummary.contains("UNTRACKED_NEW"))
+
+        let indexAfter = try await repository.workflowRead(["ls-files", "--stage", "-z"])
+        XCTAssertEqual(indexBefore, indexAfter, "Fallback input reading must never stage files")
+
+        // 3. Clean working tree (only unchanged and ignored files) -> empty input.
+        try FileManager.default.removeItem(at: root.appendingPathComponent("added.txt"))
+        let clean = try await repository.aiCommitInput(scope: .staged, summaryOnly: false, maximumBytes: 10_000)
+        XCTAssertTrue(clean.isEmpty)
+    }
 }

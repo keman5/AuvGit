@@ -227,8 +227,7 @@ extension MainWindow {
     }
     func requestAICommit() {
         guard AICommitConfiguration.isConfigured else { showAISettings = true; return }
-        if let scope = AICommitScopeChoice.remembered() { aiCommit.generate(store: store, scope: scope) }
-        else { aiScopeRepository = store.repository }
+        aiCommit.generate(store: store, scope: AICommitScopeChoice.remembered() ?? .staged)
     }
     var commitForm: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -241,7 +240,7 @@ extension MainWindow {
                 if let error = aiCommit.error {
                     FloatingNotice(message: error,
                         guidance: aiCommit.canGenerateSummary ? aiCommitText("Increase the patch limit in AI settings, or generate from file names and change counts. Summary mode cannot describe code details.") : "",
-                        command: aiCommit.canGenerateSummary ? (aiCommit.scope == .staged ? "git diff --cached --stat" : "git diff --cached --stat; git diff --stat; git ls-files --others --exclude-standard") : nil,
+                        command: aiCommit.canGenerateSummary ? aiCommit.summaryCommand : nil,
                         actions: aiCommit.canGenerateSummary && !aiCommit.isLoading ? [
                             (aiCommitText("Generate from summary"), { aiCommit.generate(store: store, scope: aiCommit.scope, summaryOnly: true) }),
                             (aiCommitText("Settings"), { showAISettings = true })
